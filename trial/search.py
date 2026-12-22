@@ -174,9 +174,13 @@ def fetch_durations(ids):
 # ---- deciding --------------------------------------------------------------
 
 def judge(like, durations):
-    """('accepted' | 'rejected', Scored | None, reason) for one song, or None if it was not searched."""
+    """('accepted' | 'rejected', Scored | None, reason) for one song.
+
+    None when it cannot be scored yet: not searched, or some durations are not fetched.
+    A video saved as null is known to be gone and is left out.
+    """
     found = search_results(like["id"])
-    if found is None:
+    if found is None or any(i not in durations for i, _, _ in found):
         return None
     videos = [Video(id=i, title=t, channel=c, duration_s=durations[i]) for i, t, c in found if durations.get(i) is not None]
     decision = decide(song_of(like), videos)
@@ -223,9 +227,13 @@ def song_cells(number, like):
 
 def write_outputs(likes, results):
     marks = kept_marks()
+    old = {r["number"]: r for r in read_csv(review_path())}
     review, rejected = [], []
     for number, (like, result) in enumerate(zip(likes, results), start=1):
-        if result is None:
+        if result is None:  # not scored in this run: keep the owner's earlier row as it was
+            if str(number) in old:
+                r = old[str(number)]
+                review.append([r.get(h, "") for h in REVIEW_HEADER])
             continue
         kind, scored, reason = result
         link = LINK.format(scored.video.id) if scored else ""
@@ -235,7 +243,7 @@ def write_outputs(likes, results):
             review.append([*row, marks.get((str(number), link), "")])
         else:
             rejected.append([*row, reason])
-    review.sort(key=lambda r: r[6])
+    review.sort(key=lambda r: float(r[6] or 0))
     write_csv(review_path(), REVIEW_HEADER, review)
     write_csv(not_accepted_path(), NOT_ACCEPTED_HEADER, rejected)
 
@@ -250,10 +258,17 @@ def run(args):
     if not args.offline:
         used, pending = run_searches(likes)
     ids = {i for like in likes for i, _, _ in (search_results(like["id"]) or [])}
+    out_of_quota = False
     if args.offline:
         durations = common.read_json(videos_path(), {})
     else:
-        durations = fetch_durations(ids)
+        try:
+            durations = fetch_durations(ids)
+        except ApiError as e:
+            if e.reason not in OUT_OF_QUOTA:
+                raise
+            durations = common.read_json(videos_path(), {})
+            out_of_quota = True
     unknown = len(ids - set(durations))
 
     results = [judge(like, durations) for like in likes]
@@ -273,18 +288,29 @@ def run(args):
             print(f"Allowance used up: {pending} searches still to do. It resets at {reset_time_local()}. "
                   "Run this again then; saved searches are not repeated.")
     if unknown:
-        print(f"Missing: {unknown} videos have no saved duration, so they are left out." + (
+        print(f"Missing: {unknown} videos have no saved duration, so songs that need them are not scored." + (
             " Run without --offline to fetch them." if args.offline else ""))
+    if out_of_quota:
+        print(f"Allowance used up while fetching durations. It resets at {reset_time_local()}. "
+              "Run this again then; saved searches are not repeated.")
+    print(f"scored {len(judged)} of {len(likes)} songs")
 
 
 def result():
     rows = read_csv(review_path())
     if not rows:
         sys.exit("No accepted songs in trial/out/review.csv. Run search.py first.")
-    wrong = sum(1 for r in rows if r.get(WRONG, "").strip().lower() == "x")
+    wrong = sum(1 for r in rows if r.get(WRONG, "").strip())  # any mark counts as wrong
     not_accepted = len(read_csv(not_accepted_path()))
-    passed = len(rows) >= MIN_ACCEPTED and wrong <= MAX_WRONG
     print(f"accepted {len(rows)}, wrong {wrong}, not accepted {not_accepted}")
+    total = len(common.read_json(likes_path(), []))
+    if total != len(rows) + not_accepted:
+        print(f"{abs(total - len(rows) - not_accepted)} songs are not scored yet (likes {total}). "
+              "No pass or fail until every song is scored; run search.py again.")
+        return
+    if wrong == 0:
+        print("No row is marked. This result only holds if every link has been opened.")
+    passed = len(rows) >= MIN_ACCEPTED and wrong <= MAX_WRONG
     print(f"test {'passed' if passed else 'not passed'} (needs at least {MIN_ACCEPTED} accepted and at most {MAX_WRONG} wrong)")
 
 

@@ -142,7 +142,7 @@ def test_offline_makes_no_request_and_names_what_is_missing(fake, capsys):
     assert fake.requests == []
     assert "1 songs have no saved search" in out
     assert "1 videos have no saved duration" in out
-    assert "accepted 3, review 1" in out  # song 1 lost its good video, song 5 was not searched
+    assert "accepted 3, review 0" in out  # song 1 has a missing duration and song 5 was not searched: neither is scored
 
 
 def test_html_entities_are_decoded(fake):
@@ -230,6 +230,7 @@ def test_turkish_text_survives_the_csv(fake):
 
 
 def test_result_counts_marks(fake, capsys):
+    common.write_json(common.OUT / "likes.json", [{}] * 100)
     review = [[n, "s", "a", "t", "c", f"l{n}", 0.9, "x" if n == 1 else ""] for n in range(1, 91)]
     search.write_csv(common.OUT / "review.csv", search.REVIEW_HEADER, review)
     search.write_csv(common.OUT / "not_accepted.csv", search.NOT_ACCEPTED_HEADER, [[n, "s", "a", "", "", "", "", "no results"] for n in range(10)])
@@ -252,3 +253,80 @@ def test_only_get_requests_are_ever_sent(fake):
     source = open(search.__file__).read()
     for word in ("POST", "PUT", "DELETE", "PATCH", "videos/rate", "playlistItems"):
         assert word not in source
+
+
+# ---- fix round 1 -----------------------------------------------------------
+
+def put_review(review, not_accepted=()):
+    search.write_csv(common.OUT / "review.csv", search.REVIEW_HEADER, review)
+    search.write_csv(common.OUT / "not_accepted.csv", search.NOT_ACCEPTED_HEADER, list(not_accepted))
+
+
+def review_rows(n, marks=None):
+    marks = marks or {}
+    return [[i, "s", "a", "t", "c", f"l{i}", 0.9, marks.get(i, "")] for i in range(1, n + 1)]
+
+
+def test_result_counts_any_nonblank_mark_as_wrong(fake, capsys):
+    common.write_json(common.OUT / "likes.json", [{}] * 90)
+    put_review(review_rows(90, {1: "wrong", 2: "\u2717"}))
+    search.main(["--result"])
+    lines = capsys.readouterr().out.splitlines()
+    assert "wrong 2" in lines[0] and lines[1].startswith("test not passed")
+
+
+def test_result_with_missing_songs_is_not_a_verdict(fake, capsys):
+    common.write_json(common.OUT / "likes.json", [{}] * 100)
+    put_review(review_rows(85, {1: "x"}))
+    search.main(["--result"])
+    out = capsys.readouterr().out
+    assert "15 songs are not scored yet" in out
+    assert "passed" not in out
+
+
+def test_result_without_any_mark_warns(fake, capsys):
+    common.write_json(common.OUT / "likes.json", [{}] * 90)
+    put_review(review_rows(90))
+    search.main(["--result"])
+    out = capsys.readouterr().out
+    assert "only holds if every link has been opened" in out
+
+
+def test_song_with_missing_durations_is_not_scored_but_gone_videos_are_left_out(fake):
+    # song 1: one video has no saved duration yet -> not scored at all
+    # song 2: all videos known to be gone -> no results
+    common.write_json(common.OUT / "likes.json", [Fake.track(1) | {"title": "Song1", "artists": ["Artist1"], "duration_s": 200},
+                                                  Fake.track(2) | {"title": "Song2", "artists": ["Artist2"], "duration_s": 200}])
+    common.write_json(common.OUT / "search" / "s1.json", Fake.search_response("1"))
+    common.write_json(common.OUT / "search" / "s2.json", Fake.search_response("2"))
+    common.write_json(common.OUT / "videos.json", {"other1": None, "good2": None, "other2": None})
+    search.main(["--offline"])
+    assert rows(common.OUT / "review.csv") == []
+    (row,) = rows(common.OUT / "not_accepted.csv")
+    assert row["number"] == "2" and row["reason"] == "no results"
+
+
+def test_quota_error_while_fetching_durations_still_writes_outputs(fake, capsys, monkeypatch):
+    original = fake.handle
+
+    def handle(req):
+        if req.url.path.endswith("/videos"):
+            return httpx.Response(403, json={"error": {"errors": [{"reason": "quotaExceeded"}]}})
+        return original(req)
+
+    monkeypatch.setattr(common, "transport", httpx.MockTransport(handle))
+    search.main([])
+    out = capsys.readouterr().out
+    assert "resets at" in out and "scored 0 of 5 songs" in out
+    assert (common.OUT / "review.csv").exists() and (common.OUT / "not_accepted.csv").exists()
+
+
+def test_marked_row_of_an_unscored_song_is_kept(fake):
+    search.main([])
+    review = rows(common.OUT / "review.csv")
+    put_review([[r["number"], r["song"], r["artist"], r["chosen title"], r["channel"], r["link"], r["score"],
+                 "x" if r["number"] == "5" else ""] for r in review])
+    (common.OUT / "search" / "s5.json").unlink()
+    search.main(["--offline"])
+    kept = [r for r in rows(common.OUT / "review.csv") if r["number"] == "5"]
+    assert len(kept) == 1 and kept[0][search.WRONG] == "x" and kept[0]["link"].endswith("good5")
