@@ -171,3 +171,33 @@ def test_result_of_another_search_needs_more() -> None:
     assert not accept_from_other_search(song, live)  # version differs
     assert 0.80 <= score(song, weak).score < 0.90
     assert not accept_from_other_search(song, weak)  # score below 0.90
+
+
+def test_artist_name_inside_song_title_gives_no_artist_credit() -> None:
+    song = Song("Killer Queen", ("Queen",), 179)
+    imposter = Video("v", "Killer Queen", "Random Cover Band", 180)
+    assert score(song, imposter).score < ACCEPT
+    assert decide(song, [imposter]).accepted is None
+
+
+def test_artist_name_outside_song_title_still_gives_credit() -> None:
+    song = Song("Killer Queen", ("Queen",), 179)
+    upload = Video("v", "Queen - Killer Queen (Official Video)", "Random Uploader", 180)
+    assert score(song, upload).score >= ACCEPT
+    assert decide(song, [upload]).accepted is not None
+
+
+def test_self_titled_song_on_unrelated_channel_goes_to_review() -> None:
+    song = Song("Black Sabbath", ("Black Sabbath",), 380)
+    unrelated = Video("v", "Black Sabbath", "Unrelated Channel", 380)
+    assert decide(song, [unrelated]).accepted is None
+    own = Video("t", "Black Sabbath", "Black Sabbath - Topic", 380)
+    assert decide(song, [unrelated, own]).accepted == score(song, own)
+
+
+@pytest.mark.parametrize(("song_s", "video_s"), [(0, 0), (0, 200), (200, 0), (-1, -1)])
+def test_unknown_duration_gets_no_duration_credit(song_s: float, video_s: float) -> None:
+    song = Song("Creep", ("Radiohead",), song_s)
+    video = Video("v", "Radiohead - Creep", "Radiohead - Topic", video_s)
+    assert score(song, video).score == pytest.approx(0.8)
+    assert decide(song, [video]).accepted is not None  # 0.80 is still enough with a Topic channel

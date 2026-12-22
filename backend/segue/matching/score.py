@@ -67,6 +67,9 @@ class _SongProfile:
     version_words: frozenset[str]
     artists: tuple[_ArtistName, ...]
     artist_names: tuple[str, ...]
+    # The song's own title as a whole phrase, so it can be cut out of a video title
+    # before looking for the artist's name (Queen in "Killer Queen" is not the band).
+    title_as_phrase: re.Pattern[str] | None
 
 
 @lru_cache(maxsize=4096)
@@ -78,12 +81,22 @@ def _profile(song: Song) -> _SongProfile:
         for folded in (fold(name) for name in song.artists)
         if folded
     )
+    cleaned = clean_title(song.title)
+    title_forms = sorted({form for form in (fold(song.title).strip(), cleaned) if form}, key=len)
+    title_as_phrase = (
+        re.compile(
+            r"(?<!\w)(?:" + "|".join(re.escape(f) for f in reversed(title_forms)) + r")(?!\w)"
+        )
+        if title_forms
+        else None
+    )
     return _SongProfile(
-        clean_title=clean_title(song.title),
+        clean_title=cleaned,
         folded_title=fold(song.title),
         version_words=version_words(song.title),
         artists=artists,
         artist_names=song.artists,
+        title_as_phrase=title_as_phrase,
     )
 
 
@@ -106,10 +119,12 @@ def _name_ratio(artist: _ArtistName, name: str) -> float:
 
 
 def _artist_score(profile: _SongProfile, video_title: str, channel_name: str) -> float:
-    folded_title = fold(video_title)
+    outside_song_title = fold(video_title)
+    if profile.title_as_phrase is not None:
+        outside_song_title = profile.title_as_phrase.sub(" ", outside_song_title, count=1)
     best = 0.0
     for artist in profile.artists:
-        if artist.as_phrase.search(folded_title):
+        if artist.as_phrase.search(outside_song_title):
             return 1.0
         best = max(best, _name_ratio(artist, channel_name))
     return best
@@ -125,6 +140,8 @@ def _channel_rank(profile: _SongProfile, channel: str, channel_name: str) -> int
 
 
 def _duration_score(song_s: float, video_s: float) -> float:
+    if song_s <= 0 or video_s <= 0:
+        return 0.0  # a duration of 0 means unknown
     gap = abs(song_s - video_s)
     if gap <= DURATION_FULL_MARKS_S:
         return 1.0
