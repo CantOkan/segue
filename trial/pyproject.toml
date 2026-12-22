@@ -3,10 +3,13 @@ name = "segue-trial"
 version = "0.0.0"
 description = "Throwaway write trial: do API likes and playlists show up in YouTube Music?"
 requires-python = ">=3.13"
-dependencies = ["httpx"]
+dependencies = ["httpx", "segue"]
 
 [dependency-groups]
 dev = ["pytest"]
 
 [tool.uv]
 package = false
+
+[tool.uv.sources]
+segue = { path = "../backend", editable = true }

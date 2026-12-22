@@ -62,3 +62,19 @@ Refresh the Google token again with `uv run signin.py google --refresh`.
 | Date signed in | |
 | Date to run the check (sign-in date + 8 days) | |
 | Did the refresh work? | |
+
+## Search trial
+
+Run `cd trial && uv run search.py`, open `trial/out/review.csv`, mark wrong ones with `x`, then run `uv run search.py --result`. Counts only: no titles.
+
+| Question | Answer |
+|---|---|
+| Searches used (total over all runs) | |
+| Accepted (needs at least 80 of 100) | |
+| Wrong among accepted (needs at most 1) | |
+| Not accepted: score below 0.80 | |
+| Not accepted: version words differ | |
+| Not accepted: no results | |
+| Accepted from a Topic channel / the artist's own channel / another channel | |
+| Did the test pass? | |
+| If rules were adjusted: how many songs were added to `CASES`, and the counts after rerunning with `--offline` | |
