@@ -1,0 +1,19 @@
+# Trial output and keys: never commit
+trial/out/
+trial/.env
+
+# App data
+data/
+
+# Tooling
+.venv/
+node_modules/
+dist/
+test-results/
+playwright-report/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.DS_Store
+.superpowers/
