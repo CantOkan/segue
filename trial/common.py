@@ -39,6 +39,8 @@ WRITES = {("POST", "videos/rate"), ("POST", "playlists"), ("POST", "playlistItem
 class ApiError(Exception):
     def __init__(self, service, status, reason):
         super().__init__(f"{service} API error: HTTP {status} {reason}")
+        self.status = status
+        self.reason = reason
 
 
 def setting(name):
@@ -161,6 +163,25 @@ def _request(service, method, url, params, body):
 def google(method, path, *, body=None, **params):
     _spend(method, path)
     return _request("google", method, GOOGLE_API + path, params, body)
+
+
+NO_CHANNEL = (
+    "This Google account has no YouTube channel. Create one on youtube.com first "
+    "(sign in there and pick 'Create a channel'), then run this again."
+)
+
+
+def my_channel():
+    """(channel id, title) of the signed-in channel. Stops with a clear message if there is none."""
+    try:
+        items = google("GET", "channels", mine="true", part="snippet").get("items")
+    except ApiError as e:
+        if e.reason in ("youtubeSignupRequired", "channelNotFound"):
+            sys.exit(NO_CHANNEL)
+        raise
+    if not items:
+        sys.exit(NO_CHANNEL)
+    return items[0]["id"], items[0]["snippet"]["title"]
 
 
 def spotify(path, **params):

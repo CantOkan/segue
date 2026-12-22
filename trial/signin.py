@@ -4,6 +4,7 @@ import argparse
 import base64
 import hashlib
 import secrets
+import socketserver
 import sys
 import time
 import webbrowser
@@ -14,8 +15,15 @@ import common
 
 PORT = 8321
 WAIT_SECONDS = 600
+CONN_TIMEOUT = 5  # seconds an idle connection may block the single-threaded server
 PATHS = {"google": "/api/connect/youtube/callback", "spotify": "/api/connect/spotify/callback"}
 PAGE = b"<html><body><p>Segue trial: it is safe to close this tab. Go back to the terminal.</p></body></html>"
+
+
+class LocalServer(HTTPServer):
+    def server_bind(self):  # skip HTTPServer's slow reverse-DNS lookup of the host name
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "127.0.0.1", self.server_address[1]
 
 
 def redirect_uri(service, root=False):
@@ -40,6 +48,8 @@ def capture(uri, auth_url, wait=WAIT_SECONDS):
     result = {}
 
     class Handler(BaseHTTPRequestHandler):
+        timeout = CONN_TIMEOUT
+
         def do_GET(self):
             url = urlparse(self.path)
             if url.path != path:
@@ -55,7 +65,7 @@ def capture(uri, auth_url, wait=WAIT_SECONDS):
         def log_message(self, *args):
             pass
 
-    server = HTTPServer(("127.0.0.1", PORT), Handler)
+    server = LocalServer(("127.0.0.1", PORT), Handler)
     server.timeout = 1
     print(f"Open this address to sign in (also opening your browser):\n{auth_url}")
     webbrowser.open(auth_url)
@@ -104,13 +114,7 @@ def sign_in(service, root):
 def who(service):
     if service == "spotify":
         return common.spotify("me").get("display_name") or "(no display name)"
-    items = common.google("GET", "channels", mine="true", part="snippet").get("items")
-    if not items:
-        sys.exit(
-            "Signed in, but this Google account has no YouTube channel. "
-            "Create one on youtube.com first (sign in there and pick 'Create a channel'), then run this again."
-        )
-    return items[0]["snippet"]["title"]
+    return common.my_channel()[1]
 
 
 def main(argv=None):

@@ -12,6 +12,10 @@ import common
 from common import ApiError
 
 TITLE = "Segue trial"
+CHECKS = 3  # looks at the list before sending an interrupted write again
+CHECK_WAIT = 5  # seconds between those looks
+REJECTED_STATUSES = (400, 409)  # "already in this playlist" style answers
+sleep = time.sleep  # tests replace this
 SEQUENCE = [("A", None), ("B", None), ("C", 1), ("A", None)]  # video, position
 
 
@@ -27,6 +31,17 @@ def save(state):
     common.write_json(created_path(), state)
 
 
+def look_again(check):
+    """Run check() up to CHECKS times, waiting between looks; return the first truthy result."""
+    for attempt in range(CHECKS):
+        result = check()
+        if result:
+            return result
+        if attempt < CHECKS - 1:
+            sleep(CHECK_WAIT)
+    return None
+
+
 def confirm(yes):
     if yes:
         return
@@ -36,11 +51,10 @@ def confirm(yes):
 
 # ---- reads -----------------------------------------------------------------
 
-def channel_name():
-    items = common.google("GET", "channels", mine="true", part="snippet").get("items")
-    if not items:
-        sys.exit("This Google account has no YouTube channel. Create one on youtube.com first.")
-    return items[0]["snippet"]["title"]
+def check_channel(state, channel_id):
+    recorded = state.get("channel_id")
+    if recorded and recorded != channel_id:
+        sys.exit("The signed-in YouTube channel is not the one that made the earlier writes. Sign in with the same account.")
 
 
 def spotify_likes():
@@ -78,11 +92,16 @@ def rating(video_id):
 
 
 def my_playlists():
-    items = common.google("GET", "playlists", mine="true", part="snippet,status", maxResults=50).get("items", [])
-    return [
-        {"id": p["id"], "title": p["snippet"]["title"], "privacy": p["status"]["privacyStatus"]}
-        for p in items
-    ]
+    out, token = [], None
+    while True:
+        data = common.google("GET", "playlists", mine="true", part="snippet,status", maxResults=50, pageToken=token)
+        out += [
+            {"id": p["id"], "title": p["snippet"]["title"], "privacy": p["status"]["privacyStatus"]}
+            for p in data.get("items", [])
+        ]
+        token = data.get("nextPageToken")
+        if not token:
+            return out
 
 
 def playlist_items(playlist_id):
@@ -131,7 +150,7 @@ def do_likes(state):
         entry = state["likes"][vid] = {"status": "pending"}
         save(state)
         if liked_now:
-            time.sleep(2)
+            sleep(2)
         common.google("POST", "videos/rate", id=vid, rating="like")
         entry["status"] = "done"
         liked_now = True
@@ -142,7 +161,10 @@ def do_likes(state):
 def do_playlist(state):
     pl = state["playlist"]
     if not pl or pl["status"] != "done":
-        found = [p for p in my_playlists() if p["title"] == TITLE]
+        def titled():
+            return [p for p in my_playlists() if p["title"] == TITLE]
+
+        found = (look_again(titled) or []) if pl else titled()
         if not pl and found:
             sys.exit(f'A playlist called "{TITLE}" already exists and this script did not create it. Rename or delete it first.')
         if len(found) > 1 or (found and found[0]["privacy"] != "private"):
@@ -167,11 +189,13 @@ def do_playlist(state):
             continue
         video = state["plan"][key]["id"]
         if i < len(items):  # pending: did the insert go through?
-            current = playlist_items(pl["id"])
             known = {x.get("item_id") for x in items[:i]}
-            applied = sum(1 for x in items[:i] if x["status"] == "done")
-            new = [x for x in current if x["id"] not in known]
-            if len(current) > applied and new:
+
+            def appeared():
+                return [x for x in playlist_items(pl["id"]) if x["id"] not in known]
+
+            new = look_again(appeared)
+            if new:
                 items[i].update(status="done", item_id=new[0]["id"])
                 save(state)
                 continue
@@ -185,9 +209,9 @@ def do_playlist(state):
             resp = common.google("POST", "playlistItems", part="snippet", body={"snippet": snippet})
             items[i].update(status="done", item_id=resp["id"], response_position=resp["snippet"].get("position"))
         except ApiError as e:
-            if i != len(SEQUENCE) - 1:
-                raise
-            items[i].update(status="rejected", reason=str(e))
+            if i != len(SEQUENCE) - 1 or e.status not in REJECTED_STATUSES:
+                raise  # not an "already there" answer: leave it pending so a rerun tries again
+            items[i].update(status="rejected", reason=f"HTTP {e.status} {e.reason}")
         save(state)
         print(f"  added {key}" + (f" at position {position}" if position is not None else ""))
 
@@ -209,6 +233,7 @@ def undo(args):
     state = common.read_json(created_path())
     if not state:
         sys.exit("trial/out/created.json does not exist: nothing recorded, nothing to undo.")
+    check_channel(state, common.my_channel()[0])
     likes = [v for v, e in state["likes"].items() if e["status"] != "undone"]
     pl = state["playlist"] if state["playlist"] and state["playlist"].get("id") and state["playlist"]["status"] != "undone" else None
     print(f"Will remove {len(likes)} like(s) and {'1 playlist' if pl else 'no playlist'}, only what this script recorded.")
@@ -243,8 +268,9 @@ def undo(args):
 # ---- main ------------------------------------------------------------------
 
 def run(args):
-    channel = channel_name()
+    channel_id, channel = common.my_channel()
     state = load_state()
+    check_channel(state, channel_id)
     if any(e["status"] == "undone" for e in state["likes"].values()):
         sys.exit("This trial was already undone. Delete trial/out/created.json to start over.")
     fresh = state["plan"] is None
@@ -260,6 +286,7 @@ def run(args):
         return
     confirm(args.yes)
     state["plan"] = plan
+    state["channel_id"] = channel_id
     save(state)
     do_likes(state)
     do_playlist(state)

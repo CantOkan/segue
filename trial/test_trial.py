@@ -26,6 +26,9 @@ class Fake:
         self.interrupt = None  # (method, route, nth): apply the change, then raise KeyboardInterrupt
         self.fail = {}  # (method, route) -> status
         self.seq = 0
+        self.channel_id = "UC1"
+        self.lag = 0  # list calls that still hide the newest playlist / item
+        self.newest = None
 
     def next_id(self, prefix):
         self.seq += 1
@@ -55,7 +58,7 @@ class Fake:
         body = json.loads(req.content) if req.content else None
         match key:
             case ("GET", "channels"):
-                return httpx.Response(200, json={"items": [{"snippet": {"title": "Chan"}}]})
+                return httpx.Response(200, json={"items": [{"id": self.channel_id, "snippet": {"title": "Chan"}}]})
             case ("GET", "search"):
                 n = q["q"].split()[0].removeprefix("Song")
                 chans = [f"Artist{n} - Topic", "Random Channel", "Another Channel"]
@@ -69,18 +72,32 @@ class Fake:
                 self.rate_log.append((q["id"], q["rating"]))
                 return httpx.Response(204)
             case ("GET", "playlists"):
+                hide = None
+                if q.get("mine") and self.lag:
+                    self.lag -= 1
+                    hide = self.newest
                 items = [{"id": i, "snippet": {"title": p["title"]}, "status": {"privacyStatus": p["privacy"]}}
-                         for i, p in self.playlists.items() if (q.get("mine") or q.get("id") == i)]
-                return httpx.Response(200, json={"items": items})
+                         for i, p in self.playlists.items() if (q.get("mine") or q.get("id") == i) and i != hide]
+                page = int(q.get("pageToken") or 0)
+                body = {"items": items[page * 50:(page + 1) * 50]}
+                if len(items) > (page + 1) * 50:
+                    body["nextPageToken"] = str(page + 1)
+                return httpx.Response(200, json=body)
             case ("POST", "playlists"):
                 pid = self.next_id("pl")
+                self.newest = pid
                 self.playlists[pid] = {"title": body["snippet"]["title"], "privacy": body["status"]["privacyStatus"], "items": []}
                 return httpx.Response(200, json={"id": pid})
             case ("DELETE", "playlists"):
                 del self.playlists[q["id"]]
                 return httpx.Response(204)
             case ("GET", "playlistItems"):
-                items = [{"id": x["id"], "snippet": {"resourceId": {"videoId": x["video"]}}} for x in self.playlists[q["playlistId"]]["items"]]
+                hide = None
+                if self.lag:
+                    self.lag -= 1
+                    hide = self.newest
+                items = [{"id": x["id"], "snippet": {"resourceId": {"videoId": x["video"]}}}
+                         for x in self.playlists[q["playlistId"]]["items"] if x["id"] != hide]
                 return httpx.Response(200, json={"items": items})
             case ("POST", "playlistItems"):
                 sn = body["snippet"]
@@ -88,6 +105,7 @@ class Fake:
                 entry = {"id": self.next_id("pi"), "video": sn["resourceId"]["videoId"]}
                 pos = sn.get("position", len(lst))
                 lst.insert(pos, entry)
+                self.newest = entry["id"]
                 return httpx.Response(200, json={"id": entry["id"], "snippet": {"position": pos}})
         raise AssertionError(f"unexpected call {key}")
 
@@ -102,7 +120,8 @@ def fake(tmp_path, monkeypatch):
     monkeypatch.setattr(common, "OUT", tmp_path / "out")
     monkeypatch.setattr(common, "ENV_FILE", tmp_path / "none.env")
     monkeypatch.setattr(common, "transport", httpx.MockTransport(f.handle))
-    monkeypatch.setattr(writes.time, "sleep", lambda s: None)
+    f.sleeps = []
+    monkeypatch.setattr(writes, "sleep", f.sleeps.append)
     for name, val in [("GOOGLE_CLIENT_ID", "client-id"), ("GOOGLE_CLIENT_SECRET", "client-secret"), ("SPOTIFY_CLIENT_ID", "client-id")]:
         monkeypatch.setenv(name, val)
     for service in ("google", "spotify"):
@@ -245,3 +264,136 @@ def test_usage_is_counted_and_saved(fake):
     usage = json.loads((common.OUT / "usage.json").read_text())
     assert usage["searches"] == 5
     assert usage["units"] == 2  # channel list + one rating read
+
+
+def test_more_than_50_playlists_are_all_read(fake):
+    for n in range(120):
+        fake.playlists[f"x{n}"] = {"title": f"P{n}", "privacy": "private", "items": []}
+    fake.playlists["x119"]["title"] = writes.TITLE  # last page
+    assert [p["id"] for p in writes.my_playlists() if p["title"] == writes.TITLE] == ["x119"]
+    with pytest.raises(SystemExit):  # found on the last page, so it is not created a second time
+        run("--yes")
+    assert fake.calls[("POST", "playlists")] == 0
+
+
+def test_rerun_finds_recorded_playlist_among_many(fake):
+    for n in range(60):
+        fake.playlists[f"x{n}"] = {"title": f"P{n}", "privacy": "private", "items": []}
+    fake.interrupt = ("POST", "playlists", 1)
+    with pytest.raises(KeyboardInterrupt):
+        run("--yes")
+    fake.interrupt = None
+    run("--yes")
+    assert fake.calls[("POST", "playlists")] == 1
+
+
+def test_idle_connection_does_not_block_the_callback(monkeypatch):
+    import socket
+    import threading
+
+    monkeypatch.setattr(signin, "CONN_TIMEOUT", 0.3)
+    idle = []
+
+    def fake_browser(url):
+        s = socket.create_connection(("127.0.0.1", signin.PORT))  # connects, sends nothing
+        idle.append(s)
+
+        def callback():
+            time.sleep(0.2)
+            httpx.get(f"http://127.0.0.1:{signin.PORT}/api/connect/youtube/callback?code=c&state=s", timeout=5)
+
+        threading.Thread(target=callback, daemon=True).start()
+
+    monkeypatch.setattr(signin.webbrowser, "open", fake_browser)
+    got = signin.capture(signin.redirect_uri("google"), "http://example.invalid/auth", wait=10)
+    idle[0].close()
+    assert got == {"code": ["c"], "state": ["s"]}
+
+
+def test_repeated_video_rejected_only_for_already_there_answers(fake):
+    fake.fail[("POST", "playlistItems")] = 409
+    # fail only the 4th insert: let the first three through
+    real = fake.handle
+
+    def handle(req):
+        if req.method == "POST" and req.url.path.endswith("playlistItems") and fake.calls[("POST", "playlistItems")] < 3:
+            fake.fail.pop(("POST", "playlistItems"), None)
+        else:
+            fake.fail.setdefault(("POST", "playlistItems"), 409)
+        return real(req)
+
+    fake.handle = handle
+    common.transport = httpx.MockTransport(handle)
+    run("--yes")
+    last = json.loads((common.OUT / "created.json").read_text())["items"][-1]
+    assert last["status"] == "rejected"
+    assert "409" in last["reason"] and "quotaExceeded" in last["reason"]
+
+
+@pytest.mark.parametrize("status", [401, 403, 500])
+def test_repeated_video_other_errors_are_raised_and_retried(fake, status):
+    real = fake.handle
+
+    def failing(req):
+        if req.method == "POST" and req.url.path.endswith("playlistItems") and fake.calls[("POST", "playlistItems")] == 3:
+            fake.calls[("POST", "playlistItems")] += 1
+            return httpx.Response(status, json={"error": {"errors": [{"reason": "quotaExceeded"}]}})
+        return real(req)
+
+    common.transport = httpx.MockTransport(failing)
+    with pytest.raises(SystemExit):
+        run("--yes")
+    items = json.loads((common.OUT / "created.json").read_text())["items"]
+    assert items[-1]["status"] == "pending"
+    common.transport = httpx.MockTransport(real)
+    run("--yes")
+    assert fake.order() == ["v1a", "v1c", "v1b", "v1a"]
+
+
+def test_other_channel_is_refused_on_rerun_and_undo(fake):
+    run("--yes")
+    fake.channel_id = "UC2"
+    fake.writes.clear()
+    with pytest.raises(SystemExit, match="not the one"):
+        run("--yes")
+    with pytest.raises(SystemExit, match="not the one"):
+        run("--undo", "--yes")
+    assert fake.writes == []
+    assert len(fake.playlists) == 1
+
+
+@pytest.mark.parametrize("reason", ["youtubeSignupRequired", "channelNotFound"])
+def test_no_channel_error_reasons_are_explained(fake, reason):
+    real = fake.handle
+
+    def handle(req):
+        if req.url.path.endswith("/channels"):
+            return httpx.Response(404, json={"error": {"errors": [{"reason": reason}]}})
+        return real(req)
+
+    common.transport = httpx.MockTransport(handle)
+    with pytest.raises(SystemExit, match="no YouTube channel"):
+        run("--dry-run")
+
+
+def test_slow_playlist_is_waited_for_not_created_twice(fake):
+    fake.interrupt = ("POST", "playlists", 1)
+    with pytest.raises(KeyboardInterrupt):
+        run("--yes")
+    fake.interrupt = None
+    fake.lag = 2
+    run("--yes")
+    assert fake.calls[("POST", "playlists")] == 1
+    assert fake.sleeps.count(writes.CHECK_WAIT) == 2
+
+
+def test_slow_playlist_item_is_waited_for_not_inserted_twice(fake):
+    fake.interrupt = ("POST", "playlistItems", 2)
+    with pytest.raises(KeyboardInterrupt):
+        run("--yes")
+    fake.interrupt = None
+    fake.lag = 2
+    run("--yes")
+    assert fake.order() == ["v1a", "v1c", "v1b", "v1a"]
+    assert fake.calls[("POST", "playlistItems")] == 4  # two before the interruption, two after
+    assert fake.sleeps.count(writes.CHECK_WAIT) == 2
