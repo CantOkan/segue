@@ -201,3 +201,59 @@ def test_unknown_duration_gets_no_duration_credit(song_s: float, video_s: float)
     video = Video("v", "Radiohead - Creep", "Radiohead - Topic", video_s)
     assert score(song, video).score == pytest.approx(0.8)
     assert decide(song, [video]).accepted is not None  # 0.80 is still enough with a Topic channel
+
+
+@pytest.mark.parametrize(
+    "video_title",
+    ["Killer-Queen", "Killer  Queen", "Killer_Queen", "Killer Queen!", "KILLER.QUEEN"],
+)
+def test_spacing_and_punctuation_variants_of_song_title_give_no_artist_credit(
+    video_title: str,
+) -> None:
+    song = Song("Killer Queen", ("Queen",), 179)
+    imposter = Video("v", video_title, "Random Cover Band", 180)
+    assert score(song, imposter).score < ACCEPT
+    assert decide(song, [imposter]).accepted is None
+
+
+@pytest.mark.parametrize(
+    "video_title",
+    ["Queen - Killer Queen (Official Video)", "Killer Queen - Queen", "Queen: Killer-Queen"],
+)
+def test_artist_next_to_song_title_still_gives_credit(video_title: str) -> None:
+    song = Song("Killer Queen", ("Queen",), 179)
+    upload = Video("v", video_title, "Random Uploader", 180)
+    assert decide(song, [upload]).accepted is not None
+
+
+def test_words_before_and_after_removed_title_are_not_joined() -> None:
+    song = Song("Killer Queen", ("Queen",), 179)
+    # Cutting the title out of "Que Killer Queen en" must not leave "Queen" behind.
+    assert score(song, Video("v", "Que Killer Queen en", "Random Cover Band", 180)).score < ACCEPT
+
+
+@pytest.mark.parametrize(
+    ("artist", "title", "video_title"),
+    [
+        ("AC/DC", "Thunderstruck", "AC/DC - Thunderstruck (Official Video)"),
+        ("AC/DC", "Thunderstruck", "AC-DC Thunderstruck"),
+        ("a-ha", "Take On Me", "a-ha - Take On Me"),
+        ("a-ha", "Take On Me", "A HA: Take On Me"),
+        ("YOASOBI", "夜に駆ける", "YOASOBI - 夜に駆ける (Official Video)"),
+    ],
+)
+def test_artists_with_punctuation_and_japanese_titles_get_credit(
+    artist: str, title: str, video_title: str
+) -> None:
+    song = Song(title, (artist,), 200)
+    assert decide(song, [Video("v", video_title, "Random Uploader", 200)]).accepted is not None
+
+
+def test_japanese_title_without_spaces_gives_no_artist_credit_to_imposter() -> None:
+    song = Song("夜に駆ける", ("YOASOBI",), 261)
+    assert decide(song, [Video("v", "夜に駆ける", "Random Uploader", 261)]).accepted is None
+
+
+def test_artist_name_that_is_the_song_title_with_punctuation() -> None:
+    song = Song("A-ha", ("a-ha",), 200)
+    assert decide(song, [Video("v", "A ha", "Random Uploader", 200)]).accepted is None

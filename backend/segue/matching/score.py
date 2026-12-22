@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -25,6 +26,7 @@ CHANNEL_ARTIST = 1  # the artist's own channel
 CHANNEL_OTHER = 2
 
 _CHANNEL_SUFFIX = re.compile(r"(?:\s*-\s*topic|vevo|\s*official(?:\s+channel)?)$")
+_WORD = re.compile(r"[^\W_]+")
 _TOPIC_SUFFIX = re.compile(r"\s*-\s*topic$")
 
 
@@ -55,7 +57,7 @@ class Scored:
 class _ArtistName:
     folded: str
     squeezed: str  # folded, without spaces
-    as_phrase: re.Pattern[str]  # the name as a whole phrase inside some text
+    words: tuple[str, ...]  # what is left of the folded name once punctuation is dropped
 
 
 @dataclass(frozen=True)
@@ -67,36 +69,41 @@ class _SongProfile:
     version_words: frozenset[str]
     artists: tuple[_ArtistName, ...]
     artist_names: tuple[str, ...]
-    # The song's own title as a whole phrase, so it can be cut out of a video title
-    # before looking for the artist's name (Queen in "Killer Queen" is not the band).
-    title_as_phrase: re.Pattern[str] | None
+    # The song's own title as words (longest form first), so it can be cut out of a video
+    # title before looking for the artist's name (Queen in "Killer Queen" is not the band).
+    title_word_forms: tuple[tuple[str, ...], ...]
+
+
+def _words(folded_text: str) -> tuple[str, ...]:
+    """Split folded text into words the way the title ratio does: punctuation is a space."""
+    return tuple(_WORD.findall(folded_text))
+
+
+def _find_run(haystack: Sequence[str], needle: Sequence[str]) -> int:
+    """Index of the first consecutive run of `needle` in `haystack`, or -1."""
+    size = len(needle)
+    for start in range(len(haystack) - size + 1):
+        if tuple(haystack[start : start + size]) == tuple(needle):
+            return start
+    return -1
 
 
 @lru_cache(maxsize=4096)
 def _profile(song: Song) -> _SongProfile:
     artists = tuple(
-        _ArtistName(
-            folded, folded.replace(" ", ""), re.compile(rf"(?<!\w){re.escape(folded)}(?!\w)")
-        )
+        _ArtistName(folded, folded.replace(" ", ""), _words(folded))
         for folded in (fold(name) for name in song.artists)
         if folded
     )
     cleaned = clean_title(song.title)
-    title_forms = sorted({form for form in (fold(song.title).strip(), cleaned) if form}, key=len)
-    title_as_phrase = (
-        re.compile(
-            r"(?<!\w)(?:" + "|".join(re.escape(f) for f in reversed(title_forms)) + r")(?!\w)"
-        )
-        if title_forms
-        else None
-    )
+    forms = {_words(fold(song.title)), _words(cleaned)} - {()}
     return _SongProfile(
         clean_title=cleaned,
         folded_title=fold(song.title),
         version_words=version_words(song.title),
         artists=artists,
         artist_names=song.artists,
-        title_as_phrase=title_as_phrase,
+        title_word_forms=tuple(sorted(forms, key=len, reverse=True)),
     )
 
 
@@ -118,13 +125,24 @@ def _name_ratio(artist: _ArtistName, name: str) -> float:
     return max(_ratio(artist.folded, name), _ratio(artist.squeezed, name.replace(" ", "")))
 
 
+def _outside_song_title(profile: _SongProfile, video_title: str) -> list[tuple[str, ...]]:
+    """The video title's words with the song's own title cut out, as separate segments.
+
+    The words before and after the cut are never joined into one run.
+    """
+    words = _words(fold(video_title))
+    for form in profile.title_word_forms:
+        start = _find_run(words, form)
+        if start >= 0:
+            return [words[:start], words[start + len(form) :]]
+    return [words]
+
+
 def _artist_score(profile: _SongProfile, video_title: str, channel_name: str) -> float:
-    outside_song_title = fold(video_title)
-    if profile.title_as_phrase is not None:
-        outside_song_title = profile.title_as_phrase.sub(" ", outside_song_title, count=1)
+    segments = _outside_song_title(profile, video_title)
     best = 0.0
     for artist in profile.artists:
-        if artist.as_phrase.search(outside_song_title):
+        if artist.words and any(_find_run(segment, artist.words) >= 0 for segment in segments):
             return 1.0
         best = max(best, _name_ratio(artist, channel_name))
     return best
