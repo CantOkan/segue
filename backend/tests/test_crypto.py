@@ -58,3 +58,90 @@ def test_blob_that_cannot_be_opened_raises_clear_error(settings: Settings) -> No
 def test_existing_key_file_is_reused(settings: Settings) -> None:
     blob = Vault(settings).seal({"a": 1})
     assert Vault(settings).open(blob) == {"a": 1}
+
+
+def test_concurrent_starts_agree_on_one_complete_key(settings: Settings) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        vaults = list(pool.map(lambda _: Vault(settings), range(8)))
+    blob = vaults[0].seal({"a": 1})
+    assert all(v.open(blob) == {"a": 1} for v in vaults)
+    assert [p.name for p in settings.data_dir.iterdir()] == ["secret.key"]
+
+
+def test_key_file_is_never_seen_empty(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+
+    seen: list[int] = []
+    real_link = os.link
+
+    def spy(src: str | Path, dst: str | Path, **kw: object) -> None:
+        real_link(src, dst, **kw)  # type: ignore[arg-type]
+        seen.append(Path(dst).stat().st_size)
+
+    monkeypatch.setattr(os, "link", spy)
+    Vault(settings)
+    assert seen and seen[0] > 0
+
+
+def test_no_temp_file_is_left_when_the_key_already_exists(settings: Settings) -> None:
+    Vault(settings)
+    Vault(settings)
+    assert [p.name for p in settings.data_dir.iterdir()] == ["secret.key"]
+
+
+def test_stale_temp_file_does_not_stop_a_start(settings: Settings) -> None:
+    settings.data_dir.mkdir(mode=0o700)
+    (settings.data_dir / ".secret.key.stale.tmp").write_bytes(b"")
+    Vault(settings)
+    assert (settings.data_dir / "secret.key").stat().st_size > 0
+
+
+def test_without_hard_links_the_key_is_still_created_once(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    def no_link(*args: object, **kw: object) -> None:
+        raise OSError(95, "Operation not supported")
+
+    monkeypatch.setattr(os, "link", no_link)
+    blob = Vault(settings).seal({"a": 1})
+    assert Vault(settings).open(blob) == {"a": 1}
+    assert stat.S_IMODE((settings.data_dir / "secret.key").stat().st_mode) == 0o600
+    assert [p.name for p in settings.data_dir.iterdir()] == ["secret.key"]
+
+
+def test_without_hard_links_an_existing_key_is_never_replaced(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    blob = Vault(settings).seal({"a": 1})
+    before = (settings.data_dir / "secret.key").read_bytes()
+
+    def no_link(*args: object, **kw: object) -> None:
+        raise OSError(95, "Operation not supported")
+
+    monkeypatch.setattr(os, "link", no_link)
+    assert Vault(settings).open(blob) == {"a": 1}
+    assert (settings.data_dir / "secret.key").read_bytes() == before
+
+
+def test_a_failed_write_leaves_no_empty_key_file(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    def no_link(*args: object, **kw: object) -> None:
+        raise OSError(95, "Operation not supported")
+
+    def broken_fsync(fd: int) -> None:
+        raise OSError(5, "disk error")
+
+    monkeypatch.setattr(os, "link", no_link)
+    monkeypatch.setattr(os, "fsync", broken_fsync)
+    with pytest.raises(OSError):
+        Vault(settings)
+    assert list(settings.data_dir.iterdir()) == []

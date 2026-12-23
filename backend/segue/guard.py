@@ -3,6 +3,8 @@ from urllib.parse import quote
 from starlette.responses import PlainTextResponse, RedirectResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+# A repeated copy could be read differently by this guard and by the app behind it.
+_SINGLE_HEADERS = {"host", "origin", "sec-fetch-site"}
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 
@@ -19,8 +21,17 @@ class Guard:
         if scope["type"] not in ("http", "websocket"):
             await self.app(scope, receive, send)
             return
-        headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
-        refusal = self._refusal(scope, headers)
+        headers: dict[str, str] = {}
+        repeated = False
+        for raw_name, raw_value in scope["headers"]:
+            name = raw_name.decode("latin-1").lower()
+            repeated = repeated or (name in headers and name in _SINGLE_HEADERS)
+            headers[name] = raw_value.decode("latin-1")
+        refusal = (
+            PlainTextResponse("Repeated header refused", status_code=400)
+            if repeated
+            else self._refusal(scope, headers)
+        )
         if refusal is None:
             await self.app(scope, receive, send)
         elif scope["type"] == "http":

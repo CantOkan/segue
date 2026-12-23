@@ -2,6 +2,9 @@ import base64
 import hashlib
 import json
 import os
+import secrets
+import time
+from pathlib import Path
 from typing import Any
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -32,18 +35,61 @@ def _key_from_setting(secret: str) -> bytes:
     return _derive(secret)
 
 
+def _write_key_file(path: Path, key: bytes) -> None:
+    """Create `path` holding `key`, so that `path` only ever appears complete.
+
+    The key is written and synced to a private temp file, then hard-linked to its
+    final name; `link` fails if the target exists, so a key is never replaced.
+    """
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(key)
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            os.link(tmp, path)
+        except FileExistsError:
+            pass  # someone else made the key first; theirs wins
+        except OSError:
+            _create_without_link(path, key)  # e.g. a file system without hard links
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _create_without_link(path: Path, key: bytes) -> None:
+    """Fallback: create the file exclusively (never replacing a key); remove it if writing fails."""
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(key)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
+def _read_key_file(path: Path) -> bytes:
+    # Without hard links a starting process may briefly see the file before its key is written.
+    for _ in range(20):
+        key = path.read_bytes().strip()
+        if key:
+            return key
+        time.sleep(0.1)
+    return b""
+
+
 def _key_from_file(settings: Settings) -> bytes:
     path = settings.data_dir / "secret.key"
     ensure_private_dir(settings.data_dir)
-    try:
-        # Created with mode 0600 in one step, so it never exists with wider permissions.
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError:
-        key = path.read_bytes().strip()
-    else:
-        key = Fernet.generate_key()
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(key)
+    if not path.exists():
+        _write_key_file(path, Fernet.generate_key())
+    key = _read_key_file(path)
     try:
         Fernet(key)
     except ValueError:

@@ -146,3 +146,28 @@ def test_lifespan_passes_through() -> None:
     sent = run_asgi(guard(inner, PORT), {"type": "lifespan"}, [{"type": "lifespan.startup"}])
     assert started == ["lifespan.startup"]
     assert sent == [{"type": "lifespan.startup.complete"}]
+
+
+@pytest.mark.parametrize(
+    "first,second",
+    [
+        ((b"host", b"evil.example"), (b"host", b"127.0.0.1:8321")),
+        ((b"host", b"127.0.0.1:8321"), (b"host", b"127.0.0.1:8321")),
+        ((b"origin", b"https://evil.example"), (b"origin", b"http://127.0.0.1:8321")),
+        ((b"sec-fetch-site", b"cross-site"), (b"sec-fetch-site", b"same-origin")),
+    ],
+)
+def test_repeated_security_headers_are_refused(
+    first: tuple[bytes, bytes], second: tuple[bytes, bytes]
+) -> None:
+    headers = [(b"host", b"127.0.0.1:8321")] if first[0] != b"host" else []
+    scope: Scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/a/b",
+        "raw_path": b"/a/b",
+        "query_string": b"",
+        "headers": [*headers, first, second],
+    }
+    sent = run_asgi(make_app(), scope, [{"type": "http.request", "body": b""}])
+    assert sent[0]["status"] == 400
