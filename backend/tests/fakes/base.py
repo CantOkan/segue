@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import hashlib
+import json
 import secrets
 from dataclasses import dataclass
 from typing import Any
@@ -23,6 +24,7 @@ class Recorded:
     query: dict[str, str]
     form: dict[str, str]
     headers: dict[str, str]
+    json: Any = None  # the body, when it was sent as JSON
 
 
 class _Recorder:
@@ -80,12 +82,14 @@ class FakeService:
         await self._app(scope, receive, send)
 
     def record(self, request: Request, body: bytes) -> Recorded:
+        is_json = request.headers.get("content-type", "").startswith("application/json")
         recorded = Recorded(
             method=request.method,
             path=request.url.path,
             query=dict(request.query_params),
-            form=dict(parse_qsl(body.decode())) if body else {},
+            form=dict(parse_qsl(body.decode())) if body and not is_json else {},
             headers=dict(request.headers),
+            json=json.loads(body) if body and is_json else None,
         )
         self.requests.append(recorded)
         return recorded

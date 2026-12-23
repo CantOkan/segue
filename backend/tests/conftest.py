@@ -97,3 +97,11 @@ async def connect_spotify(sign_ins: SignIns, internet: Internet) -> None:
     response = await internet.handle_async_request(httpx.Request("GET", address))
     query = parse_qs(urlparse(response.headers["location"]).query)
     await sign_ins.finish("spotify", query["state"][0], query["code"][0])
+
+
+async def connect_youtube(sign_ins: SignIns, internet: Internet) -> None:
+    """Sign in to the fake Google the way a browser would."""
+    address = sign_ins.begin("youtube", GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET)
+    response = await internet.handle_async_request(httpx.Request("GET", address))
+    query = parse_qs(urlparse(response.headers["location"]).query)
+    await sign_ins.finish("youtube", query["state"][0], query["code"][0])

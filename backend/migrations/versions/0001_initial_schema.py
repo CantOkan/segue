@@ -160,7 +160,7 @@ def upgrade() -> None:
             "decided_by IN ('app', 'user')", name=op.f("ck_matches_decided_by_allowed")
         ),
         sa.CheckConstraint(
-            "error_kind IN ('busy', 'allowance', 'signed_out', 'no_channel', 'video_removed', 'rating_disabled', 'playlist_full', 'already_there', 'not_found_at_check', 'unknown')",
+            "error_kind IN ('busy', 'allowance', 'signed_out', 'no_channel', 'video_removed', 'rating_disabled', 'playlist_full', 'playlist_gone', 'already_there', 'not_found_at_check', 'unknown')",
             name=op.f("ck_matches_error_kind_allowed"),
         ),
         sa.CheckConstraint(
@@ -188,7 +188,7 @@ def upgrade() -> None:
         sa.Column("error_kind", sa.String(), nullable=True),
         sa.Column("done_on", sa.Date(), nullable=True),
         sa.CheckConstraint(
-            "error_kind IN ('busy', 'allowance', 'signed_out', 'no_channel', 'video_removed', 'rating_disabled', 'playlist_full', 'already_there', 'not_found_at_check', 'unknown')",
+            "error_kind IN ('busy', 'allowance', 'signed_out', 'no_channel', 'video_removed', 'rating_disabled', 'playlist_full', 'playlist_gone', 'already_there', 'not_found_at_check', 'unknown')",
             name=op.f("ck_writes_error_kind_allowed"),
         ),
         sa.CheckConstraint(

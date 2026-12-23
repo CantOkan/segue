@@ -8,6 +8,7 @@ ErrorKind = Literal[
     "video_removed",
     "rating_disabled",
     "playlist_full",
+    "playlist_gone",
     "already_there",
     "not_found_at_check",
     "unknown",

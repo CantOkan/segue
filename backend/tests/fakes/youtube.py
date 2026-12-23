@@ -1,3 +1,6 @@
+import html
+import re
+from dataclasses import dataclass, field
 from typing import Any
 
 from starlette.requests import Request
@@ -7,6 +10,15 @@ from starlette.routing import Route
 from fakes.base import FakeOAuth
 
 YOUTUBE_SCOPE = "https://www.googleapis.com/auth/youtube"
+API = "/youtube/v3"
+MAX_IDS = 50
+MAX_PAGE = 50
+MAX_TITLE = 150
+MAX_DESCRIPTION_BYTES = 5_000
+SEARCH_COST = 100  # units on the real YouTube; Segue counts searches on their own
+READ_COST = 1
+WRITE_COST = 50
+_WORD = re.compile(r"\w+")
 
 
 def youtube_error(status: int, reason: str) -> dict[str, Any]:
@@ -20,10 +32,65 @@ def youtube_error(status: int, reason: str) -> dict[str, Any]:
     }
 
 
-class FakeYouTube(FakeOAuth):
-    """Google's sign-in, token and revoke endpoints and `channels.list`.
+@dataclass
+class FakeVideo:
+    """A video as YouTube knows it. Texts are plain; only search answers escape them."""
 
-    Task 8 adds searches, likes and playlists.
+    id: str
+    title: str
+    channel: str = "Test Channel"
+    description: str = ""
+    duration: str = "PT3M30S"  # ISO 8601; "P0D" for a live stream
+    privacy: str = "public"
+    upload_status: str = "processed"
+    live: str = "none"  # none, live, upcoming or completed
+    allowed: set[str] | None = None  # watchable only in these countries
+    blocked: set[str] | None = None  # watchable everywhere except these countries
+
+
+@dataclass
+class FakeItem:
+    id: str
+    video_id: str
+
+
+@dataclass
+class FakePlaylist:
+    id: str
+    title: str
+    description: str = ""
+    privacy: str = "private"
+    items: list[FakeItem] = field(default_factory=list)  # in playlist order; repeats allowed
+
+
+@dataclass
+class _QueuedError:
+    endpoint: str
+    status: int
+    reason: str
+    message: str
+    times: int
+
+
+class FakeYouTube(FakeOAuth):
+    """Google's sign-in endpoints plus a small YouTube Data API in memory.
+
+    Fill it with `add_video`, `add_playlist` and `likes`; read back `playlists`, `likes`
+    and the usage counters. It refuses what the real API refuses: more than 50 IDs or
+    results, a bad position, a title over 150 characters, `<` or `>` in a title or description,
+    an unknown video or playlist, a full playlist.
+
+    Usage is counted the way the allowance counts it: `searches` for `search.list`,
+    `read_units` (1 each) for other reads, `write_units` (50 each) for writes. A request that
+    is refused for a queued error, a bad token or a disabled API costs nothing here.
+
+    Search matches every word of the query in title, channel and description, in the order
+    the videos were added, and shows a video whatever its privacy, region or state (the real
+    search lags behind `videos.list`). Its texts have HTML entities; `videos.list` has none.
+
+    `fail_next_call("playlistItems.insert", 500, "backendError")` queues an error for the next
+    call of one endpoint. Endpoints: search.list, videos.list, videos.getRating, videos.rate,
+    playlists.list, playlists.insert, playlistItems.list, playlistItems.insert.
     """
 
     requires_offline_consent = True
@@ -31,14 +98,58 @@ class FakeYouTube(FakeOAuth):
     def __init__(self, redirect_uri: str) -> None:
         self.channel: dict[str, str] | None = {"id": "UC-test-channel", "title": "Test Channel"}
         self.api_enabled = True
+        self.videos: dict[str, FakeVideo] = {}
+        self.likes: set[str] = set()
+        self.playlists: dict[str, FakePlaylist] = {}
+        self.playlist_limit = 5_000
+        self.page_size = MAX_PAGE  # lower it to make short lists take several pages
+        self.searches = 0
+        self.read_units = 0
+        self.write_units = 0
+        self._queued: list[_QueuedError] = []
+        self._counter = 0
         super().__init__(redirect_uri)
+
+    def add_video(self, video: FakeVideo) -> FakeVideo:
+        self.videos[video.id] = video
+        return video
+
+    def add_playlist(
+        self, title: str, description: str = "", video_ids: tuple[str, ...] = ()
+    ) -> FakePlaylist:
+        playlist = FakePlaylist(self._new_id("PL"), title, description)
+        playlist.items = [FakeItem(self._new_id("PI"), video_id) for video_id in video_ids]
+        self.playlists[playlist.id] = playlist
+        return playlist
+
+    def fail_next_call(
+        self,
+        endpoint: str,
+        status: int,
+        reason: str,
+        *,
+        times: int = 1,
+        message: str = "The request failed.",
+    ) -> None:
+        """Answer the next `times` calls of this endpoint with this error."""
+        self._queued.append(_QueuedError(endpoint, status, reason, message, times))
+
+    def _new_id(self, prefix: str) -> str:
+        self._counter += 1
+        return f"{prefix}{self._counter:06d}"
 
     def routes(self) -> list[Route]:
         return [
             Route("/o/oauth2/v2/auth", self.authorize),
             Route("/token", self.token, methods=["POST"]),
             Route("/revoke", self.revoke, methods=["POST"]),
-            Route("/youtube/v3/channels", self.channels),
+            Route(f"{API}/channels", self.channels),
+            Route(f"{API}/search", self.search),
+            Route(f"{API}/videos", self.videos_list),
+            Route(f"{API}/videos/getRating", self.get_rating),
+            Route(f"{API}/videos/rate", self.rate, methods=["POST"]),
+            Route(f"{API}/playlists", self.playlists_route, methods=["GET", "POST"]),
+            Route(f"{API}/playlistItems", self.playlist_items_route, methods=["GET", "POST"]),
         ]
 
     def scope_problem(self, scope: str) -> str | None:
@@ -59,3 +170,259 @@ class FakeYouTube(FakeOAuth):
             return JSONResponse({"items": []})
         snippet = {"title": self.channel["title"]}
         return JSONResponse({"items": [{"id": self.channel["id"], "snippet": snippet}]})
+
+    # ---- the Data API ------------------------------------------------------------------
+
+    def _begin(self, request: Request, endpoint: str, kind: str) -> Response | None:
+        """The token, API and queued-error checks; then the call is counted."""
+        if not self.bearer_ok(request):
+            return _refuse(401, "authError")
+        if not self.api_enabled:
+            return _refuse(403, "accessNotConfigured")
+        for queued in self._queued:
+            if queued.endpoint == endpoint:
+                queued.times -= 1
+                if queued.times <= 0:
+                    self._queued.remove(queued)
+                return _refuse(queued.status, queued.reason, queued.message)
+        if kind == "search":
+            self.searches += 1
+        elif kind == "read":
+            self.read_units += READ_COST
+        else:
+            self.write_units += WRITE_COST
+        return None
+
+    def _page(
+        self, request: Request, rows: list[Any]
+    ) -> tuple[list[Any], dict[str, Any]] | Response:
+        """One page of `rows` and the paging fields of the answer."""
+        query = request.query_params
+        size = _whole(query.get("maxResults", "5"))
+        if size is None or not 0 <= size <= MAX_PAGE:
+            return _refuse(400, "badRequest", "maxResults must be 0 to 50.")
+        size = min(size, self.page_size)
+        token = query.get("pageToken")
+        start = 0
+        if token is not None:
+            offset = _whole(token.removeprefix("p")) if token.startswith("p") else None
+            if offset is None or offset > len(rows):
+                return _refuse(400, "invalidPageToken")
+            start = offset
+        page = rows[start : start + size]
+        paging: dict[str, Any] = {"pageInfo": {"totalResults": len(rows), "resultsPerPage": size}}
+        if start + size < len(rows):
+            paging["nextPageToken"] = f"p{start + size}"
+        return page, paging
+
+    async def search(self, request: Request) -> Response:
+        if (refused := self._begin(request, "search.list", "search")) is not None:
+            return refused
+        query = request.query_params
+        if query.get("type") != "video":
+            return _refuse(400, "badRequest", "Only videos can be searched here.")
+        wanted = set(_WORD.findall(query.get("q", "").lower()))
+        found = [
+            video
+            for video in self.videos.values()
+            if wanted
+            <= set(_WORD.findall(f"{video.title} {video.channel} {video.description}".lower()))
+        ]
+        paged = self._page(request, found)
+        if isinstance(paged, Response):
+            return paged
+        page, paging = paged
+        items = [
+            {
+                "id": {"kind": "youtube#video", "videoId": video.id},
+                "snippet": {
+                    "title": _entities(video.title),
+                    "channelTitle": _entities(video.channel),
+                    "description": _entities(video.description),
+                },
+            }
+            for video in page
+        ]
+        return JSONResponse({"kind": "youtube#searchListResponse", **paging, "items": items})
+
+    def _ids(self, request: Request) -> list[str] | Response:
+        ids = [part for part in request.query_params.get("id", "").split(",") if part]
+        if not ids:
+            return _refuse(400, "badRequest", "id is required.")
+        if len(ids) > MAX_IDS:
+            return _refuse(400, "badRequest", "At most 50 ids.")
+        return ids
+
+    async def videos_list(self, request: Request) -> Response:
+        if (refused := self._begin(request, "videos.list", "read")) is not None:
+            return refused
+        ids = self._ids(request)
+        if isinstance(ids, Response):
+            return ids
+        parts = set(request.query_params.get("part", "").split(","))
+        if not parts or not parts <= {"snippet", "contentDetails", "status"}:
+            return _refuse(400, "badRequest", "part is wrong.")
+        items = [_video_item(self.videos[i], parts) for i in ids if i in self.videos]
+        return JSONResponse({"kind": "youtube#videoListResponse", "items": items})
+
+    async def get_rating(self, request: Request) -> Response:
+        if (refused := self._begin(request, "videos.getRating", "read")) is not None:
+            return refused
+        ids = self._ids(request)
+        if isinstance(ids, Response):
+            return ids
+        items = [
+            {"videoId": i, "rating": "like" if i in self.likes else "none"}
+            for i in ids
+            if i in self.videos
+        ]
+        return JSONResponse({"kind": "youtube#videoGetRatingResponse", "items": items})
+
+    async def rate(self, request: Request) -> Response:
+        if (refused := self._begin(request, "videos.rate", "write")) is not None:
+            return refused
+        video_id = request.query_params.get("id", "")
+        rating = request.query_params.get("rating")
+        if rating not in ("like", "dislike", "none"):
+            return _refuse(400, "badRequest", "rating is wrong.")
+        if video_id not in self.videos:
+            return _refuse(404, "videoNotFound")
+        if rating == "like":
+            self.likes.add(video_id)
+        else:
+            self.likes.discard(video_id)
+        return Response(status_code=204)
+
+    async def playlists_route(self, request: Request) -> Response:
+        if request.method == "POST":
+            return await self._insert_playlist(request)
+        if (refused := self._begin(request, "playlists.list", "read")) is not None:
+            return refused
+        if request.query_params.get("mine") != "true":
+            return _refuse(400, "badRequest", "Only mine=true is supported.")
+        paged = self._page(request, list(self.playlists.values()))
+        if isinstance(paged, Response):
+            return paged
+        page, paging = paged
+        items = [
+            {
+                "id": playlist.id,
+                "snippet": {"title": playlist.title, "description": playlist.description},
+                "contentDetails": {"itemCount": len(playlist.items)},
+                "status": {"privacyStatus": playlist.privacy},
+            }
+            for playlist in page
+        ]
+        return JSONResponse({"kind": "youtube#playlistListResponse", **paging, "items": items})
+
+    async def _insert_playlist(self, request: Request) -> Response:
+        if (refused := self._begin(request, "playlists.insert", "write")) is not None:
+            return refused
+        body = await request.json()
+        snippet = body.get("snippet") or {}
+        title = snippet.get("title")
+        description = snippet.get("description", "")
+        privacy = (body.get("status") or {}).get("privacyStatus", "private")
+        if not isinstance(title, str) or not title.strip() or len(title) > MAX_TITLE:
+            return _refuse(400, "invalidPlaylistSnippet", "The title is wrong.")
+        if not isinstance(description, str) or len(description.encode()) > MAX_DESCRIPTION_BYTES:
+            return _refuse(400, "invalidPlaylistSnippet", "The description is too long.")
+        if any(mark in title + description for mark in "<>"):
+            return _refuse(400, "invalidPlaylistSnippet", "Brackets are not allowed.")
+        if privacy not in ("private", "public", "unlisted"):
+            return _refuse(400, "badRequest", "privacyStatus is wrong.")
+        playlist = FakePlaylist(self._new_id("PL"), title, description, privacy)
+        self.playlists[playlist.id] = playlist
+        return JSONResponse(
+            {"id": playlist.id, "snippet": {"title": title, "description": description}}
+        )
+
+    async def playlist_items_route(self, request: Request) -> Response:
+        if request.method == "POST":
+            return await self._insert_item(request)
+        if (refused := self._begin(request, "playlistItems.list", "read")) is not None:
+            return refused
+        playlist = self.playlists.get(request.query_params.get("playlistId", ""))
+        if playlist is None:
+            return _refuse(404, "playlistNotFound")
+        only = request.query_params.get("videoId")
+        rows = [
+            (position, item)
+            for position, item in enumerate(playlist.items)
+            if only is None or item.video_id == only
+        ]
+        paged = self._page(request, rows)
+        if isinstance(paged, Response):
+            return paged
+        page, paging = paged
+        items = [_item_json(playlist, item, position) for position, item in page]
+        return JSONResponse({"kind": "youtube#playlistItemListResponse", **paging, "items": items})
+
+    async def _insert_item(self, request: Request) -> Response:
+        if (refused := self._begin(request, "playlistItems.insert", "write")) is not None:
+            return refused
+        snippet = (await request.json()).get("snippet") or {}
+        playlist = self.playlists.get(snippet.get("playlistId", ""))
+        if playlist is None:
+            return _refuse(404, "playlistNotFound")
+        video_id = (snippet.get("resourceId") or {}).get("videoId")
+        if video_id not in self.videos:
+            return _refuse(404, "videoNotFound")
+        position = snippet.get("position", len(playlist.items))
+        if (
+            isinstance(position, bool)
+            or not isinstance(position, int)
+            or not 0 <= position <= len(playlist.items)
+        ):
+            return _refuse(400, "invalidValue", "The position is wrong.")
+        if len(playlist.items) >= self.playlist_limit:
+            return _refuse(403, "playlistContainsMaximumNumberOfVideos")
+        item = FakeItem(self._new_id("PI"), video_id)
+        playlist.items.insert(position, item)  # the same video may be there already
+        return JSONResponse(_item_json(playlist, item, position))
+
+
+def _refuse(status: int, reason: str, message: str = "The request failed.") -> Response:
+    body = youtube_error(status, reason)
+    body["error"]["message"] = message
+    return JSONResponse(body, status)
+
+
+def _whole(text: str) -> int | None:
+    return int(text) if text.isascii() and text.isdigit() else None
+
+
+def _entities(text: str) -> str:
+    return html.escape(text).replace("&#x27;", "&#39;")
+
+
+def _item_json(playlist: FakePlaylist, item: FakeItem, position: int) -> dict[str, Any]:
+    return {
+        "id": item.id,
+        "snippet": {
+            "playlistId": playlist.id,
+            "position": position,
+            "resourceId": {"kind": "youtube#video", "videoId": item.video_id},
+        },
+    }
+
+
+def _video_item(video: FakeVideo, parts: set[str]) -> dict[str, Any]:
+    item: dict[str, Any] = {"kind": "youtube#video", "id": video.id}
+    if "snippet" in parts:
+        item["snippet"] = {
+            "title": video.title,
+            "channelTitle": video.channel,
+            "description": video.description,
+            "liveBroadcastContent": video.live,
+        }
+    if "contentDetails" in parts:
+        details: dict[str, Any] = {"duration": video.duration}
+        if video.allowed is not None:
+            details["regionRestriction"] = {"allowed": sorted(video.allowed)}
+        elif video.blocked is not None:
+            details["regionRestriction"] = {"blocked": sorted(video.blocked)}
+        item["contentDetails"] = details
+    if "status" in parts:
+        item["status"] = {"privacyStatus": video.privacy, "uploadStatus": video.upload_status}
+    return item
