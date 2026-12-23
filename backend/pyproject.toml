@@ -3,10 +3,23 @@ name = "segue"
 version = "0.1.0"
 description = "Move Spotify likes and playlists to YouTube Music"
 requires-python = ">=3.12"
-dependencies = ["rapidfuzz>=3.9"]
+dependencies = [
+    "alembic>=1.20.1",
+    "cryptography>=51.0.1",
+    "fastapi>=0.168.4",
+    "httpx>=0.29.0",
+    "pydantic-settings>=2.16.4",
+    "rapidfuzz>=3.9",
+    "sqlalchemy>=2.1.10",
+    "uvicorn>=0.58.0",
+]
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11"]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+    "mypy>=1.11",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -24,6 +37,9 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+"migrations/versions/*" = ["E501"]
 
 [tool.mypy]
 strict = true
