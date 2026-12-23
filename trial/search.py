@@ -4,6 +4,10 @@ Reads only. It never writes to YouTube or Spotify. Every search response is save
 next request, so a rerun (or a stop at the daily allowance) never repeats a search.
 Output goes to trial/out/: review.csv (accepted, for the owner to check) and not_accepted.csv.
 Nothing printed here contains a song title.
+
+--older tests likes 101 to 200 with the artist-first method (a search with the phrase
+"Provided to YouTube by", then a plain search only when nothing was accepted). Its files live
+in trial/out/older/; the allowance file stays shared.
 """
 
 import argparse
@@ -12,6 +16,7 @@ import html
 import os
 import re
 import sys
+import time
 from collections import Counter
 from datetime import datetime, time as dtime, timedelta
 from zoneinfo import ZoneInfo
@@ -19,7 +24,7 @@ from zoneinfo import ZoneInfo
 import common
 from common import ApiError
 from segue.matching.choose import ACCEPT, decide
-from segue.matching.clean import search_query
+from segue.matching.clean import artist_search_query, search_query
 from segue.matching.score import Song, Video
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
@@ -32,39 +37,52 @@ REVIEW_HEADER = ["number", "song", "artist", "chosen title", "channel", "link", 
 NOT_ACCEPTED_HEADER = ["number", "song", "artist", "best candidate title", "channel", "link", "score", "reason"]
 CHANNEL_NAMES = {0: "Topic channel", 1: "artist's own channel", 2: "other channel"}
 OUT_OF_QUOTA = ("quotaExceeded", "dailyLimitExceeded")
+TEMPORARY = ("rateLimitExceeded", "userRateLimitExceeded")  # YouTube refuses for now, allowance is left
+RETRY_WAITS = (5, 10, 20, 40)  # seconds before each retry of a refused search
+SEARCH_GAP = 1  # seconds between searches in --older mode
+OLDER_OFFSETS = (100, 150)
+MIN_SHARE = 80  # percent of the scored songs, for the --older sample
+sleep = time.sleep  # tests replace this
+OLDER = False  # set by main() for --older
 LINK = "https://music.youtube.com/watch?v={}"
 DURATION = re.compile(r"^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$")
 
 
 # ---- files -----------------------------------------------------------------
 
+def sample_dir():
+    return common.OUT / "older" if OLDER else common.OUT
+
+
 def likes_path():
-    return common.OUT / "likes.json"
+    return sample_dir() / "likes.json"
 
 
 def videos_path():
-    return common.OUT / "videos.json"
+    return sample_dir() / "videos.json"
 
 
-def search_path(song_id):
-    return common.OUT / "search" / f"{song_id}.json"
+def search_path(song_id, kind=None):
+    """The saved search of a song; kind is "artist" or "plain" in --older mode."""
+    return sample_dir() / "search" / (f"{song_id}.json" if kind is None else f"{song_id}.{kind}.json")
 
 
 def review_path():
-    return common.OUT / "review.csv"
+    return sample_dir() / "review.csv"
 
 
 def not_accepted_path():
-    return common.OUT / "not_accepted.csv"
+    return sample_dir() / "not_accepted.csv"
 
 
 # ---- reading likes ---------------------------------------------------------
 
 def fetch_likes():
-    """The newest likes, two pages. Local files and entries without a track are skipped."""
+    """The newest likes (--older: likes 101 to 200), two pages. Local files and entries without a track are skipped."""
     likes = []
-    for page in range(LIKE_PAGES):
-        items = common.spotify("me/tracks", limit=PAGE_SIZE, offset=page * PAGE_SIZE).get("items", [])
+    offsets = OLDER_OFFSETS if OLDER else [page * PAGE_SIZE for page in range(LIKE_PAGES)]
+    for offset in offsets:
+        items = common.spotify("me/tracks", limit=PAGE_SIZE, offset=offset).get("items", [])
         for item in items:
             track = item.get("track")
             if not track or track.get("is_local") or not track.get("id") or not track.get("artists"):
@@ -134,9 +152,93 @@ def run_searches(likes):
     return used, 0
 
 
-def search_results(song_id):
+class Stop(Exception):
+    """The run stops here: "allowance" (used up), "refused" (YouTube says later) or "durations"."""
+
+    def __init__(self, why, attempts=0):
+        super().__init__(why)
+        self.why = why
+        self.attempts = attempts  # searches sent in the attempt that stopped
+
+
+def is_temporary(error):
+    return error.status == 429 or (error.status == 403 and error.reason in TEMPORARY)
+
+
+def search_saved(path, query, first):
+    """One search, saved at path. Waits between searches and retries temporary refusals.
+
+    Every attempt counts against the allowance, and none is sent once it is used up.
+    Returns the number of attempts made.
+    """
+    attempts = 0
+    if not first:
+        sleep(SEARCH_GAP)
+    for wait in (*RETRY_WAITS, None):
+        if searches_left() == 0:
+            raise Stop("allowance", attempts)
+        attempts += 1
+        try:
+            data = common.google("GET", "search", part="snippet", q=query, type="video",
+                                 videoCategoryId="10", maxResults=50)
+        except ApiError as e:
+            if e.reason in OUT_OF_QUOTA:
+                raise Stop("allowance", attempts) from e
+            if not is_temporary(e):
+                raise
+            if wait is None:
+                raise Stop("refused", attempts) from e
+            sleep(wait)
+            continue
+        common.write_json(path, data)
+        return attempts
+    raise AssertionError("unreachable")
+
+
+def saved_found(like, kinds):
+    """The videos of the saved searches of a song, each video once."""
+    found, seen = [], set()
+    for kind in kinds:
+        for video in search_results(like["id"], kind) or []:
+            if video[0] not in seen:
+                seen.add(video[0])
+                found.append(video)
+    return found
+
+
+def search_older(likes):
+    """Artist-first search, one song completely before the next.
+
+    Returns (searches used, why it stopped: None, "allowance", "refused" or "durations").
+    """
+    used, first, why = 0, True, None
+    try:
+        for like in likes:
+            for kind, query in (("artist", artist_search_query), ("plain", search_query)):
+                path = search_path(like["id"], kind)
+                if not path.exists():
+                    used += search_saved(path, query(song_of(like)), first)
+                    first = False
+                kinds = ("artist",) if kind == "artist" else ("artist", "plain")
+                try:
+                    durations = fetch_durations({i for i, _, _ in saved_found(like, kinds)})
+                except ApiError as e:
+                    if e.reason not in OUT_OF_QUOTA:
+                        raise
+                    raise Stop("durations") from e
+                if kind == "artist":
+                    result = judge(like, durations, saved_found(like, ("artist",)))
+                    if result and result[0] == "accepted":
+                        break
+    except Stop as stop:
+        used += stop.attempts
+        why = stop.why
+    return used, why
+
+
+def search_results(song_id, kind=None):
     """(video id, title, channel) for each video in a saved search, entities decoded."""
-    data = common.read_json(search_path(song_id))
+    data = common.read_json(search_path(song_id, kind))
     if data is None:
         return None
     found = []
@@ -173,13 +275,14 @@ def fetch_durations(ids):
 
 # ---- deciding --------------------------------------------------------------
 
-def judge(like, durations):
+def judge(like, durations, found=None):
     """('accepted' | 'rejected', Scored | None, reason) for one song.
 
     None when it cannot be scored yet: not searched, or some durations are not fetched.
     A video saved as null is known to be gone and is left out.
     """
-    found = search_results(like["id"])
+    if found is None:
+        found = search_results(like["id"])
     if found is None or any(i not in durations for i, _, _ in found):
         return None
     videos = [Video(id=i, title=t, channel=c, duration_s=durations[i]) for i, t, c in found if durations.get(i) is not None]
@@ -190,6 +293,30 @@ def judge(like, durations):
         return "rejected", None, "no results"
     best = decision.candidates[0]
     return "rejected", best, "version words differ" if best.score >= ACCEPT else "score below 0.80"
+
+
+def judge_older(like, durations):
+    """Like judge, for the artist-first method: the result and the search that decided it (1 or 2).
+
+    None while search 2 is still to do (search 1 accepted nothing and no plain search is saved).
+    """
+    if search_results(like["id"], "artist") is None:
+        return None
+    first = judge(like, durations, saved_found(like, ("artist",)))
+    if first is None or first[0] == "accepted":
+        return first and (*first, 1)
+    if search_results(like["id"], "plain") is None:
+        return None
+    second = judge(like, durations, saved_found(like, ("artist", "plain")))
+    return second and (*second, 2)
+
+
+def searches_still_to_do(like, durations):
+    """Whether a song still lacks a search: search 1, or search 2 after search 1 accepted nothing."""
+    if search_results(like["id"], "artist") is None:
+        return True
+    first = judge(like, durations, saved_found(like, ("artist",)))
+    return bool(first and first[0] != "accepted" and search_results(like["id"], "plain") is None)
 
 
 # ---- csv -------------------------------------------------------------------
@@ -235,7 +362,7 @@ def write_outputs(likes, results):
                 r = old[str(number)]
                 review.append([r.get(h, "") for h in REVIEW_HEADER])
             continue
-        kind, scored, reason = result
+        kind, scored, reason = result[:3]
         link = LINK.format(scored.video.id) if scored else ""
         row = [*song_cells(number, like), safe(scored.video.title) if scored else "",
                safe(scored.video.channel) if scored else "", link, scored.score if scored else ""]
@@ -250,42 +377,70 @@ def write_outputs(likes, results):
 
 # ---- main ------------------------------------------------------------------
 
-def run(args):
-    likes = load_likes(args.offline)
-    if not likes:
-        sys.exit("No saved likes in trial/out/likes.json. Run without --offline first.")
-    used, pending = 0, sum(1 for like in likes if not search_path(like["id"]).exists())
-    if not args.offline:
-        used, pending = run_searches(likes)
-    ids = {i for like in likes for i, _, _ in (search_results(like["id"]) or [])}
-    out_of_quota = False
-    if args.offline:
-        durations = common.read_json(videos_path(), {})
-    else:
-        try:
-            durations = fetch_durations(ids)
-        except ApiError as e:
-            if e.reason not in OUT_OF_QUOTA:
-                raise
-            durations = common.read_json(videos_path(), {})
-            out_of_quota = True
-    unknown = len(ids - set(durations))
-
-    results = [judge(like, durations) for like in likes]
-    write_outputs(likes, results)
-
-    judged = [r for r in results if r]
+def print_counts(judged, used):
     accepted = [r for r in judged if r[0] == "accepted"]
     print(f"accepted {len(accepted)}, review {len(judged) - len(accepted)}, searches used {used}")
     reasons = Counter(r[2] for r in judged if r[0] == "rejected")
     print("not accepted: " + ", ".join(f"{k} {reasons.get(k, 0)}" for k in ("score below 0.80", "version words differ", "no results")))
     ranks = Counter(r[1].channel_rank for r in accepted)
     print("accepted by channel: " + ", ".join(f"{name} {ranks.get(rank, 0)}" for rank, name in CHANNEL_NAMES.items()))
-    if pending:
+
+
+def print_older_counts(likes, results):
+    judged = [(like, r) for like, r in zip(likes, results) if r]
+    accepted = [r for _, r in judged if r[0] == "accepted"]
+    first = sum(1 for r in accepted if r[3] == 1)
+    print(f"accepted from search 1: {first}, needed search 2: {len(accepted) - first}")
+    saved = sum(1 for like, _ in judged for kind in ("artist", "plain") if search_path(like["id"], kind).exists())
+    print(f"average searches per scored song: {saved / len(judged) if judged else 0:.2f}")
+
+
+def run(args):
+    likes = load_likes(args.offline)
+    if not likes:
+        sys.exit(f"No saved likes in trial/out/{'older/' if OLDER else ''}likes.json. Run without --offline first.")
+    used, why = 0, None
+    if OLDER:
+        if not args.offline:
+            used, why = search_older(likes)
+        ids = {i for like in likes for kind in ("artist", "plain") for i, _, _ in (search_results(like["id"], kind) or [])}
+        durations = common.read_json(videos_path(), {})
+        results = [judge_older(like, durations) for like in likes]
+        pending = sum(1 for like in likes if searches_still_to_do(like, durations))
+        out_of_quota = why == "durations"
+    else:
+        pending = sum(1 for like in likes if not search_path(like["id"]).exists())
+        if not args.offline:
+            used, pending = run_searches(likes)
+        ids = {i for like in likes for i, _, _ in (search_results(like["id"]) or [])}
+        out_of_quota = False
+        if args.offline:
+            durations = common.read_json(videos_path(), {})
+        else:
+            try:
+                durations = fetch_durations(ids)
+            except ApiError as e:
+                if e.reason not in OUT_OF_QUOTA:
+                    raise
+                durations = common.read_json(videos_path(), {})
+                out_of_quota = True
+        results = [judge(like, durations) for like in likes]
+    unknown = len(ids - set(durations))
+    write_outputs(likes, results)
+
+    judged = [r for r in results if r]
+    print_counts(judged, used)
+    if OLDER:
+        print_older_counts(likes, results)
+    unit = "songs" if OLDER else "searches"
+    if why == "refused":
+        print(f"YouTube is refusing searches for now: {pending} songs still to do. "
+              "Run this again later; saved searches are not repeated.")
+    elif pending:
         if args.offline:
             print(f"Missing: {pending} songs have no saved search, so they are not scored.")
         else:
-            print(f"Allowance used up: {pending} searches still to do. It resets at {reset_time_local()}. "
+            print(f"Allowance used up: {pending} {unit} still to do. It resets at {reset_time_local()}. "
                   "Run this again then; saved searches are not repeated.")
     if unknown:
         print(f"Missing: {unknown} videos have no saved duration, so songs that need them are not scored." + (
@@ -299,7 +454,7 @@ def run(args):
 def result():
     rows = read_csv(review_path())
     if not rows:
-        sys.exit("No accepted songs in trial/out/review.csv. Run search.py first.")
+        sys.exit(f"No accepted songs in trial/out/{'older/' if OLDER else ''}review.csv. Run search.py first.")
     wrong = sum(1 for r in rows if r.get(WRONG, "").strip())  # any mark counts as wrong
     not_accepted = len(read_csv(not_accepted_path()))
     print(f"accepted {len(rows)}, wrong {wrong}, not accepted {not_accepted}")
@@ -310,19 +465,29 @@ def result():
         return
     if wrong == 0:
         print("No row is marked. This result only holds if every link has been opened.")
-    passed = len(rows) >= MIN_ACCEPTED and wrong <= MAX_WRONG
-    print(f"test {'passed' if passed else 'not passed'} (needs at least {MIN_ACCEPTED} accepted and at most {MAX_WRONG} wrong)")
+    if OLDER:  # a share of the scored songs, whatever their number
+        passed = len(rows) * 100 >= MIN_SHARE * total and wrong <= MAX_WRONG
+        need = f"at least {MIN_SHARE}% of the scored songs accepted and at most {MAX_WRONG} wrong"
+    else:
+        passed = len(rows) >= MIN_ACCEPTED and wrong <= MAX_WRONG
+        need = f"at least {MIN_ACCEPTED} accepted and at most {MAX_WRONG} wrong"
+    print(f"test {'passed' if passed else 'not passed'} (needs {need})")
 
 
 def main(argv=None):
+    global OLDER
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--offline", action="store_true", help="use only saved files; make no request")
     ap.add_argument("--result", action="store_true", help="count the owner's marks in review.csv")
+    ap.add_argument("--older", action="store_true", help="test likes 101 to 200, artist-first; files in trial/out/older/")
     args = ap.parse_args(argv)
+    OLDER = args.older
     try:
         result() if args.result else run(args)
     except ApiError as e:
         sys.exit(str(e))
+    finally:
+        OLDER = False
 
 
 if __name__ == "__main__":

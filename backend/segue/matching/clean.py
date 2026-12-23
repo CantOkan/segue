@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -213,3 +214,20 @@ def search_query(song: Song) -> str:
     title = _strip_noise(song.title).strip() or song.title.strip()
     parts = [title, song.artists[0]] if song.artists else [title]
     return " ".join(part for part in parts if part)
+
+
+_ARTIST_PHRASE = '"Provided to YouTube by"'
+
+
+def artist_search_query(song: Song) -> str:
+    """The search text plus the quoted phrase that artist-owned uploads carry in their description.
+
+    Double quotes in the song's own title or artist are removed first, so they cannot pair up
+    with the quotes of the phrase.
+    """
+    plain = replace(
+        song,
+        title=song.title.replace('"', ""),
+        artists=tuple(artist.replace('"', "") for artist in song.artists),
+    )
+    return f"{_WHITESPACE.sub(' ', search_query(plain)).strip()} {_ARTIST_PHRASE}"

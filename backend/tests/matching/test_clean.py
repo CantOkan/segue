@@ -1,6 +1,13 @@
 import pytest
 
-from segue.matching.clean import clean_title, fold, part_numbers, search_query, version_words
+from segue.matching.clean import (
+    artist_search_query,
+    clean_title,
+    fold,
+    part_numbers,
+    search_query,
+    version_words,
+)
 from segue.matching.score import Song
 
 
@@ -53,6 +60,20 @@ def test_search_query_removes_remaster_note_and_survives_no_artist() -> None:
         "Here Comes The Sun The Beatles"
     )
     assert search_query(Song("Creep", (), 238)) == "Creep"
+
+
+def test_artist_search_query_adds_the_quoted_phrase() -> None:
+    song = Song("Şımarık (feat. X)", ("Tarkan", "X"), 192)
+    assert artist_search_query(song) == 'Şımarık Tarkan "Provided to YouTube by"'
+    assert artist_search_query(song) == search_query(song) + ' "Provided to YouTube by"'
+    assert search_query(song) == "Şımarık Tarkan"  # unchanged
+
+
+def test_artist_search_query_removes_double_quotes_of_the_song() -> None:
+    song = Song('Say "Hello" Again', ('The "Mock" Band',), 200)
+    assert artist_search_query(song) == 'Say Hello Again The Mock Band "Provided to YouTube by"'
+    assert artist_search_query(song).count('"') == 2
+    assert artist_search_query(Song("Creep", (), 238)) == 'Creep "Provided to YouTube by"'
 
 
 @pytest.mark.parametrize(

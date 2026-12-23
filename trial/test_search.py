@@ -330,3 +330,241 @@ def test_marked_row_of_an_unscored_song_is_kept(fake):
     search.main(["--offline"])
     kept = [r for r in rows(common.OUT / "review.csv") if r["number"] == "5"]
     assert len(kept) == 1 and kept[0][search.WRONG] == "x" and kept[0]["link"].endswith("good5")
+
+
+# ---- --older: likes 101 to 200, artist-first ---------------------------------
+
+PHRASE = '"Provided to YouTube by"'
+OLDER_OUT = lambda: common.OUT / "older"  # noqa: E731
+
+
+class OlderFake(Fake):
+    """Spotify answers by offset (100 and 150). The artist-first search of the songs in
+    `plain_only` finds nothing useful; their plain search finds the song."""
+
+    def __init__(self, songs=5):
+        super().__init__(songs)
+        self.plain_only = set()
+        self.refusals = []  # (status, reason) answers given to the next searches, in order
+        self.queries = []
+
+    def handle(self, req):
+        q = dict(req.url.params)
+        if req.url.host == "api.spotify.com":
+            self.requests.append((req.method, "spotify", q))
+            start = int(q["offset"]) - 100
+            items = [{"track": self.track(n)} for n in range(start + 1, min(start + 50, self.songs) + 1)]
+            return httpx.Response(200, json={"items": items})
+        route = req.url.path.removeprefix("/youtube/v3/")
+        if route == "search":
+            self.requests.append((req.method, route, q))
+            self.queries.append(q["q"])
+            if self.refusals:
+                status, reason = self.refusals.pop(0)
+                return httpx.Response(status, json={"error": {"errors": [{"reason": reason}]}})
+            n = q["q"].split()[0].removeprefix("Song")
+            response = self.search_response(n)
+            if PHRASE in q["q"] and n in self.plain_only:
+                response["items"] = response["items"][1:]
+            return httpx.Response(200, json=response)
+        return super().handle(req)
+
+
+@pytest.fixture
+def older(tmp_path, monkeypatch):
+    f = OlderFake()
+    monkeypatch.setattr(common, "OUT", tmp_path / "out")
+    monkeypatch.setattr(common, "ENV_FILE", tmp_path / "none.env")
+    monkeypatch.setattr(common, "transport", httpx.MockTransport(f.handle))
+    monkeypatch.setenv("SPOTIFY_CLIENT_ID", "client-id")
+    for service in ("google", "spotify"):
+        common.write_json(common.token_path(service), {"access_token": "tok", "refresh_token": "r", "expires_at": time.time() + 3600})
+    f.sleeps = []
+    monkeypatch.setattr(search, "sleep", f.sleeps.append)
+    return f
+
+
+def set_used(n):
+    today = datetime.now(search.PACIFIC).date().isoformat()
+    common.write_json(common.OUT / "usage.json", {"date": today, "units": 0, "searches": n})
+
+
+def used_now():
+    return common.read_json(common.OUT / "usage.json")["searches"]
+
+
+def test_older_reads_likes_101_to_200(older, capsys):
+    older.songs = 60
+    with pytest.raises(SystemExit):
+        search.main(["--older", "--offline"])  # no saved likes yet: nothing is requested
+    assert older.requests == []
+    set_used(0)
+    older.songs = 60
+    search.main(["--older"])
+    assert [q["offset"] for _, r, q in older.requests if r == "spotify"] == ["100", "150"]
+    assert len(common.read_json(OLDER_OUT() / "likes.json")) == 60
+
+
+def test_artist_search_accepted_means_no_second_search(older, capsys):
+    search.main(["--older"])
+    out = capsys.readouterr().out
+    assert older.count("search") == 5
+    assert all(q.endswith(PHRASE) for q in older.queries)
+    assert sorted(p.name for p in (OLDER_OUT() / "search").glob("*.json")) == [f"s{n}.artist.json" for n in range(1, 6)]
+    assert "accepted 5, review 0, searches used 5" in out
+    assert "accepted from search 1: 5, needed search 2: 0" in out
+    assert "average searches per scored song: 1.00" in out
+    assert "Song" not in out and "Artist" not in out
+
+
+def test_artist_search_not_accepted_leads_to_plain_search_and_joint_decision(older, capsys):
+    older.plain_only = {"2", "4"}
+    search.main(["--older"])
+    out = capsys.readouterr().out
+    assert older.count("search") == 7
+    plain = [q for q in older.queries if not q.endswith(PHRASE)]
+    assert sorted(plain) == ["Song2 Artist2", "Song4 Artist4"]
+    assert (OLDER_OUT() / "search" / "s2.plain.json").exists() and not (OLDER_OUT() / "search" / "s1.plain.json").exists()
+    assert "accepted 5, review 0, searches used 7" in out
+    assert "accepted from search 1: 3, needed search 2: 2" in out
+    assert "average searches per scored song: 1.40" in out
+    assert len(rows(OLDER_OUT() / "review.csv")) == 5
+
+
+def test_decision_uses_both_searches_each_video_once(older):
+    older.plain_only = {"1"}
+    common.write_json(common.OUT / "older" / "likes.json", [Fake.track(1) | {"title": "Song1", "artists": ["Artist1"], "duration_s": 200}])
+    search.main(["--older"])
+    # the video of the plain search is judged together with the artist search's
+    assert [r["link"] for r in rows(OLDER_OUT() / "review.csv")] == ["https://music.youtube.com/watch?v=good1"]
+    asked = [i for _, r, q in older.requests if r == "videos" for i in q["id"].split(",")]
+    assert sorted(asked) == ["good1", "other1"] and len(asked) == len(set(asked))
+
+
+def test_older_stop_between_search_1_and_search_2_continues_without_repeating(older, capsys):
+    older.plain_only = {"1"}
+    set_used(common.DAILY_SEARCHES - 1)
+    search.main(["--older"])
+    out = capsys.readouterr().out
+    assert older.count("search") == 1
+    assert (OLDER_OUT() / "search" / "s1.artist.json").exists()
+    assert "accepted 0, review 0, searches used 1" in out  # song 1 is not scored yet
+    assert "scored 0 of 5 songs" in out and "5 songs still to do" in out and "resets at" in out
+    assert rows(OLDER_OUT() / "review.csv") == [] and rows(OLDER_OUT() / "not_accepted.csv") == []
+    common.write_json(common.OUT / "usage.json", {"date": "2000-01-01", "units": 0, "searches": 100})
+    older.requests.clear()
+    older.queries.clear()
+    search.main(["--older"])
+    assert older.queries == ["Song1 Artist1", *[f"Song{n} Artist{n} {PHRASE}" for n in range(2, 6)]]
+    assert len(rows(OLDER_OUT() / "review.csv")) == 5
+    older.requests.clear()
+    search.main(["--older"])
+    assert older.count("search") == 0 and older.count("videos") == 0 and older.count("spotify") == 0
+
+
+def test_older_never_touches_the_first_samples_files(older):
+    first = {"likes.json": [1], "videos.json": {"v": 1}, "search/s1.json": {"items": []}}
+    for name, data in first.items():
+        common.write_json(common.OUT / name, data)
+    search.write_csv(common.OUT / "review.csv", search.REVIEW_HEADER, [[1, "a", "b", "c", "d", "e", 1, ""]])
+    search.write_csv(common.OUT / "not_accepted.csv", search.NOT_ACCEPTED_HEADER, [])
+    before = {p: p.read_bytes() for p in common.OUT.rglob("*") if p.is_file()}
+    search.main(["--older"])
+    for p, content in before.items():
+        assert p.read_bytes() == content, p
+    names = {p.relative_to(OLDER_OUT()).as_posix() for p in OLDER_OUT().rglob("*") if p.is_file()}
+    assert {"likes.json", "videos.json", "review.csv", "not_accepted.csv"} <= names
+    assert used_now() == 5  # the allowance file is shared
+    assert not (common.OUT / "older" / "usage.json").exists()
+
+
+def test_older_offline_makes_no_request(older, capsys):
+    search.main(["--older"])
+    (OLDER_OUT() / "search" / "s5.artist.json").unlink()
+    older.requests.clear()
+    capsys.readouterr()
+    search.main(["--older", "--offline"])
+    out = capsys.readouterr().out
+    assert older.requests == []
+    assert "accepted 4, review 0" in out and "scored 4 of 5 songs" in out
+
+
+def test_a_429_is_retried_with_growing_waits(older):
+    older.refusals = [(429, "rateLimitExceeded")] * 3
+    search.main(["--older"])
+    assert older.sleeps[:3] == [5, 10, 20]
+    assert older.count("search") == 5 + 3
+    assert used_now() == 8  # every attempt counts
+    assert len(rows(OLDER_OUT() / "review.csv")) == 5
+    assert older.sleeps.count(1) == 4  # one second between searches, none before the first
+
+
+def test_a_403_rate_limit_is_also_retried(older):
+    older.refusals = [(403, "userRateLimitExceeded"), (403, "rateLimitExceeded")]
+    search.main(["--older"])
+    assert older.sleeps[:2] == [5, 10]
+    assert len(rows(OLDER_OUT() / "review.csv")) == 5
+
+
+def test_after_the_fourth_retry_it_stops_cleanly(older, capsys):
+    older.refusals = [(429, "rateLimitExceeded")] * 5
+    search.main(["--older"])
+    out = capsys.readouterr().out
+    assert [s for s in older.sleeps if s != 1] == [5, 10, 20, 40]
+    assert older.count("search") == 5 and used_now() == 5
+    assert "YouTube is refusing searches for now" in out and "later" in out
+    assert "searches used 5" in out  # failed attempts are counted
+    assert "resets at" not in out
+    assert "scored 0 of 5 songs" in out
+    assert not list((OLDER_OUT() / "search").glob("*.json"))
+    older.requests.clear()
+    search.main(["--older"])  # a later run continues
+    assert len(rows(OLDER_OUT() / "review.csv")) == 5
+
+
+def test_local_limit_holds_during_retries(older, capsys):
+    set_used(common.DAILY_SEARCHES - 2)
+    older.refusals = [(429, "rateLimitExceeded")] * 5
+    search.main(["--older"])
+    out = capsys.readouterr().out
+    assert older.count("search") == 2 and used_now() == common.DAILY_SEARCHES
+    assert "resets at" in out
+    older.refusals = [(429, "rateLimitExceeded")] * 5
+    search.main(["--older"])  # still no allowance: no request, no overshoot
+    assert older.count("search") == 2 and used_now() == common.DAILY_SEARCHES
+
+
+@pytest.mark.parametrize("reason", ["quotaExceeded", "dailyLimitExceeded"])
+def test_quota_errors_stop_at_once_in_older_mode(older, capsys, reason):
+    older.refusals = [(403, reason)]
+    search.main(["--older"])
+    out = capsys.readouterr().out
+    assert older.count("search") == 1 and 5 not in older.sleeps
+    assert "resets at" in out and "refusing" not in out and "searches used 1" in out
+
+
+def test_older_sends_only_get_requests(older):
+    older.plain_only = {"1"}
+    older.refusals = [(429, "rateLimitExceeded")]
+    search.main(["--older"])
+    search.main(["--older", "--offline"])
+    assert older.methods() == {"GET"}
+
+
+def test_older_result_uses_the_share_of_scored_songs(older, capsys):
+    common.write_json(OLDER_OUT() / "likes.json", [{}] * 60)
+    path = OLDER_OUT()
+    search.write_csv(path / "review.csv", search.REVIEW_HEADER, review_rows(48, {1: "x"}))
+    search.write_csv(path / "not_accepted.csv", search.NOT_ACCEPTED_HEADER, [[n, "s", "a", "", "", "", "", "no results"] for n in range(12)])
+    search.main(["--older", "--result"])
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "accepted 48, wrong 1, not accepted 12"
+    assert lines[1] == "test passed (needs at least 80% of the scored songs accepted and at most 1 wrong)"
+    search.write_csv(path / "review.csv", search.REVIEW_HEADER, review_rows(47, {1: "x"}))
+    search.write_csv(path / "not_accepted.csv", search.NOT_ACCEPTED_HEADER, [[n, "s", "a", "", "", "", "", "no results"] for n in range(13)])
+    search.main(["--older", "--result"])
+    assert "test not passed" in capsys.readouterr().out
+    search.write_csv(path / "not_accepted.csv", search.NOT_ACCEPTED_HEADER, [])
+    search.main(["--older", "--result"])
+    out = capsys.readouterr().out
+    assert "13 songs are not scored yet" in out and "passed" not in out

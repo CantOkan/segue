@@ -78,3 +78,22 @@ Run `cd trial && uv run search.py`, open `trial/out/review.csv`, mark wrong ones
 | Accepted from a Topic channel / the artist's own channel / another channel | |
 | Did the test pass? | |
 | If rules were adjusted: how many songs were added to `CASES`, and the counts after rerunning with `--offline` | |
+
+## Search trial, second sample (likes 101 to 200, artist-first)
+
+Run `cd trial && uv run search.py --older`, open `trial/out/older/review.csv`, mark wrong ones with `x`, then run `uv run search.py --older --result`. The test passes with at least 80% of the scored songs accepted and at most 1 wrong. Counts only: no titles.
+
+| Question | Answer |
+|---|---|
+| Searches used (total over all runs) | |
+| Songs scored | |
+| Accepted | |
+| Accepted from search 1 / needed search 2 | |
+| Average searches per scored song | |
+| Wrong among accepted | |
+| Not accepted: score below 0.80 | |
+| Not accepted: version words differ | |
+| Not accepted: no results | |
+| Accepted from a Topic channel / the artist's own channel / another channel | |
+| Did YouTube refuse searches for now (429)? How many times? | |
+| Did the test pass? | |
