@@ -1,0 +1,87 @@
+"""What the database says about a song: one word for its state, one sentence for a failure."""
+
+from collections.abc import Sequence
+from itertools import batched
+from typing import Literal
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from segue.errors import ErrorKind
+from segue.models import Match, MatchState, Write, WriteState
+
+SongStatus = Literal["moved", "waiting", "review", "failed", "skipped"]
+
+UNFINISHED: tuple[WriteState, ...] = ("waiting", "sending")
+_CHUNK = 500
+_DECIDED_BY_MATCH: dict[MatchState, SongStatus] = {
+    "skipped": "skipped",
+    "review": "review",
+    "failed": "failed",
+}
+
+
+def song_status(session: Session, track_id: int) -> SongStatus:
+    return song_statuses(session, [track_id])[track_id]
+
+
+def song_statuses(session: Session, track_ids: Sequence[int]) -> dict[int, SongStatus]:
+    """The status of each song, in the order given.
+
+    It goes by the planned writes, so `sync_writes` has to run first: a song without any
+    has nothing left to do and counts as moved.
+    """
+    by_match: dict[int, SongStatus] = {}
+    writes: dict[int, set[WriteState]] = {}
+    for chunk in batched(track_ids, _CHUNK):
+        for track_id, match in session.execute(
+            select(Match.track_id, Match.state).where(
+                Match.track_id.in_(chunk), Match.state.in_(_DECIDED_BY_MATCH)
+            )
+        ):
+            by_match[track_id] = _DECIDED_BY_MATCH[match]
+        for write_track, state in session.execute(
+            select(Write.track_id, Write.state).where(Write.track_id.in_(chunk)).distinct()
+        ):
+            if write_track is not None:
+                writes.setdefault(write_track, set()).add(state)
+    return {
+        track_id: by_match.get(track_id) or _from_writes(writes.get(track_id, set()))
+        for track_id in track_ids
+    }
+
+
+def _from_writes(states: set[WriteState]) -> SongStatus:
+    if not states.isdisjoint(UNFINISHED):
+        return "waiting"
+    return "failed" if "failed" in states else "moved"
+
+
+_REASONS: dict[ErrorKind, str] = {
+    "busy": "YouTube did not respond.",
+    "allowance": "Today's YouTube allowance is used up.",
+    "signed_out": "Segue is no longer signed in to YouTube.",
+    "no_channel": "Your Google account has no YouTube channel.",
+    "video_removed": "The video was removed.",
+    "rating_disabled": "Likes are turned off for this video.",
+    "playlist_full": "The YouTube playlist is full.",
+    "playlist_gone": "The YouTube playlist no longer exists.",
+    "already_there": "The video is already there.",
+    "not_found_at_check": "The song was missing on YouTube at the final check.",
+    "unknown": "YouTube answered in a way Segue does not understand.",
+}
+_PLAYLIST_REASONS: dict[ErrorKind, str] = {
+    "playlist_full": "The YouTube playlist “{}” is full.",
+    "playlist_gone": "The YouTube playlist “{}” no longer exists.",
+    "already_there": "The video is already in the YouTube playlist “{}”.",
+    "not_found_at_check": "The song was missing in “{}” at the final check.",
+}
+
+
+def failure_text(kind: ErrorKind, playlist: str | None) -> str:
+    """Why a song could not be moved. `playlist` is the one it failed in, if it was one."""
+    if playlist is None:
+        return _REASONS[kind]
+    if kind in _PLAYLIST_REASONS:
+        return _PLAYLIST_REASONS[kind].format(playlist)
+    return f"{_REASONS[kind]} The song is not in “{playlist}” yet."

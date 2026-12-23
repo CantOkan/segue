@@ -1,0 +1,102 @@
+"""What searching, writing and the loop share: the way to the target, and telling what changed."""
+
+from collections.abc import Awaitable, Callable, Sequence
+from itertools import batched
+from typing import Literal, get_args
+
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session, sessionmaker
+
+from segue.allowance.ledger import Allowance
+from segue.clock import Clock, Sleep
+from segue.errors import ErrorKind, ServiceError
+from segue.models import Migration, MigrationState, Track
+from segue.targets.base import Target
+from segue.worker.events import Events
+from segue.worker.status import SongStatus, song_statuses
+
+StopReason = Literal["done", "allowance", "signed_out", "repeated_failures", "paused"]
+ActiveState = Literal["testing", "running", "checking"]
+
+ACTIVE_STATES: tuple[MigrationState, ...] = get_args(ActiveState)
+RETRY_DELAYS = (2, 4, 8, 16, 32)  # seconds, after "busy"
+
+_ENDS_THE_PASS: dict[ErrorKind, StopReason] = {
+    "allowance": "allowance",
+    "signed_out": "signed_out",
+    "no_channel": "signed_out",
+}
+_HANDLED: tuple[SongStatus, ...] = ("moved", "review", "failed")
+_CHUNK = 500
+
+
+class PassEnded(Exception):
+    """This pass cannot go on. Not a failure of the song it was working on."""
+
+    def __init__(self, reason: StopReason, kind: ErrorKind | None = None) -> None:
+        super().__init__(reason)
+        self.reason: StopReason = reason
+        self.kind = kind
+
+
+class Context:
+    def __init__(
+        self,
+        sessions: sessionmaker[Session],
+        target: Target,
+        allowance: Allowance,
+        clock: Clock,
+        sleep: Sleep,
+        events: Events,
+    ) -> None:
+        self.sessions = sessions
+        self.target = target
+        self.allowance = allowance
+        self.clock = clock
+        self.sleep = sleep
+        self.events = events
+
+    def migration_state(self) -> MigrationState:
+        with self.sessions() as session:
+            return session.scalars(select(Migration.state)).one()
+
+    def check_active(self) -> None:
+        """End the pass if the user paused the move, or anything else stopped it."""
+        if self.migration_state() not in ACTIVE_STATES:
+            raise PassEnded("paused")
+
+    async def call[T](
+        self, request: Callable[[], Awaitable[T]], *, before: Callable[[], None] | None = None
+    ) -> T:
+        """The only way to the target.
+
+        `before` runs once it is sure that the request is made. A `ServiceError` that comes
+        out of here is about this request; what stops everything comes out as `PassEnded`.
+        """
+        self.check_active()
+        if before is not None:
+            before()
+        try:
+            return await request()
+        except ServiceError as error:
+            if error.kind in _ENDS_THE_PASS:
+                raise PassEnded(_ENDS_THE_PASS[error.kind], error.kind) from None
+            raise
+        finally:
+            self.events.publish({"type": "allowance"})
+
+    def settle(self, track_ids: Sequence[int]) -> dict[int, SongStatus]:
+        """Note the day on which songs were first handled, and tell what became of them."""
+        with self.sessions.begin() as session:
+            statuses = song_statuses(session, track_ids)
+            handled = [track_id for track_id, status in statuses.items() if status in _HANDLED]
+            for chunk in batched(handled, _CHUNK):
+                session.execute(
+                    update(Track)
+                    .where(Track.id.in_(chunk), Track.handled_on.is_(None))
+                    .values(handled_on=self.allowance.today())
+                )
+        for track_id, status in statuses.items():
+            if status != "waiting":
+                self.events.publish({"type": "song", "id": track_id, "status": status})
+        return statuses

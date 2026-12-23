@@ -1,0 +1,151 @@
+"""The worker: one loop that lives as long as the app and moves songs while a move is on."""
+
+import asyncio
+import logging
+
+from sqlalchemy import update
+from sqlalchemy.orm import Session, sessionmaker
+
+from segue.allowance.ledger import Allowance
+from segue.clock import Clock, Sleep
+from segue.errors import ErrorKind
+from segue.models import Migration, MigrationState
+from segue.targets.base import Target
+from segue.worker.context import ACTIVE_STATES, Context, PassEnded, StopReason
+from segue.worker.events import Events
+from segue.worker.one_pass import Pass
+from segue.worker.searching import Searcher
+
+__all__ = ["Runner", "StopReason"]
+
+log = logging.getLogger(__name__)
+
+TEST_SONGS = 5
+TEST_SONGS_LOOKED_AT = 15
+NAP = 60  # seconds
+MAX_ERRORS = 10  # unexpected ones in a row
+
+
+class Runner:
+    def __init__(
+        self,
+        sessions: sessionmaker[Session],
+        target: Target,
+        allowance: Allowance,
+        clock: Clock,
+        sleep: Sleep,
+        events: Events,
+    ) -> None:
+        self._context = Context(sessions, target, allowance, clock, sleep, events)
+        self._searcher = Searcher(self._context)
+        self._woken = asyncio.Event()
+        self._loop: asyncio.AbstractEventLoop | None = None  # while run_forever runs
+        self._state: MigrationState | None = None  # when the current turn began
+
+    async def run_once(
+        self, stop_after_moved: int | None = None, max_songs: int | None = None
+    ) -> StopReason:
+        """Move songs until something ends the pass.
+
+        The limits are for the 5-song test: stop with "done" after so many songs were moved, or
+        looked at.
+        """
+        reason, _ = await self._pass(stop_after_moved, max_songs)
+        return reason
+
+    async def _pass(
+        self, stop_after_moved: int | None = None, max_songs: int | None = None
+    ) -> tuple[StopReason, ErrorKind | None]:
+        """Why the pass ended, and the failure behind it if there is one."""
+        try:
+            await Pass(self._context, self._searcher).run(stop_after_moved, max_songs)
+        except PassEnded as end:
+            log.info("the pass ended: %s", end.reason)
+            return end.reason, end.kind
+        return "done", None
+
+    def wake(self) -> None:
+        """End any wait now, or the next one if the worker is busy. Works from any thread."""
+        loop = self._loop
+        if loop is None:
+            self._woken.set()
+        else:
+            loop.call_soon_threadsafe(self._woken.set)
+
+    async def run_forever(self) -> None:
+        self._loop = asyncio.get_running_loop()
+        errors = 0
+        try:
+            while True:
+                try:
+                    await self._turn()
+                    errors = 0
+                except Exception as error:
+                    errors += 1
+                    # Only the type: the message can hold titles.
+                    log.warning("the worker met an unexpected %s", type(error).__name__)
+                    if errors >= MAX_ERRORS and self._give_up():
+                        errors = 0
+                    else:
+                        await self._nap()
+        finally:
+            self._loop = None
+
+    async def _turn(self) -> None:
+        """One pass and what follows from it, or one wait if there is nothing to do."""
+        self._woken.clear()  # before reading the state, so that no change is missed
+        self._state = state = self._context.migration_state()
+        if state not in ACTIVE_STATES:
+            await self._woken.wait()
+            return
+        # Taken before the pass: one that runs past midnight has a new allowance to use at once.
+        reset = self._context.allowance.next_reset()
+        if state == "testing":
+            reason, kind = await self._pass(TEST_SONGS, TEST_SONGS_LOOKED_AT)
+        else:
+            reason, kind = await self._pass()
+        if reason == "allowance":
+            while self._context.clock() < reset and not self._woken.is_set():
+                await self._nap()
+        elif reason in ("signed_out", "repeated_failures"):
+            self._change_state(state, "paused", kind)
+        elif reason == "done" and state == "testing":
+            self._change_state(state, "test_check", None)
+        elif reason == "done":
+            await self._woken.wait()
+
+    async def _nap(self) -> None:
+        """Sleep a minute at most, so that a computer that was asleep notices the new day."""
+        sleeping = asyncio.ensure_future(self._context.sleep(NAP))
+        waking = asyncio.ensure_future(self._woken.wait())
+        try:
+            await asyncio.wait((sleeping, waking), return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            sleeping.cancel()
+            waking.cancel()
+            await asyncio.gather(sleeping, waking, return_exceptions=True)
+
+    def _give_up(self) -> bool:
+        """Pause after too many unexpected errors. False if there is no move, or no way to."""
+        if self._state is None or self._state not in ACTIVE_STATES:
+            return False
+        try:
+            self._change_state(self._state, "paused", "unknown")
+        except Exception as error:
+            log.warning("the worker could not pause: %s", type(error).__name__)
+            return False
+        return True
+
+    def _change_state(
+        self, seen: MigrationState, new: MigrationState, reason: ErrorKind | None
+    ) -> None:
+        """Change the state, unless somebody else did since it was read."""
+        with self._context.sessions.begin() as session:
+            result = session.execute(
+                update(Migration)
+                .where(Migration.id == 1, Migration.state == seen)
+                .values(state=new, pause_reason=reason)
+            )
+            changed = result.rowcount == 1  # type: ignore[attr-defined]
+        if changed:
+            self._context.events.publish({"type": "state", "state": new, "reason": reason})
