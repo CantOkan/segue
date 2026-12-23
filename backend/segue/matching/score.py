@@ -28,6 +28,10 @@ CHANNEL_OTHER = 2
 _CHANNEL_SUFFIX = re.compile(r"(?:\s*-\s*topic|vevo|\s*official(?:\s+channel)?)$")
 _WORD = re.compile(r"[^\W_]+")
 _TOPIC_SUFFIX = re.compile(r"\s*-\s*topic$")
+# YouTube sometimes writes two artists as one credit. The parts are only extra candidates:
+# "Simon & Garfunkel" is one name.
+_CREDIT_JOINERS = re.compile(r" & | and |, | x ")
+_RELEASE_CHANNEL = "release"  # "Release - Topic": YouTube's channel for uploads without an artist
 
 
 @dataclass(frozen=True)
@@ -43,6 +47,8 @@ class Video:
     title: str
     channel: str
     duration_s: float
+    # The artists YouTube lists for its own uploads (see credits_from_description).
+    credits: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -118,7 +124,7 @@ def _channel_name(channel: str) -> str:
     return _CHANNEL_SUFFIX.sub("", fold(channel)).strip()
 
 
-def _is_topic_channel(channel: str) -> bool:
+def is_topic_channel(channel: str) -> bool:
     return _TOPIC_SUFFIX.search(fold(channel)) is not None
 
 
@@ -149,13 +155,31 @@ def _artist_score(profile: _SongProfile, video_title: str, channel_name: str) ->
     return best
 
 
-def _channel_rank(profile: _SongProfile, channel: str, channel_name: str) -> int:
+def _credit_ratio(profile: _SongProfile, credits: Sequence[str]) -> float:
+    """The best match between any of the song's artists and any credit or part of one."""
+    best = 0.0
+    for credit in credits:
+        folded = fold(credit)
+        for candidate in (folded, *_CREDIT_JOINERS.split(folded)):
+            candidate = candidate.strip()
+            for artist in profile.artists:
+                best = max(best, _name_ratio(artist, candidate))
+    return best
+
+
+def _channel_rank(profile: _SongProfile, video: Video, channel_name: str) -> int:
+    channel = video.channel
     matches_artist = any(
         _name_ratio(artist, channel_name) >= SAME_NAME_RATIO for artist in profile.artists
     )
+    if is_topic_channel(channel) and video.credits:
+        credited = _credit_ratio(profile, video.credits) >= SAME_NAME_RATIO
+        if matches_artist or (channel_name == _RELEASE_CHANNEL and credited):
+            return CHANNEL_TOPIC
+        return CHANNEL_OTHER
     if not matches_artist:
         return CHANNEL_OTHER
-    return CHANNEL_TOPIC if _is_topic_channel(channel) else CHANNEL_ARTIST
+    return CHANNEL_TOPIC if is_topic_channel(channel) else CHANNEL_ARTIST
 
 
 def _duration_score(song_s: float, video_s: float) -> float:
@@ -169,6 +193,11 @@ def _duration_score(song_s: float, video_s: float) -> float:
     return (DURATION_NO_MARKS_S - gap) / (DURATION_NO_MARKS_S - DURATION_FULL_MARKS_S)
 
 
+def _credit_score(profile: _SongProfile, credits: Sequence[str]) -> float:
+    ratio = _credit_ratio(profile, credits)
+    return 1.0 if ratio >= SAME_NAME_RATIO else ratio
+
+
 def score(song: Song, video: Video) -> Scored:
     profile = _profile(song)
     channel_name = _channel_name(video.channel)
@@ -177,9 +206,13 @@ def score(song: Song, video: Video) -> Scored:
         _ratio(profile.clean_title, video_cleaned),
         _ratio(profile.folded_title, fold(video.title)),
     )
+    if video.credits and is_topic_channel(video.channel):
+        artist_score = _credit_score(profile, video.credits)  # never the title or channel name
+    else:
+        artist_score = _artist_score(profile, video.title, channel_name)
     total = (
         TITLE_WEIGHT * title_score
-        + ARTIST_WEIGHT * _artist_score(profile, video.title, channel_name)
+        + ARTIST_WEIGHT * artist_score
         + DURATION_WEIGHT * _duration_score(song.duration_s, video.duration_s)
     )
     return Scored(
@@ -189,5 +222,5 @@ def score(song: Song, video: Video) -> Scored:
             profile.version_words != version_words(video.title)
             or parts_differ(profile.clean_title, video_cleaned, video.title)
         ),
-        channel_rank=_channel_rank(profile, video.channel, channel_name),
+        channel_rank=_channel_rank(profile, video, channel_name),
     )

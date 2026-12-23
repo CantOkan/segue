@@ -7,7 +7,11 @@ Nothing printed here contains a song title.
 
 --older tests likes 101 to 200 with the artist-first method (a search with the phrase
 "Provided to YouTube by", then a plain search only when nothing was accepted). Its files live
-in trial/out/older/; the allowance file stays shared.
+in trial/out/older/; the allowance file stays shared. --older 201 tests likes 201 to 300 (files
+in trial/out/older-201/), --older 301 likes 301 to 400, and so on.
+
+For videos on Topic channels the artists YouTube lists in the description are saved in
+credits.json next to videos.json; the matching uses them instead of the title.
 """
 
 import argparse
@@ -23,9 +27,9 @@ from zoneinfo import ZoneInfo
 
 import common
 from common import ApiError
-from segue.matching.choose import ACCEPT, decide
-from segue.matching.clean import artist_search_query, search_query
-from segue.matching.score import Song, Video
+from segue.matching.choose import ACCEPT, ACCEPT_OTHER_CHANNEL, decide
+from segue.matching.clean import artist_search_query, credits_from_description, search_query
+from segue.matching.score import CHANNEL_OTHER, Song, Video, is_topic_channel
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
 LIKE_PAGES = 2
@@ -40,18 +44,23 @@ OUT_OF_QUOTA = ("quotaExceeded", "dailyLimitExceeded")
 TEMPORARY = ("rateLimitExceeded", "userRateLimitExceeded")  # YouTube refuses for now, allowance is left
 RETRY_WAITS = (5, 10, 20, 40)  # seconds before each retry of a refused search
 SEARCH_GAP = 1  # seconds between searches in --older mode
-OLDER_OFFSETS = (100, 150)
+OLDER_START = 101  # the first like of the --older sample: 101, 201, 301, ...
 MIN_SHARE = 80  # percent of the scored songs, for the --older sample
 sleep = time.sleep  # tests replace this
 OLDER = False  # set by main() for --older
+OTHER_CHANNEL_REASON = f"other channel below {ACCEPT_OTHER_CHANNEL:.2f}"
 LINK = "https://music.youtube.com/watch?v={}"
 DURATION = re.compile(r"^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$")
 
 
 # ---- files -----------------------------------------------------------------
 
+def older_name():
+    return "older" if OLDER_START == 101 else f"older-{OLDER_START}"
+
+
 def sample_dir():
-    return common.OUT / "older" if OLDER else common.OUT
+    return common.OUT / older_name() if OLDER else common.OUT
 
 
 def likes_path():
@@ -60,6 +69,10 @@ def likes_path():
 
 def videos_path():
     return sample_dir() / "videos.json"
+
+
+def credits_path():
+    return sample_dir() / "credits.json"
 
 
 def search_path(song_id, kind=None):
@@ -78,9 +91,9 @@ def not_accepted_path():
 # ---- reading likes ---------------------------------------------------------
 
 def fetch_likes():
-    """The newest likes (--older: likes 101 to 200), two pages. Local files and entries without a track are skipped."""
+    """The newest likes (--older: the 100 likes from OLDER_START), two pages. Local files and entries without a track are skipped."""
     likes = []
-    offsets = OLDER_OFFSETS if OLDER else [page * PAGE_SIZE for page in range(LIKE_PAGES)]
+    offsets = (OLDER_START - 1, OLDER_START + 49) if OLDER else [page * PAGE_SIZE for page in range(LIKE_PAGES)]
     for offset in offsets:
         items = common.spotify("me/tracks", limit=PAGE_SIZE, offset=offset).get("items", [])
         for item in items:
@@ -221,13 +234,15 @@ def search_older(likes):
                     first = False
                 kinds = ("artist",) if kind == "artist" else ("artist", "plain")
                 try:
-                    durations = fetch_durations({i for i, _, _ in saved_found(like, kinds)})
+                    found = saved_found(like, kinds)
+                    durations = fetch_durations({i for i, _, _ in found}, topic_ids_of(found))
                 except ApiError as e:
                     if e.reason not in OUT_OF_QUOTA:
                         raise
                     raise Stop("durations") from e
                 if kind == "artist":
-                    result = judge(like, durations, saved_found(like, ("artist",)))
+                    result = judge(like, durations, saved_found(like, ("artist",)),
+                                   common.read_json(credits_path(), {}))
                     if result and result[0] == "accepted":
                         break
     except Stop as stop:
@@ -260,62 +275,92 @@ def parse_duration(text):
     return days * 86400 + hours * 3600 + minutes * 60 + seconds
 
 
-def fetch_durations(ids):
-    """Fetch durations for ids not yet in videos.json. A video missing from the answer is saved as null."""
+def fetch_durations(ids, topic_ids=()):
+    """Fetch what videos.json and credits.json lack, 50 videos a call.
+
+    A video not in videos.json gets its duration (null when it is missing from the answer) and
+    its credits. A video in topic_ids that has a duration but no saved credits (saved before
+    credits existed) gets its credits only. Returns the durations.
+    """
     videos = common.read_json(videos_path(), {})
-    wanted = sorted(set(ids) - set(videos))
+    credits = common.read_json(credits_path(), {})
+    new = set(ids) - set(videos)
+    wanted = sorted(new | {i for i in set(topic_ids) - set(credits) if videos.get(i) is not None})
     for start in range(0, len(wanted), 50):
         batch = wanted[start:start + 50]
         data = common.google("GET", "videos", part="contentDetails,snippet,status", id=",".join(batch))
-        found = {item["id"]: parse_duration(item["contentDetails"]["duration"]) for item in data.get("items", [])}
-        videos.update({video_id: found.get(video_id) for video_id in batch})
+        items = {item["id"]: item for item in data.get("items", [])}
+        for video_id in batch:
+            item = items.get(video_id)
+            if video_id in new:
+                videos[video_id] = parse_duration(item["contentDetails"]["duration"]) if item else None
+            credits[video_id] = list(credits_from_description((item or {}).get("snippet", {}).get("description", "")))
         common.write_json(videos_path(), videos)
+        common.write_json(credits_path(), credits)
     return videos
+
+
+def topic_ids_of(found):
+    """The ids of the videos on Topic channels among (id, title, channel) triples."""
+    return {i for i, _, channel in found if is_topic_channel(channel)}
+
+
+def all_found(likes, kinds=(None,)):
+    return [video for like in likes for kind in kinds for video in (search_results(like["id"], kind) or [])]
 
 
 # ---- deciding --------------------------------------------------------------
 
-def judge(like, durations, found=None):
+def judge(like, durations, found=None, credits=None):
     """('accepted' | 'rejected', Scored | None, reason) for one song.
 
     None when it cannot be scored yet: not searched, or some durations are not fetched.
-    A video saved as null is known to be gone and is left out.
+    A video saved as null is known to be gone and is left out. credits maps video ids to the
+    artists YouTube lists (Topic channels only; missing means none).
     """
+    credits = credits or {}
     if found is None:
         found = search_results(like["id"])
     if found is None or any(i not in durations for i, _, _ in found):
         return None
-    videos = [Video(id=i, title=t, channel=c, duration_s=durations[i]) for i, t, c in found if durations.get(i) is not None]
+    videos = [Video(id=i, title=t, channel=c, duration_s=durations[i], credits=tuple(credits.get(i) or ()))
+              for i, t, c in found if durations.get(i) is not None]
     decision = decide(song_of(like), videos)
     if decision.accepted:
         return "accepted", decision.accepted, ""
     if not decision.candidates:
         return "rejected", None, "no results"
     best = decision.candidates[0]
-    return "rejected", best, "version words differ" if best.score >= ACCEPT else "score below 0.80"
+    if best.score < ACCEPT:
+        reason = "score below 0.80"
+    elif not best.version_differs and best.channel_rank == CHANNEL_OTHER:
+        reason = OTHER_CHANNEL_REASON  # only its channel kept it out
+    else:
+        reason = "version words differ"
+    return "rejected", best, reason
 
 
-def judge_older(like, durations):
+def judge_older(like, durations, credits=None):
     """Like judge, for the artist-first method: the result and the search that decided it (1 or 2).
 
     None while search 2 is still to do (search 1 accepted nothing and no plain search is saved).
     """
     if search_results(like["id"], "artist") is None:
         return None
-    first = judge(like, durations, saved_found(like, ("artist",)))
+    first = judge(like, durations, saved_found(like, ("artist",)), credits)
     if first is None or first[0] == "accepted":
         return first and (*first, 1)
     if search_results(like["id"], "plain") is None:
         return None
-    second = judge(like, durations, saved_found(like, ("artist", "plain")))
+    second = judge(like, durations, saved_found(like, ("artist", "plain")), credits)
     return second and (*second, 2)
 
 
-def searches_still_to_do(like, durations):
+def searches_still_to_do(like, durations, credits=None):
     """Whether a song still lacks a search: search 1, or search 2 after search 1 accepted nothing."""
     if search_results(like["id"], "artist") is None:
         return True
-    first = judge(like, durations, saved_found(like, ("artist",)))
+    first = judge(like, durations, saved_found(like, ("artist",)), credits)
     return bool(first and first[0] != "accepted" and search_results(like["id"], "plain") is None)
 
 
@@ -381,7 +426,7 @@ def print_counts(judged, used):
     accepted = [r for r in judged if r[0] == "accepted"]
     print(f"accepted {len(accepted)}, review {len(judged) - len(accepted)}, searches used {used}")
     reasons = Counter(r[2] for r in judged if r[0] == "rejected")
-    print("not accepted: " + ", ".join(f"{k} {reasons.get(k, 0)}" for k in ("score below 0.80", "version words differ", "no results")))
+    print("not accepted: " + ", ".join(f"{k} {reasons.get(k, 0)}" for k in ("score below 0.80", OTHER_CHANNEL_REASON, "version words differ", "no results")))
     ranks = Counter(r[1].channel_rank for r in accepted)
     print("accepted by channel: " + ", ".join(f"{name} {ranks.get(rank, 0)}" for rank, name in CHANNEL_NAMES.items()))
 
@@ -398,34 +443,38 @@ def print_older_counts(likes, results):
 def run(args):
     likes = load_likes(args.offline)
     if not likes:
-        sys.exit(f"No saved likes in trial/out/{'older/' if OLDER else ''}likes.json. Run without --offline first.")
+        sys.exit(f"No saved likes in trial/out/{older_name() + '/' if OLDER else ''}likes.json. Run without --offline first.")
     used, why = 0, None
     if OLDER:
         if not args.offline:
             used, why = search_older(likes)
-        ids = {i for like in likes for kind in ("artist", "plain") for i, _, _ in (search_results(like["id"], kind) or [])}
+        found = all_found(likes, ("artist", "plain"))
         durations = common.read_json(videos_path(), {})
-        results = [judge_older(like, durations) for like in likes]
-        pending = sum(1 for like in likes if searches_still_to_do(like, durations))
+        credits = common.read_json(credits_path(), {})
+        results = [judge_older(like, durations, credits) for like in likes]
+        pending = sum(1 for like in likes if searches_still_to_do(like, durations, credits))
         out_of_quota = why == "durations"
     else:
         pending = sum(1 for like in likes if not search_path(like["id"]).exists())
         if not args.offline:
             used, pending = run_searches(likes)
-        ids = {i for like in likes for i, _, _ in (search_results(like["id"]) or [])}
+        found = all_found(likes)
         out_of_quota = False
         if args.offline:
             durations = common.read_json(videos_path(), {})
         else:
             try:
-                durations = fetch_durations(ids)
+                durations = fetch_durations({i for i, _, _ in found}, topic_ids_of(found))
             except ApiError as e:
                 if e.reason not in OUT_OF_QUOTA:
                     raise
                 durations = common.read_json(videos_path(), {})
                 out_of_quota = True
-        results = [judge(like, durations) for like in likes]
+        credits = common.read_json(credits_path(), {})
+        results = [judge(like, durations, credits=credits) for like in likes]
+    ids = {i for i, _, _ in found}
     unknown = len(ids - set(durations))
+    no_credits = sum(1 for i in topic_ids_of(found) if durations.get(i) is not None and i not in credits)
     write_outputs(likes, results)
 
     judged = [r for r in results if r]
@@ -445,6 +494,9 @@ def run(args):
     if unknown:
         print(f"Missing: {unknown} videos have no saved duration, so songs that need them are not scored." + (
             " Run without --offline to fetch them." if args.offline else ""))
+    if no_credits:
+        print(f"Missing: {no_credits} Topic videos have no saved credits, so they are scored without them." + (
+            " Run without --offline to fetch them." if args.offline else ""))
     if out_of_quota:
         print(f"Allowance used up while fetching durations. It resets at {reset_time_local()}. "
               "Run this again then; saved searches are not repeated.")
@@ -454,7 +506,7 @@ def run(args):
 def result():
     rows = read_csv(review_path())
     if not rows:
-        sys.exit(f"No accepted songs in trial/out/{'older/' if OLDER else ''}review.csv. Run search.py first.")
+        sys.exit(f"No accepted songs in trial/out/{older_name() + '/' if OLDER else ''}review.csv. Run search.py first.")
     wrong = sum(1 for r in rows if r.get(WRONG, "").strip())  # any mark counts as wrong
     not_accepted = len(read_csv(not_accepted_path()))
     print(f"accepted {len(rows)}, wrong {wrong}, not accepted {not_accepted}")
@@ -475,19 +527,24 @@ def result():
 
 
 def main(argv=None):
-    global OLDER
+    global OLDER, OLDER_START
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--offline", action="store_true", help="use only saved files; make no request")
     ap.add_argument("--result", action="store_true", help="count the owner's marks in review.csv")
-    ap.add_argument("--older", action="store_true", help="test likes 101 to 200, artist-first; files in trial/out/older/")
+    ap.add_argument("--older", nargs="?", type=int, const=101, default=None, metavar="START",
+                    help="test 100 likes artist-first, from like START (101, 201, 301, ...; default 101); "
+                         "files in trial/out/older/ (101) or trial/out/older-START/")
     args = ap.parse_args(argv)
-    OLDER = args.older
+    if args.older is not None and (args.older < 101 or (args.older - 1) % 100):
+        ap.error(f"--older starts at 101, 201, 301 and so on, not {args.older}")
+    OLDER = args.older is not None
+    OLDER_START = args.older or 101
     try:
         result() if args.result else run(args)
     except ApiError as e:
         sys.exit(str(e))
     finally:
-        OLDER = False
+        OLDER, OLDER_START = False, 101
 
 
 if __name__ == "__main__":

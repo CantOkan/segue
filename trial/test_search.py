@@ -20,6 +20,7 @@ class Fake:
         self.requests = []  # (method, route, params)
         self.duration = "PT3M20S"
         self.missing = set()  # video ids videos.list does not return
+        self.descriptions = {}  # video id -> description videos.list returns
         self.search_status = None
 
     def handle(self, req):
@@ -41,7 +42,9 @@ class Fake:
         if route == "videos":
             ids = q["id"].split(",")
             assert len(ids) <= 50
-            items = [{"id": i, "contentDetails": {"duration": self.duration}} for i in ids if i not in self.missing]
+            assert "snippet" in q["part"]
+            items = [{"id": i, "contentDetails": {"duration": self.duration},
+                      "snippet": {"description": self.descriptions.get(i, "")}} for i in ids if i not in self.missing]
             return httpx.Response(200, json={"items": items})
         raise AssertionError(f"unexpected call {route}")
 
@@ -143,6 +146,89 @@ def test_offline_makes_no_request_and_names_what_is_missing(fake, capsys):
     assert "1 songs have no saved search" in out
     assert "1 videos have no saved duration" in out
     assert "accepted 3, review 0" in out  # song 1 has a missing duration and song 5 was not searched: neither is scored
+
+
+# ---- credits of Topic videos ---------------------------------------------------
+
+PROVIDED = "Provided to YouTube by Some Label\n\nSong{n} \u00b7 Artist{n}\n\nAlbum\n"
+
+
+def put_old_videos(ids):
+    """A videos.json saved before credits existed: durations only."""
+    common.write_json(common.OUT / "videos.json", {i: 200 for i in ids})
+
+
+def all_ids(n=5):
+    return [f"{kind}{k}" for k in range(1, n + 1) for kind in ("good", "other")]
+
+
+def test_credits_are_saved_next_to_the_durations_and_reused(fake):
+    fake.descriptions = {"good1": PROVIDED.format(n=1), "other1": "Song1 \u00b7 Someone\n"}
+    search.main([])
+    credits = json.loads((common.OUT / "credits.json").read_text())
+    assert credits["good1"] == ["Artist1"]
+    assert credits["other1"] == []  # not a YouTube description: nothing is trusted
+    assert set(credits) == set(all_ids())
+    fake.requests.clear()
+    search.main([])
+    assert fake.requests == []
+
+
+def test_credits_decide_the_artist_of_a_topic_video(fake):
+    fake.descriptions = {"wrong1": "Provided to YouTube by Label\n\nSong1 \u00b7 Zed Band\n"}
+    common.write_json(common.OUT / "search" / "s1.json", {"items": [
+        {"id": {"videoId": "wrong1"}, "snippet": {"title": "Artist1 - Song1", "channelTitle": "Zed Band - Topic"}}]})
+    search.main([])
+    (row,) = [r for r in rows(common.OUT / "not_accepted.csv") if r["number"] == "1"]
+    assert row["reason"] == "score below 0.80"
+    fake.descriptions = {}
+    common.write_json(common.OUT / "credits.json", {"wrong1": []})  # without credits the title counts
+    search.main(["--offline"])
+    assert [r["link"] for r in rows(common.OUT / "review.csv") if r["number"] == "1"] == [
+        "https://music.youtube.com/watch?v=wrong1"]
+
+
+def test_missing_credits_are_fetched_for_topic_videos_only(fake):
+    for n in range(1, 6):
+        common.write_json(common.OUT / "search" / f"s{n}.json", Fake.search_response(str(n)))
+    common.write_json(common.OUT / "likes.json", [Fake.track(n) | {"title": f"Song{n}", "artists": [f"Artist{n}"],
+                                                                   "duration_s": 200} for n in range(1, 6)])
+    put_old_videos(all_ids())
+    fake.descriptions = {f"good{n}": PROVIDED.format(n=n) for n in range(1, 6)}
+    search.main([])
+    asked = [i for _, r, q in fake.requests if r == "videos" for i in q["id"].split(",")]
+    assert sorted(asked) == sorted(i for i in all_ids() if i.startswith("good"))
+    credits = json.loads((common.OUT / "credits.json").read_text())
+    assert credits == {f"good{n}": [f"Artist{n}"] for n in range(1, 6)}
+    assert json.loads((common.OUT / "videos.json").read_text()) == {i: 200 for i in all_ids()}
+    fake.requests.clear()
+    search.main([])
+    assert fake.requests == []
+
+
+def test_offline_makes_no_request_and_counts_topic_videos_without_credits(fake, capsys):
+    for n in range(1, 6):
+        common.write_json(common.OUT / "search" / f"s{n}.json", Fake.search_response(str(n)))
+    common.write_json(common.OUT / "likes.json", [Fake.track(n) | {"title": f"Song{n}", "artists": [f"Artist{n}"],
+                                                                   "duration_s": 200} for n in range(1, 6)])
+    put_old_videos(all_ids())
+    common.write_json(common.OUT / "credits.json", {"good1": ["Artist1"]})
+    search.main(["--offline"])
+    out = capsys.readouterr().out
+    assert fake.requests == []
+    assert "4 Topic videos have no saved credits" in out
+    assert "accepted 5" in out
+
+
+def test_other_channel_below_point_nine_reason(fake, capsys):
+    fake.duration = "PT3M32S"  # 12 s off: 0.85 with the artist in the title
+    common.write_json(common.OUT / "search" / "s1.json", {"items": [
+        {"id": {"videoId": "up1"}, "snippet": {"title": "Artist1 - Song1", "channelTitle": "Random Uploader"}}]})
+    search.main([])
+    (row,) = [r for r in rows(common.OUT / "not_accepted.csv") if r["number"] == "1"]
+    assert row["reason"] == "other channel below 0.90"
+    assert 0.80 <= float(row["score"]) < 0.90
+    assert "other channel below 0.90 1" in capsys.readouterr().out
 
 
 def test_html_entities_are_decoded(fake):
@@ -345,6 +431,7 @@ class OlderFake(Fake):
     def __init__(self, songs=5):
         super().__init__(songs)
         self.plain_only = set()
+        self.base = 100  # the first offset the sample asks for
         self.refusals = []  # (status, reason) answers given to the next searches, in order
         self.queries = []
 
@@ -352,7 +439,7 @@ class OlderFake(Fake):
         q = dict(req.url.params)
         if req.url.host == "api.spotify.com":
             self.requests.append((req.method, "spotify", q))
-            start = int(q["offset"]) - 100
+            start = int(q["offset"]) - self.base
             items = [{"track": self.track(n)} for n in range(start + 1, min(start + 50, self.songs) + 1)]
             return httpx.Response(200, json={"items": items})
         route = req.url.path.removeprefix("/youtube/v3/")
@@ -476,6 +563,37 @@ def test_older_never_touches_the_first_samples_files(older):
     assert {"likes.json", "videos.json", "review.csv", "not_accepted.csv"} <= names
     assert used_now() == 5  # the allowance file is shared
     assert not (common.OUT / "older" / "usage.json").exists()
+
+
+def test_older_with_a_later_start_reads_those_likes_into_its_own_folder(older):
+    older.base = 200
+    older.songs = 60  # base + 60 likes: a full first page and ten more
+    search.main(["--older", "201"])
+    assert [q["offset"] for _, r, q in older.requests if r == "spotify"] == ["200", "250"]
+    out = common.OUT / "older-201"
+    assert len(common.read_json(out / "likes.json")) == 60
+    assert len(rows(out / "review.csv")) == 60
+    assert (out / "credits.json").exists()
+    assert not (common.OUT / "older").exists()
+    older.requests.clear()
+    search.main(["--older", "201", "--offline"])
+    assert older.requests == []
+
+
+def test_older_alone_still_means_likes_101_to_200(older):
+    older.songs = 60
+    search.main(["--older"])
+    assert [q["offset"] for _, r, q in older.requests if r == "spotify"] == ["100", "150"]
+    assert (common.OUT / "older" / "likes.json").exists()
+    assert not (common.OUT / "older-101").exists()
+
+
+@pytest.mark.parametrize("start", ["0", "100", "102", "150", "250", "-101"])
+def test_older_refuses_any_start_that_is_not_101_201_301(older, capsys, start):
+    with pytest.raises(SystemExit):
+        search.main(["--older", start])
+    assert "101, 201, 301" in capsys.readouterr().err
+    assert older.requests == []
 
 
 def test_older_offline_makes_no_request(older, capsys):

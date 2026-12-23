@@ -231,3 +231,22 @@ def artist_search_query(song: Song) -> str:
         artists=tuple(artist.replace('"', "") for artist in song.artists),
     )
     return f"{_WHITESPACE.sub(' ', search_query(plain)).strip()} {_ARTIST_PHRASE}"
+
+
+_PROVIDED_BY_YOUTUBE = "Provided to YouTube by"
+_CREDIT_SEPARATOR = " · "
+
+
+def credits_from_description(description: str) -> tuple[str, ...]:
+    """The artists YouTube lists in the description of one of its own uploads.
+
+    Such a description starts with "Provided to YouTube by <label>" and has a line
+    "Song Title · First Artist · Second Artist". An ordinary uploader's text is never trusted.
+    """
+    if not description.startswith(_PROVIDED_BY_YOUTUBE):
+        return ()
+    for line in description.splitlines():
+        if _CREDIT_SEPARATOR in line:
+            parts = line.split(_CREDIT_SEPARATOR)[1:]
+            return tuple(part.strip() for part in parts if part.strip())
+    return ()

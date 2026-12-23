@@ -5,9 +5,10 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from segue.matching.score import CHANNEL_ARTIST, Scored, Song, Video, score
+from segue.matching.score import CHANNEL_ARTIST, CHANNEL_OTHER, Scored, Song, Video, score
 
 ACCEPT = 0.80
+ACCEPT_OTHER_CHANNEL = 0.90  # a video from a channel unrelated to the artist needs more
 ACCEPT_FROM_OTHER_SEARCH = 0.90
 MAX_CANDIDATES = 5
 # Only videos this close to the best acceptable score compete on channel rank.
@@ -25,18 +26,25 @@ class Decision:
     candidates: tuple[Scored, ...]  # best 5 by score, highest first; includes accepted
 
 
+def is_acceptable(scored: Scored) -> bool:
+    """Good enough to accept: the same version, and a score that fits the channel."""
+    needed = ACCEPT_OTHER_CHANNEL if scored.channel_rank == CHANNEL_OTHER else ACCEPT
+    return scored.score >= needed and not scored.version_differs
+
+
 def decide(song: Song, videos: Sequence[Video]) -> Decision:
     """Accept the best trustworthy video, if any.
 
-    A video is acceptable at ACCEPT or higher with the same version words as the
-    song. Only those within CHANNEL_PREFERENCE_MARGIN of the best of them compete: the
+    A video is acceptable with the same version words as the song and a score of ACCEPT or
+    higher, or ACCEPT_OTHER_CHANNEL on a channel that is neither the artist's nor a Topic
+    channel. Only those within CHANNEL_PREFERENCE_MARGIN of the best of them compete: the
     lowest channel rank wins, then the highest score.
     """
     scored = sorted(
         (score(song, video) for video in videos),
         key=lambda s: (-s.score, s.channel_rank),
     )
-    acceptable = [s for s in scored if s.score >= ACCEPT and not s.version_differs]
+    acceptable = [s for s in scored if is_acceptable(s)]
     best = max((_thousandths(s.score) for s in acceptable), default=0)
     margin = _thousandths(CHANNEL_PREFERENCE_MARGIN)
     contenders = [s for s in acceptable if best - _thousandths(s.score) <= margin]
