@@ -20,6 +20,7 @@ ActiveState = Literal["testing", "running", "checking"]
 
 ACTIVE_STATES: tuple[MigrationState, ...] = get_args(ActiveState)
 RETRY_DELAYS = (2, 4, 8, 16, 32)  # seconds, after "busy"
+MAX_EQUAL_FAILURES = 10  # songs in a row that fail with the same kind; then the move pauses
 
 _ENDS_THE_PASS: dict[ErrorKind, StopReason] = {
     "allowance": "allowance",

@@ -14,7 +14,7 @@ class Limits:
     units_for_reads: int  # kept back so that writes cannot use up every unit
     write_cost: int
     read_cost: int
-    timezone: str  # the days of the allowance start at midnight here
+    timezone: str  # its days start a few minutes after midnight here: see allowance/ledger.py
     list_size: int
 
     @property

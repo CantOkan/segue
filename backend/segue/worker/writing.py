@@ -8,15 +8,17 @@ from sqlalchemy.orm import Session
 
 from segue.errors import ErrorKind, ServiceError
 from segue.models import Entry, Match, SourceList, Write, WriteKind, WriteState
-from segue.worker.context import RETRY_DELAYS, Context, PassEnded
+from segue.worker.context import MAX_EQUAL_FAILURES, RETRY_DELAYS, Context, PassEnded
 from segue.worker.recovery import FINISHED_ENTRY, find_landed, finished_copies, reference
 from segue.worker.status import UNFINISHED
 
 _ENDS_THE_LIST: tuple[ErrorKind, ...] = ("playlist_full", "playlist_gone")
-# After so many failures in a row, the rest of a list fails too. The songs in between that work
-# would otherwise let one broken playlist use up every day's writes.
-MAX_FAILED_CREATIONS = 3
-MAX_EQUAL_ENTRY_FAILURES = 10
+# After so many equal failures in a row, the rest of a list fails too. The songs in between that
+# work would otherwise let one broken playlist use up every day's writes.
+MAX_REFUSED_CREATIONS = 3
+MAX_REFUSED_ENTRIES = 10
+# "busy" is mostly an outage. That has to pause the move before it costs a list its other songs.
+MAX_BUSY_SONGS = MAX_EQUAL_FAILURES + 1
 
 
 class _Outdated(Exception):
@@ -46,8 +48,8 @@ class Writer:
         # All by list ID.
         self._contents: dict[int, list[str]] = {}  # only the numbers matter, not the order
         self._untouched: set[int] = set()  # new playlists to which no entry was added yet
-        self._failed_creations: dict[int, int] = {}  # in a row
-        self._failed_entries: dict[int, tuple[ErrorKind, int]] = {}  # equal ones in a row
+        # Also by kind of write: the songs that failed in a row, and the kind of all these failures.
+        self._failures: dict[tuple[int, WriteKind], tuple[ErrorKind, list[int]]] = {}
 
     async def write_song(self, track_id: int) -> set[ErrorKind]:
         """Send everything the song still needs. Returns the kinds of the failures."""
@@ -287,7 +289,7 @@ class Writer:
         """Save a good end. If the user chose another video meanwhile, that one has to be sent."""
         if job.kind == "entry":
             self._untouched.discard(job.list_id)
-            self._failed_entries.pop(job.list_id, None)
+            self._failures.pop((job.list_id, "entry"), None)
         with self._context.sessions.begin() as session:
             _put_back(session, job)
             if job.kind != "playlist" and _has_other_video(session, job):
@@ -348,18 +350,19 @@ class Writer:
 
     def _ends_the_list(self, job: _Job, kind: ErrorKind) -> bool:
         """Count a failed entry or creation. True if the rest of its list fails with it."""
-        if job.kind == "playlist":
-            in_a_row = self._failed_creations.pop(job.list_id, 0) + 1
-            if in_a_row >= MAX_FAILED_CREATIONS:
-                return True
-            self._failed_creations[job.list_id] = in_a_row
-            return False
-        last, in_a_row = self._failed_entries.pop(job.list_id, (kind, 0))
-        in_a_row = in_a_row + 1 if last == kind else 1
-        if kind in _ENDS_THE_LIST or in_a_row >= MAX_EQUAL_ENTRY_FAILURES:
+        if kind in _ENDS_THE_LIST:
             return True
-        self._failed_entries[job.list_id] = (kind, in_a_row)
-        return False
+        last, songs = self._failures.pop((job.list_id, job.kind), (kind, []))
+        songs = [*songs, job.track_id] if last == kind else [job.track_id]
+        if kind == "busy":  # a repeated song counts once, as it does for the pause
+            is_over = len(set(songs)) >= MAX_BUSY_SONGS
+        elif job.kind == "playlist":
+            is_over = len(songs) >= MAX_REFUSED_CREATIONS
+        else:
+            is_over = len(songs) >= MAX_REFUSED_ENTRIES
+        if not is_over:
+            self._failures[job.list_id, job.kind] = (kind, songs)
+        return is_over
 
 
 def _put_back(session: Session, job: _Job) -> None:

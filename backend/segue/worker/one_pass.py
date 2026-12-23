@@ -9,12 +9,10 @@ from segue.errors import ErrorKind
 from segue.models import Migration, Track, Write
 from segue.planner.order import song_order
 from segue.planner.writes import sync_writes
-from segue.worker.context import Context, PassEnded
+from segue.worker.context import MAX_EQUAL_FAILURES, Context, PassEnded
 from segue.worker.searching import Searcher, without_match
 from segue.worker.status import begun_songs, song_statuses
 from segue.worker.writing import Writer
-
-MAX_EQUAL_FAILURES = 10
 
 
 class Pass:
