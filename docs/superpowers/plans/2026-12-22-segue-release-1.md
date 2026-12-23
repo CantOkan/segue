@@ -320,7 +320,7 @@ class Vault:  def __init__(self, settings: Settings); def seal(self, data: dict)
 # main.py
 def create_app(settings: Settings, *, clock: Clock = utc_now, sleep: Sleep = asyncio.sleep, http: httpx.AsyncClient | None = None) -> FastAPI
 # errors.py
-ErrorKind = Literal["busy", "allowance", "signed_out", "no_channel", "video_removed", "rating_disabled", "playlist_full", "already_there", "not_found_at_check", "unknown"]
+ErrorKind = Literal["busy", "allowance", "signed_out", "no_channel", "video_removed", "rating_disabled", "playlist_full", "playlist_gone", "already_there", "not_found_at_check", "unknown"]
 class ServiceError(Exception): kind: ErrorKind; message: str
 ```
 
@@ -545,7 +545,7 @@ class Target(Protocol):
     limits: Limits
     async def search(self, query: str) -> list[Video]
     async def videos(self, ids: Sequence[str]) -> list[Video]
-    async def liked_ids(self) -> set[str]
+    async def liked_among(self, ids: Sequence[str]) -> set[str]      # which of these the user already likes
     async def playlists(self) -> list[TargetPlaylist]
     async def playlist_video_ids(self, playlist_id: str) -> list[str]
     async def count_in_playlist(self, playlist_id: str, video_id: str) -> int
@@ -566,13 +566,15 @@ async def test_search_costs_one_search_and_one_read(): ...       # durations and
 async def test_topic_videos_carry_credits(): ...                 # from the description; empty for ordinary uploads
 async def test_blocked_videos_are_dropped(): ...                 # regionRestriction blocked or not allowed; private
 async def test_charges_before_sending(): ...                     # the row is committed even when the request fails
-async def test_likes_and_playlists_read_every_page(): ...
+async def test_playlists_and_their_videos_read_every_page(): ...
+async def test_liked_among_asks_50_at_a_time(): ...               # 120 ids -> 3 reads
 async def test_position_is_sent_only_when_given(): ...
 @pytest.mark.parametrize("status,reason,kind", [
     (429, None, "busy"), (500, None, "busy"), (503, None, "busy"), (403, "rateLimitExceeded", "busy"),
     (403, "quotaExceeded", "allowance"), (401, "authError", "signed_out"), (401, "youtubeSignupRequired", "no_channel"),
     (404, "videoNotFound", "video_removed"), (403, "videoRatingDisabled", "rating_disabled"),
-    (403, "playlistContainsMaximumNumberOfVideos", "playlist_full"), (409, "videoAlreadyInPlaylist", "already_there"),
+    (403, "playlistContainsMaximumNumberOfVideos", "playlist_full"), (404, "playlistNotFound", "playlist_gone"),
+    (403, "accessNotConfigured", "signed_out"), (409, "videoAlreadyInPlaylist", "already_there"),
     (400, "somethingNew", "unknown"),
 ])
 async def test_errors(status, reason, kind): ...
@@ -587,7 +589,7 @@ def test_playlist_title():
 ```
 
 - [ ] **Step 2: Run.** `uv run pytest tests/targets -v`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Every request goes through one private method that charges, sends and maps errors. `liked_ids` uses `videos.list?myRating=like`. `count_in_playlist` uses `playlistItems.list` with `playlistId` and `videoId`. If the trial found different costs, change `YOUTUBE_LIMITS` here.
+- [ ] **Step 3: Implement.** Every request goes through one private method that charges, sends and maps errors. `liked_among` uses `videos/getRating` with up to 50 IDs a call. Do not read likes with `videos.list?myRating=like`: on a real account it stopped at 968 of 2,636. Titles and channel names come from `videos.list`, which returns plain text; the ones in `search.list` contain HTML entities. `count_in_playlist` uses `playlistItems.list` with `playlistId` and `videoId`. If the trial found different costs, change `YOUTUBE_LIMITS` here.
 - [ ] **Step 4: Run again.** Expected: PASS.
 - [ ] **Step 5: Commit.** `git commit -m "feat: add the YouTube adapter"`
 
@@ -695,6 +697,7 @@ def test_failure_text():
     assert failure_text("busy", None) == "YouTube did not respond."
     assert failure_text("video_removed", None) == "The video was removed."
     assert failure_text("playlist_full", "Road trip") == "The YouTube playlist “Road trip” is full."
+    assert failure_text("playlist_gone", "Road trip") == "The YouTube playlist “Road trip” no longer exists."
 ```
 
 - [ ] **Step 2: Run.** `uv run pytest tests/worker -v`. Expected: FAIL.
@@ -702,7 +705,7 @@ def test_failure_text():
   - Matching: search with `artist_search_query`, save the best 5 as candidates and set `searches_done` to 1. If nothing is accepted, search with `search_query` and set it to 2. Nothing from the first search can be accepted later, so the second decision looks at the new videos only, and review shows the best 5 of both. Wait at least 1 second between searches, because YouTube refused some in quick succession.
   - For each song in order: match, then create any missing playlist, like, and add entries. Commit `sending` before each call and the result after it.
   - The position in a new playlist is the number of finished entries before it. In an existing playlist, send none.
-  - Load existing likes and the contents of existing playlists once per run and keep them up to date in memory.
+  - Before sending a like, ask `liked_among` for that video. If it is already liked, the write is `already_there`. Load the contents of existing playlists once per run and keep them up to date in memory.
   - After each search, offer the results to other songs without a match through `accept_from_other_search`.
   - Set `Track.handled_on` to the Pacific date when a song first becomes moved, in review or failed. Never change it later.
   - `run_forever` sleeps 60 seconds at a time and compares the clock with the reset. It never sleeps until a calculated time.

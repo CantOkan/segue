@@ -115,7 +115,7 @@ The owner's choice of the official API leaves this question open.
 ## 5. How a move works
 
 1. **Read Spotify.** Save liked songs and the user's playlists locally, with order and dates. If Spotify becomes unavailable later, the move carries on from this copy.
-2. **Read YouTube.** Load existing likes and playlists, so nothing is added twice.
+2. **Read YouTube.** Load existing playlists, and ask before each like whether the video is already liked, so nothing is added twice. YouTube's list of liked videos cannot be used for this: on a real account it stopped at 968 of 2,636.
 3. **Choose** what to move.
 4. **Test with 5 songs.** See below.
 5. **Each day:** make up to 100 searches, score the results, and write up to 196 likes and playlist entries. Then wait for the reset.
@@ -193,7 +193,7 @@ The earlier 20-song test used YouTube Music's own search, which returns clean so
 | Daily allowance used up | Wait for the reset. Not a failure. |
 | Sign-in expired or revoked | Pause and ask the user to sign in again |
 | Video removed, blocked, or rating disabled | Mark as failed and offer "Choose another match" |
-| Playlist full | Mark the remaining entries as failed and name the playlist |
+| Playlist full or deleted | Mark the remaining entries as failed and name the playlist |
 | 10 failures in a row with the same cause | Pause and show the cause, because failed calls also use up the allowance |
 
 Failed tracks stay on one list with a plain reason, a Retry button for each and "Retry all". Everything else carries on.
