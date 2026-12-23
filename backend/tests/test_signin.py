@@ -1,0 +1,616 @@
+import asyncio
+import logging
+from collections.abc import Iterator
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+import httpx
+import pytest
+from conftest import (
+    GOOGLE_CLIENT_ID,
+    GOOGLE_CLIENT_SECRET,
+    SPOTIFY_CLIENT_ID,
+    StepClock,
+)
+from fakes import Internet
+from fakes.spotify import FakeSpotify
+from fakes.youtube import FakeYouTube, youtube_error
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
+
+from segue.api.connect import hide_callback_queries
+from segue.config import Settings
+from segue.crypto import Vault
+from segue.db import open_database
+from segue.errors import ServiceError
+from segue.main import create_app
+from segue.models import Connection, Migration
+from segue.signin import (
+    GOOGLE_SCOPE,
+    SPOTIFY_SCOPE,
+    InvalidSignInInput,
+    Service,
+    SignInProblem,
+    SignIns,
+)
+
+pytestmark = pytest.mark.anyio
+
+SPOTIFY_REDIRECT = "http://127.0.0.1:8321/api/connect/spotify/callback"
+YOUTUBE_REDIRECT = "http://127.0.0.1:8321/api/connect/youtube/callback"
+
+
+class Rig:
+    def __init__(
+        self,
+        settings: Settings,
+        clock: StepClock,
+        http: httpx.AsyncClient,
+        internet: Internet,
+        spotify: FakeSpotify,
+        youtube: FakeYouTube,
+    ) -> None:
+        self.settings = settings
+        self.clock = clock
+        self.http = http
+        self.internet = internet
+        self.spotify = spotify
+        self.youtube = youtube
+        self.sessions: sessionmaker[Session] = open_database(settings.data_dir / "segue.db")
+        self.vault = Vault(settings)
+        self.sign_ins = SignIns(settings, self.sessions, self.vault, http, clock)
+
+    def start(self, service: Service) -> str:
+        if service == "spotify":
+            return self.sign_ins.begin("spotify", SPOTIFY_CLIENT_ID, None)
+        return self.sign_ins.begin("youtube", GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET)
+
+    async def approve(self, address: str) -> dict[str, str]:
+        """Open the sign-in address like a browser and return the callback's query."""
+        # Straight through the fake network, so this stand-in browser adds no log lines.
+        response = await self.internet.handle_async_request(httpx.Request("GET", address))
+        assert response.status_code == 302
+        query = parse_qs(urlparse(response.headers["location"]).query)
+        return {key: values[0] for key, values in query.items()}
+
+    async def sign_in(self, service: Service) -> None:
+        callback = await self.approve(self.start(service))
+        await self.sign_ins.finish(service, callback["state"], callback["code"])
+
+    def connection(self, service: Service) -> Connection | None:
+        with self.sessions() as session:
+            return session.get(Connection, service)
+
+    def set_migration_state(self, state: str) -> None:
+        with self.sessions.begin() as session:
+            migration = session.scalars(select(Migration)).one()
+            migration.state = state  # type: ignore[assignment]
+
+    def fake(self, service: Service) -> FakeSpotify | FakeYouTube:
+        return self.spotify if service == "spotify" else self.youtube
+
+
+@pytest.fixture
+def rig(
+    settings: Settings,
+    clock: StepClock,
+    http: httpx.AsyncClient,
+    internet: Internet,
+    fake_spotify: FakeSpotify,
+    fake_youtube: FakeYouTube,
+) -> Iterator[Rig]:
+    made = Rig(settings, clock, http, internet, fake_spotify, fake_youtube)
+    yield made
+    made.sessions.kw["bind"].dispose()
+
+
+def query_of(address: str) -> dict[str, str]:
+    return {key: values[0] for key, values in parse_qs(urlparse(address).query).items()}
+
+
+async def problem_of(rig: Rig, service: Service, state: str, code: str | None) -> str:
+    with pytest.raises(SignInProblem) as caught:
+        await rig.sign_ins.finish(service, state, code)
+    return caught.value.code
+
+
+# ---- signing in ----------------------------------------------------------------------------
+
+
+async def test_spotify_sign_in_without_secret(rig: Rig) -> None:
+    address = rig.start("spotify")
+    query = query_of(address)
+    assert address.startswith("https://accounts.spotify.com/authorize?")
+    assert query["redirect_uri"] == SPOTIFY_REDIRECT
+    assert query["scope"] == SPOTIFY_SCOPE
+    assert SPOTIFY_SCOPE == (
+        "user-library-read playlist-read-private playlist-read-collaborative user-follow-read"
+    )
+    assert query["code_challenge_method"] == "S256"
+    assert query["client_id"] == SPOTIFY_CLIENT_ID
+    assert len(query["state"]) >= 22  # at least 128 bits when base64 encoded
+
+    callback = await rig.approve(address)
+    await rig.sign_ins.finish("spotify", callback["state"], callback["code"])
+
+    exchange = rig.spotify.requests_to("/api/token")[0]
+    assert exchange.form["redirect_uri"] == SPOTIFY_REDIRECT
+    assert (
+        "client_secret" not in exchange.form
+    )  # the fake checked the verifier against the challenge
+    row = rig.connection("spotify")
+    assert row is not None
+    assert (row.account_id, row.account_name, row.status) == (
+        "listener-1",
+        "Test Listener",
+        "connected",
+    )
+    assert row.client_id == SPOTIFY_CLIENT_ID
+    me = rig.spotify.requests_to("/v1/me")[0]
+    assert me.headers["authorization"].startswith("Bearer ")
+    token = await rig.sign_ins.token("spotify")
+    assert token in rig.spotify.access_tokens
+    assert token.encode() not in row.sealed  # tokens are sealed
+
+
+async def test_spotify_name_falls_back_to_the_id(rig: Rig) -> None:
+    rig.spotify.account = {"id": "no-name-user", "display_name": None}  # type: ignore[dict-item]
+    await rig.sign_in("spotify")
+    row = rig.connection("spotify")
+    assert row is not None and row.account_name == "no-name-user"
+
+
+async def test_google_sign_in(rig: Rig) -> None:
+    address = rig.start("youtube")
+    query = query_of(address)
+    assert address.startswith("https://accounts.google.com/o/oauth2/v2/auth?")
+    assert query["access_type"] == "offline"
+    assert query["prompt"] == "consent"
+    assert query["scope"] == GOOGLE_SCOPE == "https://www.googleapis.com/auth/youtube"
+    assert query["redirect_uri"] == YOUTUBE_REDIRECT
+    assert query["code_challenge_method"] == "S256"
+
+    callback = await rig.approve(address)
+    await rig.sign_ins.finish("youtube", callback["state"], callback["code"])
+
+    exchange = rig.youtube.requests_to("/token")[0]
+    assert exchange.form["client_secret"] == GOOGLE_CLIENT_SECRET
+    assert exchange.form["redirect_uri"] == YOUTUBE_REDIRECT
+    channels = rig.youtube.requests_to("/youtube/v3/channels")[0]
+    assert channels.query == {"mine": "true", "part": "snippet"}
+    row = rig.connection("youtube")
+    assert row is not None
+    assert (row.account_id, row.account_name) == ("UC-test-channel", "Test Channel")
+    assert GOOGLE_CLIENT_SECRET.encode() not in row.sealed
+    assert row.client_id == GOOGLE_CLIENT_ID
+
+
+async def test_client_values_are_trimmed_and_required(rig: Rig) -> None:
+    address = rig.sign_ins.begin("youtube", f"  {GOOGLE_CLIENT_ID}\n", f" {GOOGLE_CLIENT_SECRET} ")
+    assert query_of(address)["client_id"] == GOOGLE_CLIENT_ID
+    callback = await rig.approve(address)
+    await rig.sign_ins.finish("youtube", callback["state"], callback["code"])  # secret matched
+    with pytest.raises(InvalidSignInInput):
+        rig.sign_ins.begin("spotify", "   ", None)
+    with pytest.raises(InvalidSignInInput):
+        rig.sign_ins.begin("youtube", GOOGLE_CLIENT_ID, None)
+    with pytest.raises(InvalidSignInInput):
+        rig.sign_ins.begin("youtube", GOOGLE_CLIENT_ID, "  ")
+
+
+# ---- states --------------------------------------------------------------------------------
+
+
+async def test_wrong_or_reused_state_is_refused(rig: Rig) -> None:
+    callback = await rig.approve(rig.start("spotify"))
+    assert await problem_of(rig, "spotify", "not-the-state", callback["code"]) == "expired_link"
+    assert rig.spotify.requests_to("/api/token") == []
+
+    await rig.sign_ins.finish("spotify", callback["state"], callback["code"])
+    sent = len(rig.spotify.requests)
+    assert await problem_of(rig, "spotify", callback["state"], callback["code"]) == "expired_link"
+    assert len(rig.spotify.requests) == sent
+
+
+async def test_a_state_belongs_to_its_service(rig: Rig) -> None:
+    callback = await rig.approve(rig.start("spotify"))
+    assert await problem_of(rig, "youtube", callback["state"], callback["code"]) == "expired_link"
+    assert rig.youtube.requests_to("/token") == []
+    await rig.sign_ins.finish("spotify", callback["state"], callback["code"])  # still good
+
+
+@pytest.mark.parametrize(("seconds", "works"), [(599, True), (601, False)])
+async def test_state_expires_after_10_minutes(rig: Rig, seconds: int, works: bool) -> None:
+    callback = await rig.approve(rig.start("spotify"))
+    rig.clock.advance(seconds)
+    if works:
+        await rig.sign_ins.finish("spotify", callback["state"], callback["code"])
+    else:
+        assert (
+            await problem_of(rig, "spotify", callback["state"], callback["code"]) == "expired_link"
+        )
+        assert rig.spotify.requests_to("/api/token") == []
+
+
+async def test_only_20_sign_ins_wait_and_the_oldest_goes_first(rig: Rig) -> None:
+    states = [query_of(rig.start("spotify"))["state"] for _ in range(21)]
+    assert len(set(states)) == 21
+    assert await problem_of(rig, "spotify", states[0], "x") == "expired_link"
+    # The second oldest is still waiting: it gets as far as the (refused) token request.
+    assert await problem_of(rig, "spotify", states[1], "x") == "failed"
+
+
+# ---- problems ------------------------------------------------------------------------------
+
+
+async def test_denied(rig: Rig) -> None:
+    rig.spotify.deny_next = True
+    callback = await rig.approve(rig.start("spotify"))
+    assert "code" not in callback
+    with pytest.raises(SignInProblem) as caught:
+        await rig.sign_ins.finish("spotify", callback["state"], None, callback["error"])
+    assert caught.value.code == "denied"
+    assert rig.connection("spotify") is None
+
+
+async def test_other_service_errors_and_missing_code_fail(rig: Rig) -> None:
+    for error in ("server_error", None):
+        state = query_of(rig.start("spotify"))["state"]
+        with pytest.raises(SignInProblem) as caught:
+            await rig.sign_ins.finish("spotify", state, None, error)
+        assert caught.value.code == "failed"
+
+
+async def test_google_account_without_a_channel(rig: Rig) -> None:
+    rig.youtube.channel = None
+    assert await finish_problem(rig, "youtube") == "no_channel"
+    assert rig.connection("youtube") is None
+
+
+async def test_signup_required_means_no_channel(rig: Rig) -> None:
+    rig.youtube.fail_next(
+        401, youtube_error(401, "youtubeSignupRequired"), path="/youtube/v3/channels"
+    )
+    assert await finish_problem(rig, "youtube") == "no_channel"
+    rig.youtube.fail_next(404, youtube_error(404, "channelNotFound"), path="/youtube/v3/channels")
+    assert await finish_problem(rig, "youtube") == "no_channel"
+    assert rig.connection("youtube") is None
+
+
+async def test_api_not_enabled(rig: Rig) -> None:
+    rig.youtube.api_enabled = False
+    assert await finish_problem(rig, "youtube") == "api_off"
+    assert rig.connection("youtube") is None
+
+
+async def test_no_refresh_token_in_the_answer_fails(rig: Rig) -> None:
+    rig.youtube.omit_refresh_token = True
+    assert await finish_problem(rig, "youtube") == "failed"
+    assert rig.connection("youtube") is None
+
+
+async def test_a_refused_token_request_fails(rig: Rig) -> None:
+    rig.spotify.fail_next(500, {"error": "server_error"}, path="/api/token")
+    assert await finish_problem(rig, "spotify") == "failed"
+    assert rig.connection("spotify") is None
+
+
+async def test_unreachable_service_fails_cleanly(rig: Rig) -> None:
+    callback = await rig.approve(rig.start("spotify"))
+    rig.internet.break_host("accounts.spotify.com")
+    assert await problem_of(rig, "spotify", callback["state"], callback["code"]) == "failed"
+
+
+async def finish_problem(rig: Rig, service: Service) -> str:
+    callback = await rig.approve(rig.start(service))
+    return await problem_of(rig, service, callback["state"], callback["code"])
+
+
+async def test_a_failed_new_sign_in_keeps_the_old_connection(rig: Rig) -> None:
+    await rig.sign_in("youtube")
+    before = rig.connection("youtube")
+    assert before is not None
+    old_sealed = before.sealed
+    rig.youtube.channel = None
+    assert await finish_problem(rig, "youtube") == "no_channel"
+    rig.youtube.channel = {"id": "UC-test-channel", "title": "Test Channel"}
+    rig.youtube.api_enabled = False
+    assert await finish_problem(rig, "youtube") == "api_off"
+    after = rig.connection("youtube")
+    assert after is not None and after.sealed == old_sealed and after.status == "connected"
+    rig.youtube.api_enabled = True
+    assert await rig.sign_ins.token("youtube") in rig.youtube.access_tokens
+
+
+# ---- a different account -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("state", "allowed"),
+    [
+        ("choosing", True),
+        ("finished", True),
+        ("testing", False),
+        ("running", False),
+        ("paused", False),
+        ("checking", False),
+    ],
+)
+async def test_other_account_refused_during_a_move(rig: Rig, state: str, allowed: bool) -> None:
+    await rig.sign_in("youtube")
+    rig.set_migration_state(state)
+    rig.youtube.channel = {"id": "UC-someone-else", "title": "Someone Else"}
+    if allowed:
+        await rig.sign_in("youtube")
+        row = rig.connection("youtube")
+        assert row is not None and row.account_id == "UC-someone-else"
+    else:
+        assert await finish_problem(rig, "youtube") == "other_account"
+        row = rig.connection("youtube")
+        assert row is not None and row.account_id == "UC-test-channel"
+
+
+async def test_the_same_account_restores_an_expired_connection_during_a_move(rig: Rig) -> None:
+    await rig.sign_in("spotify")
+    rig.set_migration_state("running")
+    rig.clock.advance(7200)
+    rig.spotify.revoke_all_refresh_tokens()
+    with pytest.raises(ServiceError):
+        await rig.sign_ins.token("spotify")
+    row = rig.connection("spotify")
+    assert row is not None and row.status == "expired"
+
+    await rig.sign_in("spotify")
+    row = rig.connection("spotify")
+    assert row is not None and row.status == "connected"
+    assert await rig.sign_ins.token("spotify") in rig.spotify.access_tokens
+
+
+# ---- tokens --------------------------------------------------------------------------------
+
+
+async def test_token_refreshes_and_keeps_old_refresh_token(rig: Rig) -> None:
+    await rig.sign_in("youtube")
+    first = await rig.sign_ins.token("youtube")
+    rig.clock.advance(3600 - 61)  # not yet within the last minute
+    assert await rig.sign_ins.token("youtube") == first
+    assert len(rig.youtube.requests_to("/token")) == 1
+
+    rig.clock.advance(2)
+    second = await rig.sign_ins.token("youtube")
+    assert second != first and second in rig.youtube.access_tokens
+    refresh = rig.youtube.requests_to("/token")[1]
+    assert refresh.form["grant_type"] == "refresh_token"
+    assert refresh.form["client_secret"] == GOOGLE_CLIENT_SECRET
+    # Google sent no new refresh token, so the old one is still used and still works.
+    rig.clock.advance(3600)
+    assert await rig.sign_ins.token("youtube") not in (first, second)
+    first_refresh = rig.youtube.requests_to("/token")[0]
+    assert first_refresh.form["grant_type"] == "authorization_code"
+    assert (
+        rig.youtube.requests_to("/token")[2].form["refresh_token"] == refresh.form["refresh_token"]
+    )
+
+
+async def test_a_replaced_refresh_token_is_saved_before_token_returns(rig: Rig) -> None:
+    rig.spotify.rotate_refresh_tokens = True
+    await rig.sign_in("spotify")
+    rig.clock.advance(3600)
+    await rig.sign_ins.token("spotify")
+    rig.clock.advance(3600)
+    await rig.sign_ins.token("spotify")  # works only if the replacement was kept
+    assert len(rig.spotify.refresh_tokens) == 1
+
+
+async def test_two_calls_at_once_cause_one_refresh(rig: Rig) -> None:
+    await rig.sign_in("spotify")
+    rig.clock.advance(3600)
+    one, two = await asyncio.gather(rig.sign_ins.token("spotify"), rig.sign_ins.token("spotify"))
+    assert one == two
+    grants = [r.form["grant_type"] for r in rig.spotify.requests_to("/api/token")]
+    assert grants == ["authorization_code", "refresh_token"]
+
+
+async def test_invalid_grant_marks_connection_expired(rig: Rig) -> None:
+    await rig.sign_in("youtube")
+    rig.clock.advance(3600)
+    rig.youtube.revoke_all_refresh_tokens()
+    with pytest.raises(ServiceError) as caught:
+        await rig.sign_ins.token("youtube")
+    assert caught.value.kind == "signed_out"
+    row = rig.connection("youtube")
+    assert row is not None and row.status == "expired"
+    sent = len(rig.youtube.requests)
+    with pytest.raises(ServiceError) as again:
+        await rig.sign_ins.token("youtube")
+    assert again.value.kind == "signed_out" and len(rig.youtube.requests) == sent
+
+
+async def test_no_connection_means_signed_out(rig: Rig) -> None:
+    with pytest.raises(ServiceError) as caught:
+        await rig.sign_ins.token("spotify")
+    assert caught.value.kind == "signed_out"
+
+
+@pytest.mark.parametrize("failure", [429, 500, 503, "timeout"])
+async def test_a_busy_service_changes_nothing(rig: Rig, failure: int | str) -> None:
+    await rig.sign_in("spotify")
+    before = rig.connection("spotify")
+    assert before is not None
+    sealed = before.sealed
+    rig.clock.advance(3600)
+    if failure == "timeout":
+        rig.internet.break_host("accounts.spotify.com", httpx.ReadTimeout)
+    else:
+        assert isinstance(failure, int)
+        rig.spotify.fail_next(failure, {"error": "x"}, path="/api/token")
+    with pytest.raises(ServiceError) as caught:
+        await rig.sign_ins.token("spotify")
+    assert caught.value.kind == "busy"
+    after = rig.connection("spotify")
+    assert after is not None and after.status == "connected" and after.sealed == sealed
+    rig.internet.mend_host("accounts.spotify.com")
+    assert await rig.sign_ins.token("spotify") in rig.spotify.access_tokens
+
+
+# ---- signing out ---------------------------------------------------------------------------
+
+
+async def test_revoke_youtube_calls_google_then_deletes(rig: Rig) -> None:
+    await rig.sign_in("youtube")
+    refresh = next(iter(rig.youtube.refresh_tokens))
+    assert await rig.sign_ins.revoke("youtube") is True
+    assert rig.youtube.requests_to("/revoke")[0].form == {"token": refresh}
+    assert rig.connection("youtube") is None
+    assert rig.youtube.refresh_tokens == {}
+
+
+async def test_revoke_deletes_even_when_google_is_unreachable(rig: Rig) -> None:
+    await rig.sign_in("youtube")
+    rig.internet.break_host("oauth2.googleapis.com")
+    assert await rig.sign_ins.revoke("youtube") is False
+    assert rig.connection("youtube") is None
+
+
+async def test_revoke_spotify_only_deletes_the_row(rig: Rig) -> None:
+    await rig.sign_in("spotify")
+    sent = len(rig.spotify.requests)
+    assert await rig.sign_ins.revoke("spotify") is True
+    assert rig.connection("spotify") is None
+    assert len(rig.spotify.requests) == sent
+    assert await rig.sign_ins.revoke("spotify") is True  # nothing left to remove
+
+
+# ---- logs and the endpoints ----------------------------------------------------------------
+
+
+def known_secrets(rig: Rig, extra: list[str]) -> list[str]:
+    forms = [v for f in (rig.spotify, rig.youtube) for r in f.requests for v in r.form.values()]
+    secrets_ = rig.spotify.issued + rig.youtube.issued + forms + extra
+    return [s for s in secrets_ if len(s) > 8 and s not in (SPOTIFY_REDIRECT, YOUTUBE_REDIRECT)]
+
+
+async def test_secrets_never_logged(rig: Rig, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG)
+    spotify_state = query_of(rig.start("spotify"))["state"]
+    await rig.sign_in("spotify")
+    await rig.sign_in("youtube")
+    rig.clock.advance(3600)
+    await rig.sign_ins.token("spotify")
+    await rig.sign_ins.token("youtube")
+    rig.youtube.channel = None
+    await finish_problem(rig, "youtube")
+    rig.spotify.revoke_all_refresh_tokens()
+    rig.clock.advance(3600)
+    with pytest.raises(ServiceError):
+        await rig.sign_ins.token("spotify")
+    await rig.sign_ins.revoke("youtube")
+    assert caplog.records  # something was logged, so the check below means something
+    leaked = [
+        s for s in known_secrets(rig, [spotify_state, GOOGLE_CLIENT_SECRET]) if s in caplog.text
+    ]
+    assert leaked == []
+
+
+async def test_endpoints_hand_out_no_credentials(
+    rig: Rig, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    app = create_app(rig.settings, clock=rig.clock, http=rig.http)
+    app_sessions = app.state.sessions
+    seen: list[httpx.Response] = []
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8321"
+    ) as client:
+
+        async def call(method: str, path: str, **kwargs: Any) -> httpx.Response:
+            response = await client.request(method, path, **kwargs)
+            seen.append(response)
+            return response
+
+        # Not signed in yet.
+        assert (await call("GET", "/api/connections")).json() == []
+
+        for body in (
+            {"client_id": "  "},
+            {"client_id": GOOGLE_CLIENT_ID},
+            {"client_id": GOOGLE_CLIENT_ID, "client_secret": " "},
+        ):
+            refused = await call("POST", "/api/connect/youtube", json=body)
+            assert refused.status_code == 422
+        assert (
+            await call("POST", "/api/connect/spotify", json={"client_id": ""})
+        ).status_code == 422
+        assert (
+            await call("POST", "/api/connect/nowhere", json={"client_id": "a"})
+        ).status_code == 422
+
+        # A full Google sign-in through the endpoints.
+        opened = await call(
+            "POST",
+            "/api/connect/youtube",
+            json={"client_id": f" {GOOGLE_CLIENT_ID} ", "client_secret": GOOGLE_CLIENT_SECRET},
+        )
+        assert opened.status_code == 200 and set(opened.json()) == {"open"}
+        callback = await rig.approve(opened.json()["open"])
+        done = await call("GET", "/api/connect/youtube/callback", params=callback)
+        assert done.status_code == 303 and done.headers["location"] == "/setup"
+
+        # Spotify: an unknown state, then the user saying no, then a service error text.
+        for params, code in (
+            ({"state": "unknown", "code": "abc"}, "expired_link"),
+            ({}, "expired_link"),
+        ):
+            refused = await call("GET", "/api/connect/spotify/callback", params=params)
+            assert refused.headers["location"] == f"/setup?problem={code}"
+        rig.spotify.deny_next = True
+        opened = await call("POST", "/api/connect/spotify", json={"client_id": SPOTIFY_CLIENT_ID})
+        callback = await rig.approve(opened.json()["open"])
+        denied = await call("GET", "/api/connect/spotify/callback", params=callback)
+        assert denied.headers["location"] == "/setup?problem=denied"
+        opened = await call("POST", "/api/connect/spotify", json={"client_id": SPOTIFY_CLIENT_ID})
+        state = query_of(opened.json()["open"])["state"]
+        odd = await call(
+            "GET",
+            "/api/connect/spotify/callback",
+            params={"state": state, "error": "secret words from the service"},
+        )
+        assert odd.headers["location"] == "/setup?problem=failed"
+
+        listed = await call("GET", "/api/connections")
+        assert listed.json() == [
+            {"service": "youtube", "account_name": "Test Channel", "status": "connected"}
+        ]
+
+    app_sessions.kw["bind"].dispose()
+    # The sign-in address carries the client ID and its own state, but no secret or verifier.
+    forbidden = [s for s in known_secrets(rig, [GOOGLE_CLIENT_SECRET]) if "-client" not in s]
+    # Lines about this test's own calls into the app are the stand-in browser's, not the app's.
+    app_log = "\n".join(m for m in caplog.messages if "http://127.0.0.1:8321/" not in m)
+    texts = [r.text + str(dict(r.headers)) for r in seen] + [app_log]
+    assert [s for s in forbidden for text in texts if s in text] == []
+
+
+def test_the_access_log_hides_callback_queries() -> None:
+    hide_callback_queries()
+    hide_callback_queries()
+    access = logging.getLogger("uvicorn.access")
+    records = [
+        logging.LogRecord(
+            "uvicorn.access",
+            logging.INFO,
+            "",
+            0,
+            '%s - "%s %s HTTP/%s" %d',
+            ("127.0.0.1:1", "GET", path, "1.1", 303),
+            None,
+        )
+        for path in ("/api/connect/spotify/callback?code=abc&state=def", "/api/connections")
+    ]
+    for record in records:
+        assert access.filter(record)
+    first = records[0].getMessage()
+    assert "abc" not in first and "def" not in first
+    assert "/api/connect/spotify/callback" in first
+    assert "/api/connections" in records[1].getMessage()
+    assert len([f for f in access.filters if type(f).__name__ == "_HideCallbackQuery"]) == 1

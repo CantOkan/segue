@@ -5,11 +5,14 @@ from contextlib import asynccontextmanager
 import httpx
 from fastapi import FastAPI
 
+from segue.api import connect
+from segue.api.connect import hide_callback_queries
 from segue.clock import Clock, Sleep, utc_now
 from segue.config import Settings
 from segue.crypto import Vault
 from segue.db import open_database
 from segue.guard import Guard
+from segue.signin import SignIns
 
 
 def create_app(
@@ -19,6 +22,7 @@ def create_app(
     sleep: Sleep = asyncio.sleep,
     http: httpx.AsyncClient | None = None,
 ) -> FastAPI:
+    hide_callback_queries()
     vault = Vault(settings)
     sessions = open_database(settings.data_dir / "segue.db")
     own_http = http is None
@@ -40,7 +44,10 @@ def create_app(
     app.state.clock = clock
     app.state.sleep = sleep
     app.state.http = client
+    app.state.sign_ins = SignIns(settings, sessions, vault, client, clock)
     app.add_middleware(Guard, port=settings.port)
+
+    app.include_router(connect.router)
 
     @app.get("/api/health")
     def health() -> dict[str, bool]:

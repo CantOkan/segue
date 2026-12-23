@@ -1,9 +1,18 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from urllib.parse import urlparse
 
+import httpx
 import pytest
+from fakes import Internet
+from fakes.spotify import FakeSpotify
+from fakes.youtube import FakeYouTube
 
 from segue.config import Settings
+
+SPOTIFY_CLIENT_ID = "spotify-test-client"
+GOOGLE_CLIENT_ID = "google-test-client.apps.example"
+GOOGLE_CLIENT_SECRET = "google-test-secret"
 
 
 @pytest.fixture
@@ -15,3 +24,67 @@ def settings(tmp_path: Path) -> Settings:
 def fixed_clock():  # type: ignore[no-untyped-def]
     moment = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
     return lambda: moment
+
+
+class StepClock:
+    """A clock the test moves forward by hand."""
+
+    def __init__(self) -> None:
+        self.now = datetime(2026, 12, 23, 12, 0, 0, tzinfo=UTC)
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += timedelta(seconds=seconds)
+
+
+@pytest.fixture
+def clock() -> StepClock:
+    return StepClock()
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
+
+
+def _redirect(settings: Settings, service: str) -> str:
+    return f"http://127.0.0.1:{settings.port}/api/connect/{service}/callback"
+
+
+@pytest.fixture
+def fake_spotify(settings: Settings) -> FakeSpotify:
+    fake = FakeSpotify(_redirect(settings, "spotify"))
+    fake.add_client(SPOTIFY_CLIENT_ID)
+    return fake
+
+
+@pytest.fixture
+def fake_youtube(settings: Settings) -> FakeYouTube:
+    fake = FakeYouTube(_redirect(settings, "youtube"))
+    fake.add_client(GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET)
+    return fake
+
+
+@pytest.fixture
+def internet(settings: Settings, fake_spotify: FakeSpotify, fake_youtube: FakeYouTube) -> Internet:
+    """Each fake answers for the hosts in Settings. Any other host fails the test."""
+
+    def host(url: str) -> str:
+        return urlparse(url).hostname or ""
+
+    return Internet(
+        {
+            host(settings.spotify_accounts_url): fake_spotify,
+            host(settings.spotify_api_url): fake_spotify,
+            host(settings.google_authorize_url): fake_youtube,
+            host(settings.google_oauth_url): fake_youtube,
+            host(settings.youtube_api_url): fake_youtube,
+        }
+    )
+
+
+@pytest.fixture
+def http(internet: Internet) -> httpx.AsyncClient:
+    return httpx.AsyncClient(transport=internet)
