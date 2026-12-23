@@ -9,7 +9,7 @@ from functools import lru_cache
 
 from rapidfuzz import fuzz, utils
 
-from segue.matching.clean import clean_title, fold, version_words
+from segue.matching.clean import clean_title, fold, parts_differ, version_words
 
 TITLE_WEIGHT = 0.45
 ARTIST_WEIGHT = 0.35
@@ -49,6 +49,7 @@ class Video:
 class Scored:
     video: Video
     score: float
+    # The video is another version: other version words, or another part (Interlude I / II).
     version_differs: bool
     channel_rank: int  # 0 Topic channel, 1 artist's own channel, 2 other
 
@@ -171,8 +172,9 @@ def _duration_score(song_s: float, video_s: float) -> float:
 def score(song: Song, video: Video) -> Scored:
     profile = _profile(song)
     channel_name = _channel_name(video.channel)
+    video_cleaned = clean_title(video.title, profile.artist_names)
     title_score = max(
-        _ratio(profile.clean_title, clean_title(video.title, profile.artist_names)),
+        _ratio(profile.clean_title, video_cleaned),
         _ratio(profile.folded_title, fold(video.title)),
     )
     total = (
@@ -183,6 +185,9 @@ def score(song: Song, video: Video) -> Scored:
     return Scored(
         video=video,
         score=round(total, 3),
-        version_differs=profile.version_words != version_words(video.title),
+        version_differs=(
+            profile.version_words != version_words(video.title)
+            or parts_differ(profile.clean_title, video_cleaned, video.title)
+        ),
         channel_rank=_channel_rank(profile, video.channel, channel_name),
     )

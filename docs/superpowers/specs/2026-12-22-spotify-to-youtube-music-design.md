@@ -165,13 +165,13 @@ Each unique Spotify track is matched once and reused across lists. Songs are sea
 
 **Score:** title 0.45, artist 0.35, duration 0.20, as in the original specification. YouTube search has no artist field, so the artist is compared with the channel name (without "- Topic", "VEVO" or "Official") and with names in the video title.
 
-**Ties:** among results scoring 0.80 or higher, prefer "Artist - Topic" channels, then the artist's official channel, then others. Topic channels carry the album version of a song.
+**Ties:** among results scoring 0.80 or higher, only those within 0.10 of the best of them compete. Of those, prefer "Artist - Topic" channels, then the artist's official channel, then others; then the higher score. Topic channels carry the album version of a song, but a clearly better match from another channel still wins.
 
 | Result | What happens |
 |---|---|
 | 0.80 or higher | Accepted |
 | Below 0.80 | Goes to review with the top 5 results |
-| Karaoke, live, remix, cover, sped-up or similar wording on one side only | Goes to review, whatever the score |
+| Karaoke, live, remix, cover, sped-up or similar wording on one side only, or a different part number ("Interlude I" and "Interlude II") | Goes to review, whatever the score |
 | No results | Goes to review with a field to paste a YouTube link |
 | Local file or podcast episode | Goes on the by-hand list without using a search |
 

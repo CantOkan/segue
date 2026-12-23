@@ -10,28 +10,42 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from segue.matching.score import Song
 
-# Words that make a recording a different version of the song.
-_VERSION_WORDS = (
-    "live",
-    "karaoke",
-    "remix",
-    "acoustic",
-    "instrumental",
-    "sped up",
-    "slowed",
-    "cover",
-    "edit",
-    "demo",
-    "unplugged",
-    "nightcore",
-    "8d",
-    "reaction",
-    "tutorial",
-    "mashup",
+# Words that make a recording a different version of the song. Each kind has one canonical
+# word and the spellings that mean it, as patterns on folded text (accents and the dotless i
+# are already gone there). Spellings in other languages map to the same word.
+_VERSION_KINDS: tuple[tuple[str, str], ...] = (
+    ("live", r"live|canli|en vivo|ao vivo"),
+    ("karaoke", r"karaoke"),
+    ("remix", r"remix"),
+    ("acoustic", r"acoustic|akustik|acustico|acustica"),
+    ("instrumental", r"instrumental|enstrumantal|altyapi"),
+    ("sped up", r"sped up"),
+    ("slowed", r"slowed"),
+    ("cover", r"cover"),
+    ("edit", r"edit"),
+    ("demo", r"demo"),
+    ("unplugged", r"unplugged"),
+    ("nightcore", r"nightcore"),
+    ("8d", r"8d"),
+    ("reaction", r"reaction"),
+    ("tutorial", r"tutorial"),
+    ("mashup", r"mashup"),
+    ("acapella", r"a ?cap{1,2}ella"),
+    ("piano version", r"piano version"),
+    ("orchestral version", r"orchestral version"),
+    ("bass boosted", r"bass boosted"),
+    ("type beat", r"type beat"),
+    ("reprise", r"reprise"),
+    ("extended", r"extended"),
+    ("radio mix", r"radio mix"),
+    ("lofi", r"lo[- ]?fi"),
+    ("clean", r"clean version|edited"),
 )
-_VERSION_WORD_PATTERN = re.compile(
-    r"(?<!\w)(" + "|".join(re.escape(word) for word in _VERSION_WORDS) + r")(?!\w)"
+_VERSION_PATTERNS = tuple(
+    (word, re.compile(rf"(?<!\w)(?:{spellings})(?!\w)")) for word, spellings in _VERSION_KINDS
 )
+# "Clean" is also an ordinary song title, so it only counts as the whole content of a bracket.
+_BRACKETED_CLEAN = re.compile(r"[(\[【]\s*clean\s*[)\]】]")
 
 # Words that mark a bracketed part of a title as packaging, not part of the song name.
 _NOISE = (
@@ -98,8 +112,85 @@ def clean_title(title: str, artists: Sequence[str] = ()) -> str:
 
 
 def version_words(title: str) -> frozenset[str]:
-    """Return the version words (live, remix, ...) that appear as whole words."""
-    return frozenset(_VERSION_WORD_PATTERN.findall(fold(title)))
+    """Return the canonical version words (live, remix, ...) found in a title."""
+    folded = fold(title)
+    found = {word for word, pattern in _VERSION_PATTERNS if pattern.search(folded)}
+    if _BRACKETED_CLEAN.search(folded):
+        found.add("clean")
+    return frozenset(found)
+
+
+_TITLE_WORD = re.compile(r"[^\W_]+(?:['’][^\W_]+)*")
+_SEGMENT_BREAK = re.compile(r"[()\[\]【】|\-–—]")
+_ROMAN_NUMERALS = ("i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x") + (
+    "xi",
+    "xii",
+    "xiii",
+    "xiv",
+    "xv",
+    "xvi",
+    "xvii",
+    "xviii",
+    "xix",
+    "xx",
+)
+_ROMAN = {numeral: value for value, numeral in enumerate(_ROMAN_NUMERALS, 1)}
+_PART_MARKERS = frozenset({"pt", "part", "vol"})
+
+
+def _number(word: str, *, allow_single_letter: bool) -> int | None:
+    """The part number a word stands for, or None. Years and other long numbers are not parts."""
+    if word.isascii() and word.isdigit():
+        value = int(word)
+        return value if 1 <= value <= 99 else None
+    if len(word) == 1 and not allow_single_letter:
+        return None
+    return _ROMAN.get(word)
+
+
+def _words_numbers(words: Sequence[str]) -> set[int]:
+    """Part numbers in a run of words; a single letter counts only as the last, after a word."""
+    found: set[int] = set()
+    for index, word in enumerate(words):
+        last_after_word = index == len(words) - 1 and index > 0
+        number = _number(word, allow_single_letter=last_after_word)
+        if number is not None:
+            found.add(number)
+    return found
+
+
+def part_numbers(cleaned_title: str) -> frozenset[int]:
+    """The part numbers (2, II, Pt. 2) in a cleaned title; a single I, V or X only at the end."""
+    return frozenset(_words_numbers(_TITLE_WORD.findall(cleaned_title)))
+
+
+def _numbers_anywhere(title: str) -> set[int]:
+    """Part numbers in a folded title, also at the end of each bracketed or dashed segment."""
+    found: set[int] = set()
+    for segment in _SEGMENT_BREAK.split(title):
+        found |= _words_numbers(_TITLE_WORD.findall(segment))
+    return found
+
+
+def parts_differ(song_cleaned: str, video_cleaned: str, video_title: str) -> bool:
+    """Whether two titles name different parts of a series (Interlude I and Interlude II).
+
+    True when a part number of the song appears nowhere in the video's title, or when the
+    video's cleaned title is the song's followed by a part number the song does not have.
+    """
+    song_numbers = part_numbers(song_cleaned)
+    if song_numbers and not song_numbers <= (
+        part_numbers(video_cleaned) | _numbers_anywhere(fold(video_title))
+    ):
+        return True
+    song_words = _TITLE_WORD.findall(song_cleaned)
+    video_words = _TITLE_WORD.findall(video_cleaned)
+    rest = video_words[len(song_words) :]
+    if not song_words or video_words[: len(song_words)] != song_words or not 1 <= len(rest) <= 2:
+        return False
+    if len(rest) == 2 and rest[0] not in _PART_MARKERS:
+        return False
+    return _number(rest[-1], allow_single_letter=True) is not None
 
 
 def search_query(song: Song) -> str:

@@ -233,11 +233,11 @@ These rules pass every case above in a prototype:
 
 - `fold`: casefold, turn `ı` into `i`, then drop accents from Latin letters only.
 - `clean_title`: fold; drop bracketed parts containing official, lyrics, audio, video, visualizer, HD, 4K, MV, remaster, feat, ft, featuring, with or explicit; drop a trailing "- 2011 Remaster" and "ft. …"; drop the artist's name at either end next to a dash. If nothing is left, return the folded original.
-- Version words: live, karaoke, remix, acoustic, instrumental, sped up, slowed, cover, edit, demo, unplugged, nightcore, 8d, reaction, tutorial, mashup. Match whole words. `version_differs` means the two sets are not equal.
+- Version words: live, karaoke, remix, acoustic, instrumental, sped up, slowed, cover, edit, demo, unplugged, nightcore, 8d, reaction, tutorial, mashup, acapella, piano version, orchestral version, bass boosted, type beat, reprise, extended, radio mix, lofi, clean (clean version, edited, or a bracket holding only "Clean"). Match whole words; spellings in other languages (en vivo, canlı, akustik, enstrümantal, altyapı ...) map to one canonical word. `version_differs` means the two sets are not equal, or the part numbers disagree: a part number (1 to 99, or a Roman numeral from II to XX; a single I, V or X only as the last word after another word) of the song missing from the video's title, or a video title that is the song's plus a part number.
 - Title score: the better of `token_sort_ratio` on cleaned titles and on folded originals, with rapidfuzz's `default_process`.
 - Artist score: the best over all artists of the ratio to the channel name (without "- Topic", "VEVO", "Official"; also compared with spaces removed), or 1.0 if the artist's name is a whole phrase in the video title.
 - Duration score: 1.0 up to 3 seconds apart, falling evenly to 0.0 at 15 seconds.
-- `decide`: accept a video at 0.80 or higher with matching version words. Among those, take the lowest `channel_rank`, then the highest score.
+- `decide`: accept a video at 0.80 or higher with `version_differs` false. Only videos within `CHANNEL_PREFERENCE_MARGIN` (0.10) of the best of those compete: take the lowest `channel_rank`, then the highest score.
 - `search_query`: the title with bracketed noise and remaster notes removed, plus the first artist. Keep the original letters, including accents.
 
 - [ ] **Step 5: Run again**

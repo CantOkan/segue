@@ -1,6 +1,11 @@
 import pytest
 
-from segue.matching.choose import ACCEPT, accept_from_other_search, decide
+from segue.matching.choose import (
+    ACCEPT,
+    CHANNEL_PREFERENCE_MARGIN,
+    accept_from_other_search,
+    decide,
+)
 from segue.matching.score import Song, Video, score
 
 CASES = [  # title, artists, seconds, video title, channel, seconds, accepted
@@ -74,6 +79,50 @@ CASES = [  # title, artists, seconds, video title, channel, seconds, accepted
         "OasisVEVO",
         277,
         True,
+    ),
+    ("Clean", ["Some Band"], 200, "Clean", "Some Band - Topic", 200, True),
+    ("Extended Play", ["Some Band"], 200, "Extended Play", "Some Band - Topic", 200, True),
+    ("What Am I", ["Some Band"], 200, "What Am I", "Some Band - Topic", 200, True),
+    ("505", ["Arctic Monkeys"], 253, "505", "Arctic Monkeys - Topic", 253, True),
+    ("7 Years", ["Lukas Graham"], 237, "7 Years", "Lukas Graham - Topic", 237, True),
+    ("1979", ["The Smashing Pumpkins"], 265, "1979", "The Smashing Pumpkins - Topic", 265, True),
+    ("P.I.M.P.", ["50 Cent"], 254, "P.I.M.P.", "50 Cent - Topic", 254, True),
+    ("Malcolm X", ["Some Band"], 200, "Malcolm X", "Some Band - Topic", 200, True),
+    ("Moonlight, Pt. II", ["Some Band"], 200, "Moonlight Pt. 2", "Some Band - Topic", 200, True),
+    ("Interlude", ["Some Band"], 90, "Interlude II", "Some Band - Topic", 90, False),
+    ("Interlude I", ["Some Band"], 90, "Interlude II", "Some Band - Topic", 90, False),
+    ("Interlude II", ["Some Band"], 90, "Interlude I", "Some Band - Topic", 90, False),
+    ("Interlude II", ["Some Band"], 90, "Interlude", "Some Band - Topic", 90, False),
+    ("Interlude", ["Some Band"], 90, "Interlude Part 2", "Some Band - Topic", 90, False),
+    ("Night Drive", ["Some Band"], 200, "Night Drive", "Some Band - Topic", 200, True),
+    (
+        "Night Drive - Live",
+        ["Some Band"],
+        200,
+        "Night Drive (En Vivo)",
+        "Some Band - Topic",
+        200,
+        True,
+    ),
+    ("Night Drive - Live", ["Some Band"], 200, "Night Drive", "Some Band - Topic", 200, False),
+    ("Night Drive", ["Some Band"], 200, "Night Drive (Clean)", "Some Band - Topic", 200, False),
+    (
+        "Night Drive",
+        ["Some Band"],
+        200,
+        "Night Drive (Extended Mix)",
+        "Some Band - Topic",
+        200,
+        False,
+    ),
+    (
+        "Night Drive",
+        ["Some Band"],
+        200,
+        "Night Drive (A Cappella)",
+        "Some Band - Topic",
+        200,
+        False,
     ),
 ]
 
@@ -257,3 +306,69 @@ def test_japanese_title_without_spaces_gives_no_artist_credit_to_imposter() -> N
 def test_artist_name_that_is_the_song_title_with_punctuation() -> None:
     song = Song("A-ha", ("a-ha",), 200)
     assert decide(song, [Video("v", "A ha", "Random Uploader", 200)]).accepted is None
+
+
+def _channel_song() -> tuple[Song, Video]:
+    song = Song("Umbrella", ("Rihanna",), 275)
+    stranger = Video("other", "Rihanna - Umbrella", "Random Uploader", 275)
+    return song, stranger
+
+
+def test_artist_channel_does_not_beat_clearly_better_match() -> None:
+    song, stranger = _channel_song()
+    other_recording = Video("own", "Umbrella", "Rihanna Official", 350)  # 75 seconds longer
+    assert score(song, stranger).score == 1.0
+    assert score(song, other_recording).score == 0.8
+    assert score(song, other_recording).channel_rank == 1
+    decision = decide(song, [other_recording, stranger])
+    assert decision.accepted is not None
+    assert decision.accepted.video.id == "other"
+
+
+def test_artist_channel_still_wins_within_the_margin() -> None:
+    song, stranger = _channel_song()
+    own = Video("own", "Umbrella", "Rihanna Official", 283)  # 8 seconds off
+    assert 0.90 < score(song, own).score < 0.95
+    decision = decide(song, [stranger, own])
+    assert decision.accepted is not None
+    assert decision.accepted.video.id == "own"
+
+
+def test_a_gap_of_exactly_the_margin_counts_as_inside() -> None:
+    song, stranger = _channel_song()
+    own = Video("own", "Umbrella", "Rihanna Official", 284)  # 9 seconds off: 0.90
+    assert score(song, own).score == 0.9
+    assert CHANNEL_PREFERENCE_MARGIN == 0.10
+    assert decide(song, [stranger, own]).accepted == score(song, own)
+
+
+def test_a_gap_just_over_the_margin_counts_as_outside() -> None:
+    song, stranger = _channel_song()
+    own = Video("own", "Umbrella", "Rihanna Official", 284.1)
+    assert 0.8 < score(song, own).score < 0.9
+    assert decide(song, [stranger, own]).accepted == score(song, stranger)
+
+
+def test_margin_is_measured_from_best_acceptable_score_only() -> None:
+    song, stranger = _channel_song()
+    # Better but unacceptable (version differs) must not shrink the contest.
+    live = Video("live", "Rihanna - Umbrella (Live)", "Random Uploader", 275)
+    own = Video("own", "Umbrella", "Rihanna Official", 350)
+    assert score(song, live).version_differs
+    assert decide(song, [live, own]).accepted == score(song, own)
+    assert decide(song, [live, own, stranger]).accepted == score(song, stranger)
+
+
+def test_part_numbers_elsewhere_in_a_video_title_do_not_differ() -> None:
+    song = Song("Night Drive", ("Some Band",), 200)
+    for video_title in [
+        "Night Drive 148 BPM",
+        "Night Drive 360°",
+        "Night Drive (1971)",
+        "Night Drive 2022",
+        "Night Drive 4K",
+    ]:
+        assert not score(song, Video("v", video_title, "Some Band - Topic", 200)).version_differs
+    numbered = Song("Night Drive 2", ("Some Band",), 200)
+    assert not score(numbered, Video("v", "Night Drive Pt. 2", "x", 200)).version_differs
+    assert score(numbered, Video("v", "Night Drive", "x", 200)).version_differs
