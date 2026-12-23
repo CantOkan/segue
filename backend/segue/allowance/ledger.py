@@ -1,0 +1,133 @@
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Literal
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import ColumnElement, update
+from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.orm import Session, sessionmaker
+
+from segue.clock import Clock
+from segue.errors import ServiceError
+from segue.models import AllowanceDay
+from segue.targets.base import Limits
+
+Bucket = Literal["searches", "units"]
+
+_SEARCHES_GONE = "Today's YouTube search allowance is used up. It starts again at {reset} UTC."
+_UNITS_GONE = (
+    "Today's YouTube allowance for adding and reading songs is used up. "
+    "It starts again at {reset} UTC."
+)
+
+
+class Allowance:
+    """Counts what is sent to YouTube against its daily allowance.
+
+    A request is charged before it is sent, so a crash can only over-count.
+    Days start at midnight in the limits' time zone.
+    """
+
+    def __init__(self, sessions: sessionmaker[Session], limits: Limits, clock: Clock) -> None:
+        self._sessions = sessions
+        self._limits = limits
+        self._clock = clock
+        self._zone = ZoneInfo(limits.timezone)
+
+    def take_search(self) -> None:
+        row = AllowanceDay
+        self._take(
+            "searches",
+            row.searches_spent == 0,
+            row.searches + 1 <= self._limits.searches_per_day,
+            values={"searches": row.searches + 1},
+        )
+
+    def take_read(self) -> None:
+        row = AllowanceDay
+        cost = self._limits.read_cost
+        self._take(
+            "units",
+            row.units_spent == 0,
+            row.write_units + row.read_units + cost <= self._limits.units_per_day,
+            values={"read_units": row.read_units + cost},
+        )
+
+    def take_write(self) -> None:
+        row = AllowanceDay
+        cost = self._limits.write_cost
+        limits = self._limits
+        self._take(
+            "units",
+            row.units_spent == 0,
+            row.write_units + cost <= limits.units_per_day - limits.units_for_reads,
+            row.write_units + row.read_units + cost <= limits.units_per_day,
+            values={"write_units": row.write_units + cost},
+        )
+
+    def mark_spent(self, bucket: Bucket) -> None:
+        """YouTube said the allowance is gone: stop until the next reset."""
+        column = "searches_spent" if bucket == "searches" else "units_spent"
+        today = self.today()
+        with self._sessions.begin() as session:
+            self._ensure_row(session, today)
+            session.execute(
+                update(AllowanceDay).where(AllowanceDay.day == today).values({column: 1})
+            )
+
+    def searches_left(self) -> int:
+        row = self._row()
+        if row is None:
+            return self._limits.searches_per_day
+        if row.searches_spent:
+            return 0
+        return max(0, self._limits.searches_per_day - row.searches)
+
+    def writes_left(self) -> int:
+        """How many more take_write calls would succeed now."""
+        limits = self._limits
+        row = self._row()
+        if row is None:
+            return limits.writes_per_day
+        if row.units_spent:
+            return 0
+        by_reserve = limits.units_per_day - limits.units_for_reads - row.write_units
+        by_total = limits.units_per_day - row.write_units - row.read_units
+        return max(0, min(by_reserve, by_total) // limits.write_cost)
+
+    def today(self) -> date:
+        return self._clock().astimezone(self._zone).date()
+
+    def day_start(self, day: date) -> datetime:
+        return datetime.combine(day, time.min, tzinfo=self._zone).astimezone(UTC)
+
+    def next_reset(self) -> datetime:
+        return self.day_start(self.today() + timedelta(days=1))
+
+    def _row(self) -> AllowanceDay | None:
+        with self._sessions() as session:
+            return session.get(AllowanceDay, self.today())
+
+    @staticmethod
+    def _ensure_row(session: Session, day: date) -> None:
+        # Writing first takes SQLite's write lock, so what follows cannot interleave.
+        session.execute(insert(AllowanceDay).values(day=day).on_conflict_do_nothing())
+
+    def _take(
+        self,
+        bucket: Bucket,
+        *conditions: ColumnElement[bool],
+        values: dict[str, ColumnElement[int]],
+    ) -> None:
+        today = self.today()
+        with self._sessions.begin() as session:
+            self._ensure_row(session, today)
+            result = session.execute(
+                update(AllowanceDay).where(AllowanceDay.day == today, *conditions).values(values)
+            )
+            taken = result.rowcount == 1  # type: ignore[attr-defined]
+        if not taken:
+            template = _SEARCHES_GONE if bucket == "searches" else _UNITS_GONE
+            raise ServiceError("allowance", template.format(reset=self._reset_text()))
+
+    def _reset_text(self) -> str:
+        return self.next_reset().strftime("%Y-%m-%d %H:%M")
