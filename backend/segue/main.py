@@ -7,14 +7,16 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from segue.api import connect
+from segue.api import connect, library
 from segue.api.connect import hide_callback_queries
 from segue.clock import Clock, Sleep, utc_now
 from segue.config import Settings
 from segue.crypto import Vault
 from segue.db import open_database
 from segue.guard import Guard
+from segue.reading import LibraryReading
 from segue.signin import SignIns
+from segue.sources.spotify import Spotify
 
 
 def create_app(
@@ -35,12 +37,14 @@ def create_app(
         try:
             yield
         finally:
+            await reading.aclose()
             await sign_ins.aclose()
             if own_http:
                 await client.aclose()
             sessions.kw["bind"].dispose()
 
     sign_ins = SignIns(settings, sessions, vault, client, clock)
+    reading = LibraryReading(sessions, Spotify(settings, sign_ins, client, sleep))
     app = FastAPI(title="Segue", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.settings = settings
     app.state.sessions = sessions
@@ -49,9 +53,11 @@ def create_app(
     app.state.sleep = sleep
     app.state.http = client
     app.state.sign_ins = sign_ins
+    app.state.reading = reading
     app.add_middleware(Guard, port=settings.port)
 
     app.include_router(connect.router)
+    app.include_router(library.router)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(_request: Request, _error: RequestValidationError) -> JSONResponse:

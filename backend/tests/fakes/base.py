@@ -90,9 +90,17 @@ class FakeService:
         self.requests.append(recorded)
         return recorded
 
-    def fail_next(self, status: int, body: Any = None, *, path: str | None = None) -> None:
+    def fail_next(
+        self,
+        status: int,
+        body: Any = None,
+        *,
+        path: str | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> None:
         """Answer the next request (to `path`, if given) with this error instead."""
-        self._errors.append((path, JSONResponse(body if body is not None else {}, status)))
+        response = JSONResponse(body if body is not None else {}, status, headers=headers)
+        self._errors.append((path, response))
 
     def next_error(self, path: str) -> Response | None:
         for index, (wanted, response) in enumerate(self._errors):

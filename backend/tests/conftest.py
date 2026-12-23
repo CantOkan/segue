@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
@@ -9,6 +9,7 @@ from fakes.spotify import FakeSpotify
 from fakes.youtube import FakeYouTube
 
 from segue.config import Settings
+from segue.signin import SignIns
 
 SPOTIFY_CLIENT_ID = "spotify-test-client"
 GOOGLE_CLIENT_ID = "google-test-client.apps.example"
@@ -88,3 +89,11 @@ def internet(settings: Settings, fake_spotify: FakeSpotify, fake_youtube: FakeYo
 @pytest.fixture
 def http(internet: Internet) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=internet)
+
+
+async def connect_spotify(sign_ins: SignIns, internet: Internet) -> None:
+    """Sign in to the fake Spotify the way a browser would."""
+    address = sign_ins.begin("spotify", SPOTIFY_CLIENT_ID, None)
+    response = await internet.handle_async_request(httpx.Request("GET", address))
+    query = parse_qs(urlparse(response.headers["location"]).query)
+    await sign_ins.finish("spotify", query["state"][0], query["code"][0])
