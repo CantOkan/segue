@@ -186,6 +186,7 @@ def upgrade() -> None:
         sa.Column("entry_id", sa.Integer(), nullable=True),
         sa.Column("state", sa.String(), nullable=False),
         sa.Column("attempts", sa.Integer(), nullable=False),
+        sa.Column("video_id", sa.String(), nullable=True),
         sa.Column("error_kind", sa.String(), nullable=True),
         sa.Column("done_on", sa.Date(), nullable=True),
         sa.CheckConstraint(

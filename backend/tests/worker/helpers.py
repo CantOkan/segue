@@ -84,6 +84,16 @@ class Rig:
             self.sessions, self.youtube, self.allowance, self.clock, self.sleep, self.events
         )
 
+    def restart(self) -> None:
+        """What a crash leaves: the same database file and YouTube, and everything else new."""
+        self.sessions.kw["bind"].dispose()
+        self.sessions = open_database(self.settings.data_dir / "segue.db")
+        self.sign_ins = SignIns(
+            self.settings, self.sessions, Vault(self.settings), self.http, self.clock
+        )
+        self.events = Events()
+        self.use(YOUTUBE_LIMITS)
+
     async def sleep(self, seconds: float) -> None:
         self.sleeps.append(seconds)
         self.clock.advance(seconds)

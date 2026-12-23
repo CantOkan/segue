@@ -204,6 +204,7 @@ class Write(Base):
     entry_id: Mapped[int | None] = mapped_column(ForeignKey("entries.id", ondelete="CASCADE"))
     state: Mapped[WriteState] = mapped_column(String, default="waiting")
     attempts: Mapped[int] = mapped_column(default=0)
+    video_id: Mapped[str | None] = mapped_column(String)  # the video this write sent or used
     error_kind: Mapped[ErrorKind | None] = mapped_column(String)
     done_on: Mapped[date | None] = mapped_column(Date)
 

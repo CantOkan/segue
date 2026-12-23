@@ -6,7 +6,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from segue.errors import ErrorKind
-from segue.models import Migration, Track, Write
+from segue.models import Migration, Track
 from segue.planner.order import song_order
 from segue.planner.writes import sync_writes
 from segue.worker.context import MAX_EQUAL_FAILURES, Context, PassEnded
@@ -49,8 +49,6 @@ class Pass:
     def _prepare(self, new_songs: int | None, *, is_test: bool) -> int | None:
         """Bring the plan up to date. Returns how many songs may have been begun in the end."""
         with self._context.sessions.begin() as session:
-            # Interrupted while sending: such a write is looked for before it is sent again.
-            session.execute(update(Write).where(Write.state == "sending").values(state="waiting"))
             sync_writes(session)
             goal = None if new_songs is None else len(begun_songs(session)) + new_songs
             if goal is not None and is_test:

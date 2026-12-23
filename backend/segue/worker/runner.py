@@ -14,6 +14,7 @@ from segue.targets.base import Target
 from segue.worker.context import ACTIVE_STATES, Context, PassEnded, StopReason
 from segue.worker.events import Events
 from segue.worker.one_pass import Pass
+from segue.worker.recovery import recover
 from segue.worker.searching import Searcher
 
 __all__ = ["Runner", "StopReason"]
@@ -64,6 +65,7 @@ class Runner:
     ) -> tuple[StopReason, ErrorKind | None]:
         """Why the pass ended, and the failure behind it if there is one."""
         try:
+            await recover(self._context)
             await Pass(self._context, self._searcher).run(new_songs, max_songs, is_test=is_test)
         except PassEnded as end:
             log.info("the pass ended: %s", end.reason)

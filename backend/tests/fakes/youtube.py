@@ -2,7 +2,7 @@ import html
 import json
 import re
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from starlette.requests import Request
@@ -21,6 +21,10 @@ SEARCH_COST = 100  # units on the real YouTube; Segue counts searches on their o
 READ_COST = 1
 WRITE_COST = 50
 _WORD = re.compile(r"\w+")
+
+
+class SimulatedCrash(BaseException):
+    """The process dies here. A BaseException, so that no `except Exception` can swallow it."""
 
 
 def youtube_error(status: int, reason: str) -> dict[str, Any]:
@@ -114,6 +118,7 @@ class FakeYouTube(FakeOAuth):
         self.api_enabled = True
         self.videos: dict[str, FakeVideo] = {}
         self.likes: set[str] = set()
+        self.like_order: list[str] = []  # in the order they were first liked
         self.playlists: dict[str, FakePlaylist] = {}
         self.playlist_limit = 5_000
         self.page_size = MAX_PAGE  # lower it to make short lists take several pages
@@ -123,6 +128,9 @@ class FakeYouTube(FakeOAuth):
         self._queued: list[_QueuedError] = []
         self._canned: list[_CannedAnswer] = []
         self._lose_answer = False
+        self._crash: tuple[int, Literal["before", "after"]] | None = None
+        self._crash_after = False
+        self.writes_applied = 0  # accepted writes of all three kinds
         self._counter = 0
         super().__init__(redirect_uri)
 
@@ -175,7 +183,29 @@ class FakeYouTube(FakeOAuth):
         """
         self._lose_answer = True
 
+    def crash_on(self, write_number: int, when: Literal["before", "after"]) -> None:
+        """Raise SimulatedCrash once, at the given accepted write (1, 2, ...).
+
+        Likes, playlists and playlist entries are counted together. "before" raises before the
+        write changes anything; "after" raises when the change is stored, before any answer.
+        """
+        self._crash = (write_number, when)
+
+    def _accepting(self) -> None:
+        """Called by each write that is accepted, just before it changes something."""
+        self.writes_applied += 1
+        if self._crash is not None and self._crash[0] == self.writes_applied:
+            when = self._crash[1]
+            self._crash = None
+            if when == "before":
+                self.writes_applied -= 1  # it did not happen
+                raise SimulatedCrash
+            self._crash_after = True
+
     def _landed(self) -> None:
+        if self._crash_after:
+            self._crash_after = False
+            raise SimulatedCrash
         if self._lose_answer:
             self._lose_answer = False
             raise httpx.ReadTimeout("the answer was lost")
@@ -355,7 +385,10 @@ class FakeYouTube(FakeOAuth):
             return _refuse(400, "badRequest", "rating is wrong.")
         if video_id not in self.videos:
             return _refuse(404, "videoNotFound")
+        self._accepting()
         if rating == "like":
+            if video_id not in self.likes:
+                self.like_order.append(video_id)
             self.likes.add(video_id)
         else:
             self.likes.discard(video_id)
@@ -408,6 +441,7 @@ class FakeYouTube(FakeOAuth):
             return _refuse(400, "invalidPlaylistSnippet", "Brackets are not allowed.")
         if privacy not in ("private", "public", "unlisted"):
             return _refuse(400, "badRequest", "privacyStatus is wrong.")
+        self._accepting()
         playlist = FakePlaylist(self._new_id("PL"), title, description, privacy)
         self.playlists[playlist.id] = playlist
         self._landed()
@@ -460,6 +494,7 @@ class FakeYouTube(FakeOAuth):
             return _refuse(400, "invalidValue", "The position is wrong.")
         if len(playlist.items) >= self.playlist_limit:
             return _refuse(403, "playlistContainsMaximumNumberOfVideos")
+        self._accepting()
         item = FakeItem(self._new_id("PI"), video_id)
         playlist.items.insert(position, item)  # the same video may be there already
         self._landed()

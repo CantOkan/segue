@@ -160,7 +160,12 @@ class Writer:
         """Whether an earlier try reached the target after all; if so, the write is done."""
         context = self._context
         landed = await context.call(
-            lambda: find_landed(context.sessions, context.target, job.write_id)
+            lambda: find_landed(
+                context.sessions,
+                context.target,
+                job.write_id,
+                None if job.kind == "playlist" else job.video_id,
+            )
         )
         if landed is None:
             return False
@@ -272,7 +277,7 @@ class Writer:
             session.execute(  # first, for the lock (see _put_back)
                 update(Write)
                 .where(Write.id == job.write_id)
-                .values(state="sending", attempts=Write.attempts + 1)
+                .values(state="sending", attempts=Write.attempts + 1, video_id=job.video_id)
             )
             match = session.get(Match, job.track_id)
             if match is None or match.state != "matched" or match.video_id != job.video_id:
@@ -293,12 +298,14 @@ class Writer:
         with self._context.sessions.begin() as session:
             _put_back(session, job)
             if job.kind != "playlist" and _has_other_video(session, job):
+                _forget_video(session, job)
                 return
             session.execute(
                 update(Write)
                 .where(Write.id == job.write_id)
                 .values(
                     state=state,
+                    video_id=job.video_id,
                     error_kind="already_there" if refused else None,
                     done_on=self._context.allowance.today(),
                 )
@@ -323,6 +330,7 @@ class Writer:
         with self._context.sessions.begin() as session:
             _put_back(session, job)
             if _has_other_video(session, job):
+                _forget_video(session, job)
                 return False
             if job.kind == "like":
                 failed = failed.where(Write.id == job.write_id)
@@ -369,6 +377,11 @@ def _put_back(session: Session, job: _Job) -> None:
     """Back to waiting. Writing first takes SQLite's write lock, so that nobody can change the
     match between a look at it and the commit."""
     session.execute(update(Write).where(Write.id == job.write_id).values(state="waiting"))
+
+
+def _forget_video(session: Session, job: _Job) -> None:
+    """The user chose another video, so what this write sent no longer counts for the song."""
+    session.execute(update(Write).where(Write.id == job.write_id).values(video_id=None))
 
 
 def _has_other_video(session: Session, job: _Job) -> bool:
