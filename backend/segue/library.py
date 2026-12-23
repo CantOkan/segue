@@ -234,7 +234,7 @@ def export_csv(sessions: sessionmaker[Session]) -> str:
             writer.writerow(
                 [
                     _safe(source.name),
-                    entry.position,
+                    entry.position + 1,  # stored positions start at 0; people count from 1
                     _safe(track.title),
                     _safe("; ".join(track.artists)),
                     _safe(track.album),

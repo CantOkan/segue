@@ -411,6 +411,36 @@ async def test_two_calls_at_once_cause_one_refresh(rig: Rig) -> None:
     assert grants == ["authorization_code", "refresh_token"]
 
 
+async def test_a_rejected_token_is_renewed_before_it_expires(rig: Rig) -> None:
+    await rig.sign_in("spotify")
+    saved = await rig.sign_ins.token("spotify")
+    renewed = await rig.sign_ins.token("spotify", rejected=saved)
+    assert renewed != saved
+    assert await rig.sign_ins.token("spotify") == renewed  # saved, fresh, no further refresh
+    grants = [r.form["grant_type"] for r in rig.spotify.requests_to("/api/token")]
+    assert grants == ["authorization_code", "refresh_token"]
+
+
+async def test_a_rejected_token_that_is_already_replaced_is_not_renewed_again(rig: Rig) -> None:
+    await rig.sign_in("spotify")
+    saved = await rig.sign_ins.token("spotify")
+    renewed = await rig.sign_ins.token("spotify", rejected=saved)
+    again = await rig.sign_ins.token("spotify", rejected=saved)  # a late caller with the old one
+    assert again == renewed
+    assert len(rig.spotify.requests_to("/api/token")) == 2
+
+
+async def test_callers_reporting_the_same_rejected_token_cause_one_refresh(rig: Rig) -> None:
+    await rig.sign_in("spotify")
+    saved = await rig.sign_ins.token("spotify")
+    results = await asyncio.gather(
+        *(rig.sign_ins.token("spotify", rejected=saved) for _ in range(3))
+    )
+    assert len(set(results)) == 1 and results[0] != saved
+    grants = [r.form["grant_type"] for r in rig.spotify.requests_to("/api/token")]
+    assert grants == ["authorization_code", "refresh_token"]
+
+
 async def test_invalid_grant_marks_connection_expired(rig: Rig) -> None:
     await rig.sign_in("youtube")
     rig.clock.advance(3600)

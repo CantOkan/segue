@@ -1,12 +1,12 @@
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
 import httpx
 import pytest
 from conftest import StepClock, connect_spotify
 from fakes import Internet
-from fakes.spotify import FakeSpotify, episode, local_file, song
+from fakes.spotify import NULL_ROW, FakePlaylist, FakeSpotify, episode, local_file, song
 from sqlalchemy.orm import Session, sessionmaker
 
 from segue.config import Settings
@@ -306,26 +306,6 @@ async def test_a_playlist_that_refuses_becomes_a_by_hand_item(
     assert "could not be opened" in refused["Locked"].detail.lower()
 
 
-async def test_a_like_that_shifts_to_the_next_page_is_read_once(
-    rig: Rig, fake_spotify: FakeSpotify
-) -> None:
-    for number in range(60):
-        fake_spotify.add_like(song(f"like-{number}", f"Like {number}"))
-    added = False
-
-    def new_like_arrives(path: str, offset: int) -> None:
-        nonlocal added
-        if path == "/v1/me/tracks" and offset == 50 and not added:
-            added = True
-            fake_spotify.add_like(song("fresh", "Fresh"))  # the newest first, so all move down one
-
-    fake_spotify.on_page = new_like_arrives
-    library = await rig.read()
-    ids = [item.spotify_id for item in library.lists[0].songs]
-    # The song at the page edge shows up twice and is kept once; the new like waits for next read.
-    assert sorted(ids) == sorted(f"like-{n}" for n in range(60))
-
-
 async def test_repeats_inside_a_playlist_are_kept(rig: Rig, fake_spotify: FakeSpotify) -> None:
     fake_spotify.add_playlist("p1", "Loop", [song("a", "Africa"), song("a", "Africa")])
     library = await rig.read()
@@ -368,3 +348,152 @@ async def test_progress_is_specific(rig: Rig, fake_spotify: FakeSpotify) -> None
     await rig.read()
     assert "Reading liked songs: 150 of 1,012" in rig.messages
     assert "Reading liked songs: 1,012 of 1,012" in rig.messages
+
+
+# ---- lists that change while they are read ---------------------------------------------------
+
+
+def shift_once(fake: FakeSpotify, path: str, offset: int, change: Callable[[], None]) -> None:
+    done = False
+
+    def hook(seen_path: str, seen_offset: int) -> None:
+        nonlocal done
+        if seen_path == path and seen_offset == offset and not done:
+            done = True
+            change()
+
+    fake.on_page = hook
+
+
+async def test_a_song_added_before_the_cursor_is_not_read_twice(
+    rig: Rig, fake_spotify: FakeSpotify
+) -> None:
+    big = fake_spotify.add_playlist("big", "Big", [song(f"p-{n}", f"Song {n}") for n in range(230)])
+    shift_once(
+        fake_spotify,
+        "/v1/playlists/big/items",
+        100,
+        lambda: big.items.insert(0, song("new", "Newcomer")),
+    )
+    library = await rig.read()
+    ids = [item.spotify_id for item in playlist_named(library, "Big").songs]
+    assert len(ids) == len(set(ids)) == 231 and "new" in ids
+    assert len(fake_spotify.requests_to("/v1/playlists/big/items")) == 6  # read again once
+    assert rig.by_hand(library, "playlist") == []
+
+
+async def test_a_song_removed_before_the_cursor_is_not_skipped(
+    rig: Rig, fake_spotify: FakeSpotify
+) -> None:
+    big = fake_spotify.add_playlist("big", "Big", [song(f"p-{n}", f"Song {n}") for n in range(230)])
+    shift_once(fake_spotify, "/v1/playlists/big/items", 100, lambda: big.items.pop(0))
+    library = await rig.read()
+    ids = [item.spotify_id for item in playlist_named(library, "Big").songs]
+    assert ids == [f"p-{n}" for n in range(1, 230)]  # every song still there, none missed
+    assert rig.by_hand(library, "playlist") == []
+
+
+async def test_a_steady_library_is_read_once(rig: Rig, fake_spotify: FakeSpotify) -> None:
+    for number in range(120):
+        fake_spotify.add_like(song(f"like-{number}", f"Like {number}"))
+    fake_spotify.add_playlist("p", "P", [song("a", "Africa")])
+    fake_spotify.add_album("al", "Rumours", "Fleetwood Mac")
+    await rig.read()
+    assert len(fake_spotify.requests_to("/v1/me/tracks")) == 3
+    assert len(fake_spotify.requests_to("/v1/me/playlists")) == 1
+    assert len(fake_spotify.requests_to("/v1/playlists/p/items")) == 1
+    assert len(fake_spotify.requests_to("/v1/me/albums")) == 1
+
+
+async def test_likes_that_shift_are_read_again(rig: Rig, fake_spotify: FakeSpotify) -> None:
+    for number in range(60):
+        fake_spotify.add_like(song(f"like-{number}", f"Like {number}"))
+    shift_once(
+        fake_spotify, "/v1/me/tracks", 50, lambda: fake_spotify.add_like(song("fresh", "Fresh"))
+    )
+    library = await rig.read()
+    ids = [item.spotify_id for item in library.lists[0].songs]
+    assert sorted(ids) == sorted([*(f"like-{n}" for n in range(60)), "fresh"])
+
+
+async def test_albums_that_shift_are_read_again(rig: Rig, fake_spotify: FakeSpotify) -> None:
+    for number in range(60):
+        fake_spotify.add_album(f"al-{number}", f"Album {number}", "Someone")
+    shift_once(fake_spotify, "/v1/me/albums", 50, lambda: fake_spotify.albums.pop(0))
+    library = await rig.read()
+    assert len(rig.by_hand(library, "album")) == 59
+
+
+async def test_a_total_that_is_always_wrong_keeps_the_read_and_says_so(
+    rig: Rig, fake_spotify: FakeSpotify
+) -> None:
+    fake_spotify.total_error = 1
+    fake_spotify.add_like(song("t1", "Dreams"))
+    fake_spotify.add_playlist("p", "Odd one", [song("a", "Africa"), song("b", "Roxanne")])
+    fake_spotify.add_followed_artist("ar1", "Sezen Aksu")
+    library = await rig.read()
+    assert titles(library.lists[0]) == ["Dreams"]
+    assert titles(playlist_named(library, "Odd one")) == ["Africa", "Roxanne"]
+    assert len(fake_spotify.requests_to("/v1/playlists/p/items")) == 3  # three reads, then stop
+    assert len(fake_spotify.requests_to("/v1/me/following")) == 3
+    notes = [i for i in library.by_hand if "may be missing" in i.name]
+    assert {i.name.split(":")[0] for i in notes} >= {"Odd one", "Liked Songs", "Followed artists"}
+    odd = next(i for i in notes if i.name.startswith("Odd one"))
+    assert "3" in odd.detail and "2" in odd.detail
+    assert len({i.key for i in notes}) == len(notes)
+
+
+# ---- rows that are not what they should be ---------------------------------------------------
+
+
+async def test_null_rows_count_as_no_longer_on_spotify(rig: Rig, fake_spotify: FakeSpotify) -> None:
+    fake_spotify.add_like(song("t1", "Dreams"))
+    fake_spotify.add_like(NULL_ROW)
+    fake_spotify.add_playlist("p", "Mix", [song("a", "Africa"), NULL_ROW])
+    library = await rig.read()
+    gone = rig.by_hand(library, "song")
+    assert len(gone) == 2 and len({g.key for g in gone}) == 2
+    assert {"Liked Songs" in g.detail or "Mix" in g.detail for g in gone} == {True}
+    assert titles(playlist_named(library, "Mix")) == ["Africa"]
+
+
+async def test_an_album_without_an_id_is_still_listed(rig: Rig, fake_spotify: FakeSpotify) -> None:
+    fake_spotify.add_album(None, "Mystery")
+    fake_spotify.add_album(None, "Mystery")
+    fake_spotify.add_show(None, "Quiet Show")
+    fake_spotify.add_followed_artist(None, "Nameless")
+    fake_spotify.playlists.append(
+        FakePlaylist(None, "Lost list", "listener-1")  # type: ignore[arg-type]
+    )
+    library = await rig.read()
+    albums = rig.by_hand(library, "album")
+    assert [a.name for a in albums] == ["Mystery", "Mystery"]
+    assert len({a.key for a in albums}) == 2
+    assert [i.name for i in rig.by_hand(library, "podcast")] == ["Quiet Show"]
+    assert [i.name for i in rig.by_hand(library, "artist")] == ["Nameless"]
+    assert [i.name for i in rig.by_hand(library, "playlist")] == ["Lost list"]
+    again = await rig.read()
+    assert [i.key for i in again.by_hand] == [i.key for i in library.by_hand]
+
+
+async def test_followed_artists_without_a_cursor_are_an_error(
+    rig: Rig, fake_spotify: FakeSpotify
+) -> None:
+    for number in range(60):
+        fake_spotify.add_followed_artist(f"ar{number}", f"Artist {number}")
+    fake_spotify.break_artist_cursor = True
+    with pytest.raises(ServiceError) as caught:
+        await rig.read()
+    assert caught.value.kind == "unknown"
+
+
+# ---- a token refused early -------------------------------------------------------------------
+
+
+async def test_a_token_refused_early_is_renewed(rig: Rig, fake_spotify: FakeSpotify) -> None:
+    fake_spotify.add_like(song("t1", "Dreams"))
+    fake_spotify.access_tokens.clear()  # Spotify no longer knows the saved token
+    library = await rig.read()
+    assert titles(library.lists[0]) == ["Dreams"]
+    grants = [r.form["grant_type"] for r in fake_spotify.requests_to("/api/token")]
+    assert grants == ["authorization_code", "refresh_token"]

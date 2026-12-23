@@ -16,6 +16,7 @@ from starlette.routing import Route
 from fakes.base import FakeOAuth
 
 API = "/v1"
+NULL_ROW = object()  # in `likes` or a playlist's `items`: the whole row is null, not just its song
 DEFAULT_ADDED_AT = "2024-05-06T07:08:09Z"
 
 
@@ -64,14 +65,14 @@ class FakePlaylist:
     owner_name: str | None = None
     # What each entry's `item` holds: a dict from `song`, `local_file` or `episode`, or None
     # for an entry whose song is no longer on Spotify.
-    items: list[dict[str, Any] | None] = field(default_factory=list)
+    items: list[Any] = field(default_factory=list)
     items_status: int = 200  # set to 403 or 404 to refuse opening the songs
 
 
 class FakeSpotify(FakeOAuth):
     def __init__(self, redirect_uri: str) -> None:
         self.account = {"id": "listener-1", "display_name": "Test Listener"}
-        self.likes: list[tuple[str, dict[str, Any] | None]] = []  # (added_at, track), oldest first
+        self.likes: list[tuple[str, Any]] = []  # (added_at, track), oldest first
         self.playlists: list[FakePlaylist] = []
         self.albums: list[dict[str, Any]] = []  # {"id", "name", "artists": [names]}
         self.shows: list[dict[str, Any]] = []  # {"id", "name", "publisher"}
@@ -79,13 +80,15 @@ class FakeSpotify(FakeOAuth):
         # Called before each page of a list is answered, with the path and the offset asked
         # for. A test can change the data here to make it shift while it is being read.
         self.on_page: Callable[[str, int], None] | None = None
+        self.total_error = 0  # added to every `total` it reports, to make it wrong
+        self.break_artist_cursor = False  # says there is more but gives no cursor to follow
         super().__init__(redirect_uri)
 
     # ---- data helpers
 
     def add_like(
-        self, track: dict[str, Any] | None, added_at: str = DEFAULT_ADDED_AT
-    ) -> dict[str, Any] | None:
+        self, track: dict[str, Any] | None | object, added_at: str = DEFAULT_ADDED_AT
+    ) -> Any:
         self.likes.append((added_at, track))
         return track
 
@@ -93,7 +96,7 @@ class FakeSpotify(FakeOAuth):
         self,
         playlist_id: str,
         name: str,
-        items: list[dict[str, Any] | None] | None = None,
+        items: list[Any] | None = None,
         *,
         owner_id: str | None = None,
         description: str = "",
@@ -110,13 +113,13 @@ class FakeSpotify(FakeOAuth):
         self.playlists.append(playlist)
         return playlist
 
-    def add_album(self, album_id: str, name: str, *artists: str) -> None:
+    def add_album(self, album_id: str | None, name: str, *artists: str) -> None:
         self.albums.append({"id": album_id, "name": name, "artists": list(artists)})
 
-    def add_show(self, show_id: str, name: str, publisher: str = "") -> None:
+    def add_show(self, show_id: str | None, name: str, publisher: str = "") -> None:
         self.shows.append({"id": show_id, "name": name, "publisher": publisher})
 
-    def add_followed_artist(self, artist_id: str, name: str) -> None:
+    def add_followed_artist(self, artist_id: str | None, name: str) -> None:
         self.followed_artists.append({"id": artist_id, "name": name})
 
     # ---- routes
@@ -151,28 +154,34 @@ class FakeSpotify(FakeOAuth):
         offset = int(request.query_params.get("offset", "0"))
         if not 1 <= limit <= maximum:
             return JSONResponse({"error": {"status": 400, "message": "Invalid limit"}}, 400)
-        if self.on_page is not None:
-            self.on_page(request.url.path, offset)
         more = offset + limit < len(rows)
         return {
             "items": rows[offset : offset + limit],
             "limit": limit,
             "offset": offset,
-            "total": len(rows),
+            "total": len(rows) + self.total_error,
             "next": f"{request.url.path}?offset={offset + limit}&limit={limit}" if more else None,
         }
+
+    def _before_page(self, request: Request) -> None:
+        """Let a test change the data just before a page is built."""
+        if self.on_page is not None:
+            self.on_page(request.url.path, int(request.query_params.get("offset", "0")))
 
     def _paged(self, request: Request, rows: list[Any], maximum: int) -> Response:
         page = self._page(request, rows, maximum)
         return page if isinstance(page, Response) else JSONResponse(page)
 
     async def liked(self, request: Request) -> Response:
+        self._before_page(request)
         newest_first = [
-            {"added_at": added_at, "track": track} for added_at, track in reversed(self.likes)
+            None if track is NULL_ROW else {"added_at": added_at, "track": track}
+            for added_at, track in reversed(self.likes)
         ]
         return self._paged(request, newest_first, 50)
 
     async def playlist_list(self, request: Request) -> Response:
+        self._before_page(request)
         rows = [
             {
                 "id": p.id,
@@ -196,13 +205,17 @@ class FakeSpotify(FakeOAuth):
         if playlist.items_status != 200:
             status = playlist.items_status
             return JSONResponse({"error": {"status": status, "message": "Refused"}}, status)
+        self._before_page(request)
         rows = [
-            {"added_at": DEFAULT_ADDED_AT, "added_by": {"id": playlist.owner_id}, "item": item}
+            None
+            if item is NULL_ROW
+            else {"added_at": DEFAULT_ADDED_AT, "added_by": {"id": playlist.owner_id}, "item": item}
             for item in playlist.items
         ]
         return self._paged(request, rows, 100)
 
     async def saved_albums(self, request: Request) -> Response:
+        self._before_page(request)
         rows = [
             {
                 "added_at": DEFAULT_ADDED_AT,
@@ -217,6 +230,7 @@ class FakeSpotify(FakeOAuth):
         return self._paged(request, rows, 50)
 
     async def saved_shows(self, request: Request) -> Response:
+        self._before_page(request)
         rows = [{"added_at": DEFAULT_ADDED_AT, "show": dict(show)} for show in self.shows]
         return self._paged(request, rows, 50)
 
@@ -229,7 +243,8 @@ class FakeSpotify(FakeOAuth):
         if query.get("type") != "artist" or not 1 <= limit <= 50:
             return JSONResponse({"error": {"status": 400, "message": "Bad request"}}, 400)
         ids = [a["id"] for a in self.followed_artists]
-        start = ids.index(query["after"]) + 1 if query.get("after") in ids else 0
+        after_id = query.get("after")
+        start = ids.index(after_id) + 1 if after_id is not None and after_id in ids else 0
         rows = self.followed_artists[start : start + limit]
         more = start + limit < len(ids)
         after = rows[-1]["id"] if rows else None
@@ -238,8 +253,8 @@ class FakeSpotify(FakeOAuth):
                 "artists": {
                     "items": [dict(row) for row in rows],
                     "limit": limit,
-                    "total": len(ids),
-                    "cursors": {"after": after if more else None},
+                    "total": len(ids) + self.total_error,
+                    "cursors": {"after": after if more and not self.break_artist_cursor else None},
                     "next": f"{request.url.path}?type=artist&after={after}" if more else None,
                 }
             }

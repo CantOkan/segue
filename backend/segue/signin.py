@@ -363,16 +363,20 @@ class SignIns:
                 row.updated_at = self._clock()
         log.warning("%s needs a new sign-in", _NAMES[service])
 
-    async def token(self, service: Service) -> str:
-        """A working access token. Raises ServiceError "signed_out" or "busy"."""
+    async def token(self, service: Service, *, rejected: str | None = None) -> str:
+        """A working access token. Raises ServiceError "signed_out" or "busy".
+
+        Pass `rejected` when the service refused a token: if it is still the saved one it is
+        renewed whatever its expiry, otherwise the saved (newer) one is returned.
+        """
         stored = self._connected(service)
-        if self._is_fresh(stored):
+        if self._is_fresh(stored) and stored.access_token != rejected:
             return stored.access_token
         # One refresh per service at a time, as its own task: if this caller is cancelled
         # after the service replaced the refresh token, the new one is still saved.
         task = self._refreshes.get(service)
         if task is None:
-            task = asyncio.create_task(self._refresh_once(service))
+            task = asyncio.create_task(self._refresh_once(service, rejected))
             self._refreshes[service] = task
             task.add_done_callback(lambda done: self._refresh_ended(service, done))
         return await asyncio.shield(task)
@@ -383,9 +387,11 @@ class SignIns:
         if not task.cancelled():
             task.exception()  # looked at, so a caller that left cannot cause a warning
 
-    async def _refresh_once(self, service: Service) -> str:
+    async def _refresh_once(self, service: Service, rejected: str | None) -> str:
         stored = self._connected(service)
-        if self._is_fresh(stored):  # someone refreshed between the caller's check and now
+        if (
+            self._is_fresh(stored) and stored.access_token != rejected
+        ):  # someone refreshed between the caller's check and now
             return stored.access_token
         return await self._refresh(service, stored)
 

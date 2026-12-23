@@ -288,7 +288,7 @@ def test_csv_keeps_turkish_characters_and_neutralises_formulas(
     assert text.startswith("\ufeff")
     rows = list(csv.reader(io.StringIO(text.removeprefix("\ufeff"))))
     assert rows[0] == ["list", "position", "title", "artists", "album", "spotify_id", "added_at"]
-    assert rows[1] == ["Çalma listesi", "0", "Şımarık", "Tarkan", "Ölürüm Sana", "t1", ""]
+    assert rows[1] == ["Çalma listesi", "1", "Şımarık", "Tarkan", "Ölürüm Sana", "t1", ""]
     assert rows[2][2:5] == ["'=1+1", "'+evil", "'-minus"]
     assert rows[3][2:5] == ["'@home", "'\tTab", "'\rReturn"]
     assert rows[4][2:5] == ["Fine, with comma", "A; B", 'Say "hi"']
