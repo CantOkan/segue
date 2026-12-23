@@ -1,8 +1,10 @@
 import html
+import json
 import re
 from dataclasses import dataclass, field
 from typing import Any
 
+import httpx
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
@@ -64,6 +66,18 @@ class FakePlaylist:
 
 
 @dataclass
+class _CannedAnswer:
+    endpoint: str
+    status: int
+    content: (
+        Any  # bytes are sent as they are; anything else as JSON; a function gets the call number
+    )
+    headers: dict[str, str]
+    times: int
+    calls: int = 0
+
+
+@dataclass
 class _QueuedError:
     endpoint: str
     status: int
@@ -107,6 +121,8 @@ class FakeYouTube(FakeOAuth):
         self.read_units = 0
         self.write_units = 0
         self._queued: list[_QueuedError] = []
+        self._canned: list[_CannedAnswer] = []
+        self._lose_answer = False
         self._counter = 0
         super().__init__(redirect_uri)
 
@@ -133,6 +149,36 @@ class FakeYouTube(FakeOAuth):
     ) -> None:
         """Answer the next `times` calls of this endpoint with this error."""
         self._queued.append(_QueuedError(endpoint, status, reason, message, times))
+
+    def answer_next_call(
+        self,
+        endpoint: str,
+        content: Any,
+        *,
+        status: int = 200,
+        times: int = 1,
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        """Answer the next `times` calls of this endpoint with this body instead of the real one.
+
+        The call is counted as a normal one. `content` is sent as JSON, unless it is bytes
+        (sent as they are, for bodies that are not JSON) or a function of the call number
+        (0, 1, ...) that returns the JSON body.
+        """
+        self._canned.append(_CannedAnswer(endpoint, status, content, headers or {}, times))
+
+    def lose_next_answer(self) -> None:
+        """Apply the next write that is accepted, then fail the call with a read timeout.
+
+        The write is in the fake's state and its cost is counted, as when YouTube did the
+        work but the answer never arrived.
+        """
+        self._lose_answer = True
+
+    def _landed(self) -> None:
+        if self._lose_answer:
+            self._lose_answer = False
+            raise httpx.ReadTimeout("the answer was lost")
 
     def _new_id(self, prefix: str) -> str:
         self._counter += 1
@@ -191,7 +237,27 @@ class FakeYouTube(FakeOAuth):
             self.read_units += READ_COST
         else:
             self.write_units += WRITE_COST
+        for canned in self._canned:
+            if canned.endpoint == endpoint:
+                number = canned.calls
+                canned.calls += 1
+                if canned.calls >= canned.times:
+                    self._canned.remove(canned)
+                content = canned.content
+                if callable(content):
+                    content = content(number)
+                body = content if isinstance(content, bytes) else json.dumps(content).encode()
+                headers = {"content-type": "application/json", **canned.headers}
+                return Response(body, canned.status, headers)
         return None
+
+    @staticmethod
+    def _parts(request: Request, allowed: set[str]) -> set[str] | Response:
+        """`part` is required, and names only parts this endpoint has."""
+        parts = {part for part in request.query_params.get("part", "").split(",") if part}
+        if not parts or not parts <= allowed:
+            return _refuse(400, "badRequest", "part is missing or wrong.")
+        return parts
 
     def _page(
         self, request: Request, rows: list[Any]
@@ -218,6 +284,8 @@ class FakeYouTube(FakeOAuth):
     async def search(self, request: Request) -> Response:
         if (refused := self._begin(request, "search.list", "search")) is not None:
             return refused
+        if isinstance(self._parts(request, {"snippet"}), Response):
+            return _refuse(400, "badRequest", "part is missing or wrong.")
         query = request.query_params
         if query.get("type") != "video":
             return _refuse(400, "badRequest", "Only videos can be searched here.")
@@ -256,12 +324,14 @@ class FakeYouTube(FakeOAuth):
     async def videos_list(self, request: Request) -> Response:
         if (refused := self._begin(request, "videos.list", "read")) is not None:
             return refused
+        parts = self._parts(request, {"id", "snippet", "contentDetails", "status"})
+        if isinstance(parts, Response):
+            return parts
+        if "maxResults" in request.query_params:
+            return _refuse(400, "badRequest", "maxResults cannot be used with id.")
         ids = self._ids(request)
         if isinstance(ids, Response):
             return ids
-        parts = set(request.query_params.get("part", "").split(","))
-        if not parts or not parts <= {"snippet", "contentDetails", "status"}:
-            return _refuse(400, "badRequest", "part is wrong.")
         items = [_video_item(self.videos[i], parts) for i in ids if i in self.videos]
         return JSONResponse({"kind": "youtube#videoListResponse", "items": items})
 
@@ -272,10 +342,8 @@ class FakeYouTube(FakeOAuth):
         if isinstance(ids, Response):
             return ids
         items = [
-            {"videoId": i, "rating": "like" if i in self.likes else "none"}
-            for i in ids
-            if i in self.videos
-        ]
+            {"videoId": i, "rating": "like" if i in self.likes else "none"} for i in ids
+        ]  # one item per ID asked for, "none" for a video that does not exist
         return JSONResponse({"kind": "youtube#videoGetRatingResponse", "items": items})
 
     async def rate(self, request: Request) -> Response:
@@ -291,6 +359,7 @@ class FakeYouTube(FakeOAuth):
             self.likes.add(video_id)
         else:
             self.likes.discard(video_id)
+        self._landed()
         return Response(status_code=204)
 
     async def playlists_route(self, request: Request) -> Response:
@@ -298,18 +367,24 @@ class FakeYouTube(FakeOAuth):
             return await self._insert_playlist(request)
         if (refused := self._begin(request, "playlists.list", "read")) is not None:
             return refused
+        parts = self._parts(request, {"id", "snippet", "contentDetails", "status"})
+        if isinstance(parts, Response):
+            return parts
         if request.query_params.get("mine") != "true":
             return _refuse(400, "badRequest", "Only mine=true is supported.")
         paged = self._page(request, list(self.playlists.values()))
         if isinstance(paged, Response):
             return paged
         page, paging = paged
+        everything = {
+            "snippet": lambda p: {"title": p.title, "description": p.description},
+            "contentDetails": lambda p: {"itemCount": len(p.items)},
+            "status": lambda p: {"privacyStatus": p.privacy},
+        }
         items = [
             {
                 "id": playlist.id,
-                "snippet": {"title": playlist.title, "description": playlist.description},
-                "contentDetails": {"itemCount": len(playlist.items)},
-                "status": {"privacyStatus": playlist.privacy},
+                **{n: make(playlist) for n, make in everything.items() if n in parts},
             }
             for playlist in page
         ]
@@ -318,6 +393,8 @@ class FakeYouTube(FakeOAuth):
     async def _insert_playlist(self, request: Request) -> Response:
         if (refused := self._begin(request, "playlists.insert", "write")) is not None:
             return refused
+        if isinstance(self._parts(request, {"snippet", "status"}), Response):
+            return _refuse(400, "badRequest", "part is missing or wrong.")
         body = await request.json()
         snippet = body.get("snippet") or {}
         title = snippet.get("title")
@@ -333,6 +410,7 @@ class FakeYouTube(FakeOAuth):
             return _refuse(400, "badRequest", "privacyStatus is wrong.")
         playlist = FakePlaylist(self._new_id("PL"), title, description, privacy)
         self.playlists[playlist.id] = playlist
+        self._landed()
         return JSONResponse(
             {"id": playlist.id, "snippet": {"title": title, "description": description}}
         )
@@ -342,6 +420,9 @@ class FakeYouTube(FakeOAuth):
             return await self._insert_item(request)
         if (refused := self._begin(request, "playlistItems.list", "read")) is not None:
             return refused
+        parts = self._parts(request, {"id", "snippet", "contentDetails", "status"})
+        if isinstance(parts, Response):
+            return parts
         playlist = self.playlists.get(request.query_params.get("playlistId", ""))
         if playlist is None:
             return _refuse(404, "playlistNotFound")
@@ -355,12 +436,14 @@ class FakeYouTube(FakeOAuth):
         if isinstance(paged, Response):
             return paged
         page, paging = paged
-        items = [_item_json(playlist, item, position) for position, item in page]
+        items = [_item_json(playlist, item, position, parts) for position, item in page]
         return JSONResponse({"kind": "youtube#playlistItemListResponse", **paging, "items": items})
 
     async def _insert_item(self, request: Request) -> Response:
         if (refused := self._begin(request, "playlistItems.insert", "write")) is not None:
             return refused
+        if isinstance(self._parts(request, {"snippet", "contentDetails", "status"}), Response):
+            return _refuse(400, "badRequest", "part is missing or wrong.")
         snippet = (await request.json()).get("snippet") or {}
         playlist = self.playlists.get(snippet.get("playlistId", ""))
         if playlist is None:
@@ -379,7 +462,8 @@ class FakeYouTube(FakeOAuth):
             return _refuse(403, "playlistContainsMaximumNumberOfVideos")
         item = FakeItem(self._new_id("PI"), video_id)
         playlist.items.insert(position, item)  # the same video may be there already
-        return JSONResponse(_item_json(playlist, item, position))
+        self._landed()
+        return JSONResponse(_item_json(playlist, item, position, {"snippet"}))
 
 
 def _refuse(status: int, reason: str, message: str = "The request failed.") -> Response:
@@ -396,15 +480,19 @@ def _entities(text: str) -> str:
     return html.escape(text).replace("&#x27;", "&#39;")
 
 
-def _item_json(playlist: FakePlaylist, item: FakeItem, position: int) -> dict[str, Any]:
-    return {
-        "id": item.id,
-        "snippet": {
+def _item_json(
+    playlist: FakePlaylist, item: FakeItem, position: int, parts: set[str]
+) -> dict[str, Any]:
+    out: dict[str, Any] = {"id": item.id}
+    if "snippet" in parts:
+        out["snippet"] = {
             "playlistId": playlist.id,
             "position": position,
             "resourceId": {"kind": "youtube#video", "videoId": item.video_id},
-        },
-    }
+        }
+    if "contentDetails" in parts:
+        out["contentDetails"] = {"videoId": item.video_id}
+    return out
 
 
 def _video_item(video: FakeVideo, parts: set[str]) -> dict[str, Any]:

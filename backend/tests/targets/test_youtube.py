@@ -42,6 +42,7 @@ class Rig:
         self, settings: Settings, clock: StepClock, http: httpx.AsyncClient, internet: Internet
     ) -> None:
         self.settings = settings
+        self.clock = clock
         self.http = http
         self.internet = internet
         self.sessions: sessionmaker[Session] = open_database(settings.data_dir / "segue.db")
@@ -582,15 +583,40 @@ async def test_the_fake_refuses_what_youtube_refuses(rig: Rig, fake_youtube: Fak
     refused = [
         await raw(rig, fake_youtube, "GET", "/videos", id=many, part="snippet"),
         await raw(rig, fake_youtube, "GET", "/videos/getRating", id=many),
-        await raw(rig, fake_youtube, "GET", "/search", q="a", type="video", maxResults="51"),
-        await raw(rig, fake_youtube, "GET", "/playlists", mine="true", maxResults="51"),
+        await raw(
+            rig,
+            fake_youtube,
+            "GET",
+            "/search",
+            q="a",
+            type="video",
+            maxResults="51",
+            part="snippet",
+        ),
+        await raw(
+            rig, fake_youtube, "GET", "/playlists", mine="true", maxResults="51", part="snippet"
+        ),
         await raw(rig, fake_youtube, "GET", "/playlistItems", playlistId="PLnone", part="snippet"),
         await raw(rig, fake_youtube, "POST", "/videos/rate", id="nope", rating="like"),
         await raw(rig, fake_youtube, "GET", "/videos", id="AAAAAAAAAAA", part="nonsense"),
-        await raw(rig, fake_youtube, "POST", "/playlists", {"snippet": {"title": "x" * 151}}),
-        await raw(rig, fake_youtube, "POST", "/playlists", {"snippet": {"title": "a<b"}}),
         await raw(
-            rig, fake_youtube, "POST", "/playlists", {"snippet": {"title": "a", "description": "<"}}
+            rig,
+            fake_youtube,
+            "POST",
+            "/playlists",
+            {"snippet": {"title": "x" * 151}},
+            part="snippet",
+        ),
+        await raw(
+            rig, fake_youtube, "POST", "/playlists", {"snippet": {"title": "a<b"}}, part="snippet"
+        ),
+        await raw(
+            rig,
+            fake_youtube,
+            "POST",
+            "/playlists",
+            {"snippet": {"title": "a", "description": "<"}},
+            part="snippet",
         ),
         await raw(
             rig,
@@ -598,6 +624,7 @@ async def test_the_fake_refuses_what_youtube_refuses(rig: Rig, fake_youtube: Fak
             "POST",
             "/playlists",
             {"snippet": {"title": "a", "description": "é" * 2_501}},
+            part="snippet",
         ),
     ]
     assert [r.status_code for r in refused] == [
@@ -621,10 +648,48 @@ async def test_the_fake_refuses_what_youtube_refuses(rig: Rig, fake_youtube: Fak
                 "position": position,
             }
         }
-        assert (await raw(rig, fake_youtube, "POST", "/playlistItems", item)).status_code == 400
+        assert (
+            await raw(rig, fake_youtube, "POST", "/playlistItems", item, part="snippet")
+        ).status_code == 400
     unknown = {"snippet": {"playlistId": playlist.id, "resourceId": {"videoId": "nope"}}}
-    assert (await raw(rig, fake_youtube, "POST", "/playlistItems", unknown)).status_code == 404
+    assert (
+        await raw(rig, fake_youtube, "POST", "/playlistItems", unknown, part="snippet")
+    ).status_code == 404
     assert len(playlist.items) == 1
+
+
+async def test_the_fake_wants_a_part_and_refuses_max_results_with_ids(
+    rig: Rig, fake_youtube: FakeYouTube
+) -> None:
+    add(fake_youtube, "AAAAAAAAAAA")
+    playlist = fake_youtube.add_playlist("Mine", "", ("AAAAAAAAAAA",))
+    item = {"snippet": {"playlistId": playlist.id, "resourceId": {"videoId": "AAAAAAAAAAA"}}}
+    answers = [
+        await raw(rig, fake_youtube, "GET", "/search", q="a", type="video"),
+        await raw(rig, fake_youtube, "GET", "/videos", id="AAAAAAAAAAA"),
+        await raw(rig, fake_youtube, "GET", "/playlists", mine="true"),
+        await raw(rig, fake_youtube, "POST", "/playlists", {"snippet": {"title": "a"}}),
+        await raw(rig, fake_youtube, "GET", "/playlistItems", playlistId=playlist.id),
+        await raw(rig, fake_youtube, "POST", "/playlistItems", item),
+        await raw(
+            rig, fake_youtube, "GET", "/videos", id="AAAAAAAAAAA", part="snippet", maxResults="5"
+        ),
+    ]
+    assert [r.status_code for r in answers] == [400] * 7
+    assert len(playlist.items) == 1
+    assert len(fake_youtube.playlists) == 1
+
+
+async def test_the_fake_rates_every_id_it_is_asked_about(
+    rig: Rig, fake_youtube: FakeYouTube
+) -> None:
+    add(fake_youtube, "AAAAAAAAAAA")
+    fake_youtube.likes.add("AAAAAAAAAAA")
+    answer = await raw(rig, fake_youtube, "GET", "/videos/getRating", id="AAAAAAAAAAA,unknownvideo")
+    assert answer.json()["items"] == [
+        {"videoId": "AAAAAAAAAAA", "rating": "like"},
+        {"videoId": "unknownvideo", "rating": "none"},
+    ]
 
 
 async def test_the_fake_has_a_size_limit_and_counts_usage(
@@ -702,3 +767,209 @@ def test_playlist_title() -> None:
     assert playlist_title("") == "Untitled playlist"
     assert playlist_title("  Road   trip \n 2024 ") == "Road trip 2024"
     assert playlist_title("x" * 149 + " y") == "x" * 149
+
+
+# ---- answers that cannot be trusted ----------------------------------------------------------
+
+BAD_BODIES: list[Any] = [
+    {},
+    {"kind": "youtube#listResponse"},
+    {"items": None},
+    {"items": {}},
+    {"items": "none"},
+    [],
+    "text",
+    b"",
+    b"not json",
+]
+
+
+def list_calls(rig: Rig) -> dict[str, tuple[str, Any]]:
+    youtube = rig.youtube
+    return {
+        "search": ("search.list", lambda: youtube.search("dreams")),
+        "videos": ("videos.list", lambda: youtube.videos(["AAAAAAAAAAA"])),
+        "ratings": ("videos.getRating", lambda: youtube.liked_among(["AAAAAAAAAAA"])),
+        "playlists": ("playlists.list", lambda: youtube.playlists()),
+        "playlist items": ("playlistItems.list", lambda: youtube.playlist_video_ids("PLx")),
+        "count": ("playlistItems.list", lambda: youtube.count_in_playlist("PLx", "AAAAAAAAAAA")),
+    }
+
+
+@pytest.mark.parametrize(
+    "name", ["search", "videos", "ratings", "playlists", "playlist items", "count"]
+)
+@pytest.mark.parametrize("body", BAD_BODIES, ids=lambda body: repr(body)[:20])
+async def test_a_list_answer_without_a_list_is_unknown_not_empty(
+    rig: Rig, fake_youtube: FakeYouTube, name: str, body: Any
+) -> None:
+    endpoint, call = list_calls(rig)[name]
+    add(fake_youtube, "AAAAAAAAAAA")
+    fake_youtube.answer_next_call(endpoint, body)
+    error = await failure_of(call())
+    assert error.kind == "unknown"
+
+
+async def test_only_rating_a_video_may_answer_with_nothing(
+    rig: Rig, fake_youtube: FakeYouTube
+) -> None:
+    add(fake_youtube, "AAAAAAAAAAA")
+    fake_youtube.answer_next_call(RATE_ENDPOINT, b"")
+    await rig.youtube.like("AAAAAAAAAAA")  # a 200 without a body is accepted here
+    for body in (b"not json", b"[]"):
+        fake_youtube.answer_next_call(RATE_ENDPOINT, body)
+        assert (await failure_of(rig.youtube.like("AAAAAAAAAAA"))).kind == "unknown"
+
+
+@pytest.mark.parametrize("status", [300, 301, 302, 304, 100])
+async def test_a_status_outside_200_to_299_is_a_failure(
+    rig: Rig, fake_youtube: FakeYouTube, status: int
+) -> None:
+    add(fake_youtube, "AAAAAAAAAAA")
+    fake_youtube.answer_next_call(RATE_ENDPOINT, {}, status=status)
+    assert (await failure_of(rig.youtube.like("AAAAAAAAAAA"))).kind == "unknown"
+    fake_youtube.answer_next_call("playlists.list", {"items": []}, status=status)
+    assert (await failure_of(rig.youtube.playlists())).kind == "unknown"
+
+
+async def test_an_id_missing_from_the_ratings_counts_as_not_liked(
+    rig: Rig, fake_youtube: FakeYouTube
+) -> None:
+    # On purpose: a video YouTube leaves out is gone, so it cannot be liked.
+    fake_youtube.answer_next_call(
+        "videos.getRating", {"items": [{"videoId": "AAAAAAAAAAA", "rating": "like"}]}
+    )
+    liked = await rig.youtube.liked_among(["AAAAAAAAAAA", "BBBBBBBBBBB"])
+    assert liked == {"AAAAAAAAAAA"}
+
+
+def an_item(number: int) -> dict[str, Any]:
+    return {"id": f"PI{number}", "snippet": {"resourceId": {"videoId": "AAAAAAAAAAA"}}}
+
+
+async def test_an_empty_page_that_promises_more_is_unknown(
+    rig: Rig, fake_youtube: FakeYouTube
+) -> None:
+    fake_youtube.answer_next_call("playlistItems.list", {"items": [], "nextPageToken": "more"})
+    assert (await failure_of(rig.youtube.playlist_video_ids("PLx"))).kind == "unknown"
+    assert len(fake_youtube.requests_to(ITEMS)) == 1
+
+
+async def test_a_repeated_page_token_is_unknown(rig: Rig, fake_youtube: FakeYouTube) -> None:
+    page = {"items": [an_item(1)], "nextPageToken": "same"}
+    fake_youtube.answer_next_call("playlistItems.list", page, times=10)
+    assert (await failure_of(rig.youtube.playlist_video_ids("PLx"))).kind == "unknown"
+    assert len(fake_youtube.requests_to(ITEMS)) == 2
+
+
+async def test_endless_pages_stop_at_200(rig: Rig, fake_youtube: FakeYouTube) -> None:
+    fake_youtube.answer_next_call(
+        "playlistItems.list",
+        lambda number: {"items": [an_item(number)], "nextPageToken": f"t{number}"},
+        times=1_000,
+    )
+    assert (await failure_of(rig.youtube.playlist_video_ids("PLx"))).kind == "unknown"
+    assert len(fake_youtube.requests_to(ITEMS)) == 200
+
+
+async def test_200_pages_are_still_read(rig: Rig, fake_youtube: FakeYouTube) -> None:
+    def page(number: int) -> dict[str, Any]:
+        body: dict[str, Any] = {"items": [an_item(number)]}
+        if number < 199:
+            body["nextPageToken"] = f"t{number}"
+        return body
+
+    fake_youtube.answer_next_call("playlistItems.list", page, times=200)
+    assert len(await rig.youtube.playlist_video_ids("PLx")) == 200
+
+
+async def test_a_created_playlist_without_an_id_is_unknown(
+    rig: Rig, fake_youtube: FakeYouTube
+) -> None:
+    for body in ({}, {"id": 7}, {"id": ""}, {"snippet": {}}):
+        fake_youtube.answer_next_call("playlists.insert", body)
+        assert (await failure_of(rig.youtube.create_playlist("A", ""))).kind == "unknown"
+
+
+# ---- a write whose answer never arrives ------------------------------------------------------
+
+RATE_ENDPOINT = "videos.rate"
+
+
+async def test_a_garbled_answer_is_busy(rig: Rig, fake_youtube: FakeYouTube) -> None:
+    add(fake_youtube, "AAAAAAAAAAA")
+    garbled = {"content-encoding": "gzip"}
+    fake_youtube.answer_next_call(RATE_ENDPOINT, b"not gzip at all", headers=garbled)
+    assert (await failure_of(rig.youtube.like("AAAAAAAAAAA"))).kind == "busy"
+    fake_youtube.answer_next_call("playlists.insert", b"not gzip at all", headers=garbled)
+    assert (await failure_of(rig.youtube.create_playlist("A", ""))).kind == "busy"
+    fake_youtube.answer_next_call("playlists.list", b"not gzip at all", headers=garbled)
+    assert (await failure_of(rig.youtube.playlists())).kind == "busy"
+
+
+async def test_a_timeout_on_a_write_is_busy(
+    rig: Rig, fake_youtube: FakeYouTube, internet: Internet
+) -> None:
+    add(fake_youtube, "AAAAAAAAAAA")
+    playlist = fake_youtube.add_playlist("Mine")
+    internet.break_host("www.googleapis.com", httpx.ReadTimeout)
+    assert (await failure_of(rig.youtube.like("AAAAAAAAAAA"))).kind == "busy"
+    assert (await failure_of(rig.youtube.create_playlist("A", ""))).kind == "busy"
+    adding = rig.youtube.add_to_playlist(playlist.id, "AAAAAAAAAAA", None)
+    assert (await failure_of(adding)).kind == "busy"
+    assert rig.row().write_units == 150  # charged before sending
+
+
+async def test_a_like_whose_answer_was_lost_is_busy_and_has_landed(
+    rig: Rig, fake_youtube: FakeYouTube
+) -> None:
+    add(fake_youtube, "AAAAAAAAAAA")
+    fake_youtube.lose_next_answer()
+    assert (await failure_of(rig.youtube.like("AAAAAAAAAAA"))).kind == "busy"
+    assert fake_youtube.likes == {"AAAAAAAAAAA"}
+    rig.spent(fake_youtube)
+    assert fake_youtube.write_units == 50
+
+
+async def test_a_playlist_whose_answer_was_lost_is_busy_and_has_landed(
+    rig: Rig, fake_youtube: FakeYouTube
+) -> None:
+    fake_youtube.lose_next_answer()
+    assert (await failure_of(rig.youtube.create_playlist("Lost", ""))).kind == "busy"
+    assert [p.title for p in fake_youtube.playlists.values()] == ["Lost"]
+    assert [p.title for p in await rig.youtube.playlists()] == ["Lost"]
+    assert fake_youtube.write_units == 50
+
+
+async def test_an_entry_whose_answer_was_lost_is_busy_and_has_landed(
+    rig: Rig, fake_youtube: FakeYouTube
+) -> None:
+    add(fake_youtube, "AAAAAAAAAAA")
+    playlist = fake_youtube.add_playlist("Mine")
+    fake_youtube.lose_next_answer()
+    adding = rig.youtube.add_to_playlist(playlist.id, "AAAAAAAAAAA", None)
+    assert (await failure_of(adding)).kind == "busy"
+    assert await rig.youtube.count_in_playlist(playlist.id, "AAAAAAAAAAA") == 1
+    assert fake_youtube.write_units == 50
+    fake_youtube.lose_next_answer()  # a refused write loses nothing: the switch waits
+    assert (await failure_of(rig.youtube.like("unknownvideo"))).kind == "video_removed"
+
+
+async def test_a_remembered_query_expires_with_the_day(rig: Rig, fake_youtube: FakeYouTube) -> None:
+    add(fake_youtube, "AAAAAAAAAAA")
+    fake_youtube.fail_next_call("videos.list", 503, "backendError")
+    await failure_of(rig.youtube.search("dreams"))
+    rig.clock.advance(24 * 3600)  # the next allowance day
+    assert [v.id for v in await rig.youtube.search("dreams")] == ["AAAAAAAAAAA"]
+    assert len(fake_youtube.requests_to(SEARCH)) == 2
+
+
+async def test_a_remembered_query_is_reused_later_on_the_same_day(
+    rig: Rig, fake_youtube: FakeYouTube
+) -> None:
+    add(fake_youtube, "AAAAAAAAAAA")
+    fake_youtube.fail_next_call("videos.list", 503, "backendError")
+    await failure_of(rig.youtube.search("dreams"))
+    rig.clock.advance(3 * 3600)
+    await rig.youtube.search("dreams")
+    assert len(fake_youtube.requests_to(SEARCH)) == 1

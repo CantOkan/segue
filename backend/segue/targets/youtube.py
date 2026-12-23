@@ -8,6 +8,7 @@ nothing is retried here: the worker waits and tries again.
 import logging
 import re
 from collections.abc import Iterable, Sequence
+from datetime import date
 from typing import Any, Literal
 from urllib.parse import parse_qs, urlsplit
 
@@ -29,6 +30,7 @@ MUSIC_CATEGORY = "10"
 SEARCH_RESULTS = 50
 IDS_PER_CALL = 50
 PAGE = 50
+MAX_PAGES = 200  # a playlist holds at most 5,000 videos: 100 pages
 MAX_TITLE = 150
 MAX_DESCRIPTION_BYTES = 5_000  # YouTube counts bytes
 UNTITLED = "Untitled playlist"
@@ -74,6 +76,14 @@ def _object(value: Any) -> dict[str, Any]:
 
 def _text(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
+
+
+def _items(body: dict[str, Any]) -> list[dict[str, Any]]:
+    """The items of a list answer. An answer without a list is not an empty list."""
+    items = body.get("items")
+    if not isinstance(items, list):
+        raise _unknown()
+    return _objects(items)
 
 
 def _unknown() -> ServiceError:
@@ -125,15 +135,16 @@ class YouTube(Target):
         self._allowance = allowance
         self._http = http
         self._country = country.upper() if country else None
-        # The IDs a search found whose details could not be read: the next search for the
-        # same query reads only the details.
-        self._found: tuple[str, list[str]] | None = None
+        # The IDs a search found whose details could not be read, with the allowance day: the
+        # next search for the same query that day reads only the details.
+        self._found: tuple[str, date, list[str]] | None = None
 
     # ---- what the worker uses
 
     async def search(self, query: str) -> list[Video]:
-        if self._found is not None and self._found[0] == query:
-            ids = self._found[1]
+        found = self._found
+        if found is not None and found[0] == query and found[1] == self._allowance.today():
+            ids = found[2]
         else:
             self._found = None
             params: dict[str, Any] = {
@@ -148,12 +159,12 @@ class YouTube(Target):
             body = await self._call("GET", "/search", "search", params=params)
             ids = _distinct(
                 video_id
-                for item in _objects(body.get("items"))
+                for item in _items(body)
                 if (video_id := _text(_object(item.get("id")).get("videoId")))
             )
             if not ids:
                 return []
-            self._found = (query, ids)
+            self._found = (query, self._allowance.today(), ids)
         videos = await self.videos(ids)
         self._found = None
         return videos
@@ -167,7 +178,7 @@ class YouTube(Target):
                 "read",
                 params={"part": "snippet,contentDetails,status", "id": ",".join(chunk)},
             )
-            for item in _objects(body.get("items")):
+            for item in _items(body):
                 video = self._usable(item)
                 if video is not None and video.id in chunk:
                     found[video.id] = video
@@ -179,7 +190,8 @@ class YouTube(Target):
             body = await self._call(
                 "GET", "/videos/getRating", "read", params={"id": ",".join(chunk)}
             )
-            for item in _objects(body.get("items")):
+            # An ID that YouTube leaves out is a video that is gone: not liked, on purpose.
+            for item in _items(body):
                 video_id = _text(item.get("videoId"))
                 if video_id in chunk and item.get("rating") == "like":
                     liked.add(video_id)
@@ -212,7 +224,13 @@ class YouTube(Target):
         return sum(1 for found_id in found if found_id == video_id)
 
     async def like(self, video_id: str) -> None:
-        await self._call("POST", "/videos/rate", "write", params={"id": video_id, "rating": "like"})
+        await self._call(
+            "POST",
+            "/videos/rate",
+            "write",
+            params={"id": video_id, "rating": "like"},
+            empty_ok=True,
+        )
 
     async def create_playlist(self, title: str, description: str) -> str:
         body = await self._call(
@@ -297,12 +315,12 @@ class YouTube(Target):
         items: list[dict[str, Any]] = []
         seen: set[str] = set()
         token: str | None = None
-        while True:
+        for _ in range(MAX_PAGES):
             asked = {**params, "maxResults": PAGE}
             if token is not None:
                 asked["pageToken"] = token
             body = await self._call("GET", path, "read", params=asked)
-            page = _objects(body.get("items"))
+            page = _items(body)
             items.extend(page)
             token = _text(body.get("nextPageToken"))
             if token is None:
@@ -310,6 +328,7 @@ class YouTube(Target):
             if not page or token in seen:
                 raise _unknown()  # more was promised but there is no way to ask for it
             seen.add(token)
+        raise _unknown()  # pages without end
 
     # ---- the one place that talks to YouTube
 
@@ -321,6 +340,7 @@ class YouTube(Target):
         *,
         params: dict[str, Any],
         body: dict[str, Any] | None = None,
+        empty_ok: bool = False,
     ) -> dict[str, Any]:
         token = await self._signins.token("youtube")
         retried = False
@@ -334,7 +354,8 @@ class YouTube(Target):
                     json=body,
                     headers={"Authorization": f"Bearer {token}"},
                 )
-            except httpx.TransportError:  # includes timeouts
+            except (httpx.TransportError, httpx.DecodingError):  # includes timeouts
+                # A write may have landed: "busy" makes the worker look before it writes again.
                 raise ServiceError("busy", _BUSY) from None
             except httpx.HTTPError:
                 raise _unknown() from None
@@ -346,9 +367,9 @@ class YouTube(Target):
                 break
             retried = True
             token = await self._signins.token("youtube", rejected=token)
-        if response.status_code >= 400:
+        if not 200 <= response.status_code < 300:
             raise self._failure(response, charge)
-        return self._parsed(response)
+        return self._parsed(response, empty_ok)
 
     def _take(self, charge: Charge) -> None:
         if charge == "search":
@@ -359,9 +380,11 @@ class YouTube(Target):
             self._allowance.take_write()
 
     @staticmethod
-    def _parsed(response: httpx.Response) -> dict[str, Any]:
-        if not response.content:  # 204: videos/rate has no body
-            return {}
+    def _parsed(response: httpx.Response, empty_ok: bool) -> dict[str, Any]:
+        if not response.content:
+            if empty_ok:  # videos/rate answers without a body
+                return {}
+            raise _unknown()
         try:
             body = response.json()
         except ValueError:
