@@ -6,6 +6,7 @@ from segue.matching.choose import (
     accept_from_other_search,
     decide,
 )
+from segue.matching.clean import clean_title, parts_differ
 from segue.matching.score import Song, Video, score
 
 CASES = [  # title, artists, seconds, video title, channel, seconds, accepted
@@ -372,3 +373,42 @@ def test_part_numbers_elsewhere_in_a_video_title_do_not_differ() -> None:
     numbered = Song("Night Drive 2", ("Some Band",), 200)
     assert not score(numbered, Video("v", "Night Drive Pt. 2", "x", 200)).version_differs
     assert score(numbered, Video("v", "Night Drive", "x", 200)).version_differs
+
+
+@pytest.mark.parametrize(
+    ("song_title", "video_title"),
+    [
+        ("Interlude II", "Interlude I"),
+        ("Interlude II", "Interlude I (2)"),
+        ("Interlude II", "Interlude I [Official Audio] 2"),
+        ("Song Pt. 1", "Song Pt. 2 (Official Video 1)"),
+        ("Song Pt. 2", "Song Pt. 1 [2]"),
+        ("Song Pt. 2", "Song Pt. 1 | 2"),
+    ],
+)
+def test_stray_number_does_not_hide_a_different_part(song_title: str, video_title: str) -> None:
+    song = Song(song_title, ("Some Band",), 90)
+    video = Video("v", video_title, "Some Band - Topic", 90)
+    assert score(song, video).version_differs
+    assert decide(song, [video]).accepted is None
+
+
+@pytest.mark.parametrize(
+    ("song_title", "video_title"),
+    [
+        ("Song 3", "Song | 3"),
+        ("Song, Pt. II", "Song Pt. 2 (Official Video)"),
+        ("Song Pt. 2", "Some Band - Song, Part 2 [4K]"),
+        ("7 Years", "7 Years (Lyrics)"),
+    ],
+)
+def test_same_part_written_differently_does_not_differ(song_title: str, video_title: str) -> None:
+    song = Song(song_title, ("Some Band",), 90)
+    video = Video("v", video_title, "Some Band - Topic", 90)
+    assert not score(song, video).version_differs
+
+
+def test_single_i_and_year_in_a_live_title_do_not_differ_by_part() -> None:
+    # Live is a different version word; the part-number check alone must not object.
+    video = "What Am I (Live 2019)"
+    assert not parts_differ(clean_title("What Am I"), clean_title(video), video)

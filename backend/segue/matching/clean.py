@@ -135,6 +135,7 @@ _ROMAN_NUMERALS = ("i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x") 
     "xx",
 )
 _ROMAN = {numeral: value for value, numeral in enumerate(_ROMAN_NUMERALS, 1)}
+_BRACKETED = re.compile(r"[(\[【][^)\]】]*[)\]】]")
 _PART_MARKERS = frozenset({"pt", "part", "vol"})
 
 
@@ -172,17 +173,28 @@ def _numbers_anywhere(title: str) -> set[int]:
     return found
 
 
+def _own_numbers(video_cleaned: str) -> set[int]:
+    """The video's own part numbers: its cleaned title without brackets, any I, V or X counted."""
+    words = _TITLE_WORD.findall(_BRACKETED.sub(" ", video_cleaned))
+    return {n for word in words if (n := _number(word, allow_single_letter=True)) is not None}
+
+
 def parts_differ(song_cleaned: str, video_cleaned: str, video_title: str) -> bool:
     """Whether two titles name different parts of a series (Interlude I and Interlude II).
 
-    True when a part number of the song appears nowhere in the video's title, or when the
-    video's cleaned title is the song's followed by a part number the song does not have.
+    True when the video's own part numbers are not the song's, or when the video's cleaned
+    title is the song's followed by a part number the song does not have. Numbers elsewhere
+    in the title (a bracket, after a pipe) count only when the video has no part number of
+    its own, so a stray number cannot hide a different part.
     """
     song_numbers = part_numbers(song_cleaned)
-    if song_numbers and not song_numbers <= (
-        part_numbers(video_cleaned) | _numbers_anywhere(fold(video_title))
-    ):
-        return True
+    if song_numbers:
+        own = _own_numbers(video_cleaned)
+        if own:
+            if own != song_numbers:
+                return True
+        elif not song_numbers <= _numbers_anywhere(fold(video_title)):
+            return True
     song_words = _TITLE_WORD.findall(song_cleaned)
     video_words = _TITLE_WORD.findall(video_cleaned)
     rest = video_words[len(song_words) :]
