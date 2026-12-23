@@ -75,7 +75,7 @@ def test_new_day_starts_full(allowance: Allowance, moment: Moment) -> None:
         allowance.take_search()
     for _ in range(196):
         allowance.take_write()
-    moment.set("2026-12-24T08:00Z")  # midnight in Los Angeles
+    moment.set("2026-12-24T08:05Z")  # five past midnight in Los Angeles
     assert allowance.searches_left() == 100
     assert allowance.writes_left() == 196
     allowance.take_search()
@@ -103,7 +103,9 @@ def test_mark_spent_stops_until_reset(allowance: Allowance, moment: Moment) -> N
     refused(allowance.take_read)
     assert allowance.writes_left() == 0
     allowance.take_search()
-    moment.set("2026-12-24T08:00Z")
+    moment.set("2026-12-24T08:04Z")  # YouTube's day may not have started yet
+    refused(allowance.take_write)
+    moment.set("2026-12-24T08:05Z")
     allowance.take_write()
     allowance.take_read()
 
@@ -164,10 +166,12 @@ def test_two_threads_take_the_last_search(sessions, moment: Moment) -> None:  # 
 @pytest.mark.parametrize(
     ("now", "reset"),
     [
-        ("2026-12-23T07:59Z", "2026-12-23T08:00Z"),
-        ("2027-03-14T07:30Z", "2027-03-14T08:00Z"),  # clocks change later that day
-        ("2027-03-14T12:00Z", "2027-03-15T07:00Z"),
-        ("2027-11-07T12:00Z", "2027-11-08T08:00Z"),
+        ("2026-12-23T07:59Z", "2026-12-23T08:05Z"),
+        ("2026-12-23T08:04Z", "2026-12-23T08:05Z"),
+        ("2026-12-23T08:05Z", "2026-12-24T08:05Z"),
+        ("2027-03-14T07:30Z", "2027-03-14T08:05Z"),  # clocks change later that day
+        ("2027-03-14T12:00Z", "2027-03-15T07:05Z"),
+        ("2027-11-07T12:00Z", "2027-11-08T08:05Z"),
     ],
 )
 def test_next_reset(allowance: Allowance, moment: Moment, now: str, reset: str) -> None:
@@ -177,13 +181,22 @@ def test_next_reset(allowance: Allowance, moment: Moment, now: str, reset: str) 
 
 
 def test_today_around_midnight_in_los_angeles(allowance: Allowance, moment: Moment) -> None:
-    moment.set("2026-12-23T07:59Z")
+    moment.set("2026-12-23T08:04Z")
     assert allowance.today() == date(2026, 12, 22)
-    moment.set("2026-12-23T08:00Z")
+    moment.set("2026-12-23T08:05Z")
     assert allowance.today() == date(2026, 12, 23)
 
 
 def test_day_start_is_utc(allowance: Allowance) -> None:
     start = allowance.day_start(date(2027, 7, 1))
-    assert start == datetime(2027, 7, 1, 7, 0, tzinfo=UTC)
+    assert start == datetime(2027, 7, 1, 7, 5, tzinfo=UTC)
     assert start.utcoffset() == timedelta(0)
+
+
+def test_an_early_refusal_after_midnight_costs_the_old_day(
+    allowance: Allowance, moment: Moment
+) -> None:
+    moment.set("2026-12-24T08:01Z")  # here it is past midnight, for YouTube perhaps not
+    allowance.mark_spent("searches")
+    moment.set("2026-12-24T08:05Z")
+    assert allowance.searches_left() == 100

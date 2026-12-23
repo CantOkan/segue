@@ -13,6 +13,7 @@ from helpers import ARTIST, PHRASE, Rig, limits, open_rig, tunes
 
 from segue.config import Settings
 from segue.matching.score import Scored, Song, Video
+from segue.models import Match
 from segue.worker import searching
 
 pytestmark = pytest.mark.anyio
@@ -173,6 +174,18 @@ async def test_the_best_of_several_fitting_videos_is_chosen(rig: Rig) -> None:
     assert await rig.runner.run_once() == "done"
     assert rig.match("Silver Echo").video_id == "topic"
     assert rig.match("Silver Echo").searches_done == 0
+
+
+async def test_a_match_from_another_search_clears_an_old_failure(rig: Rig) -> None:
+    rig.library(["Echo Harbour", "Silver Echo"])
+    rig.fake.videos[rig.video_id("Silver Echo")].description += "Album with Echo Harbour"
+    with rig.sessions.begin() as session:
+        # As after Retry on a song whose search had failed.
+        track_id = rig.track_id("Silver Echo")
+        session.add(Match(track_id=track_id, state="waiting", searches_done=0, error_kind="busy"))
+    assert await rig.runner.run_once() == "done"
+    match = rig.match("Silver Echo")
+    assert (match.state, match.error_kind, match.searches_done) == ("matched", None, 0)
 
 
 async def test_order_is_kept_when_searches_run_out(rig: Rig) -> None:

@@ -183,6 +183,7 @@ class Searcher:
         match.video_id = scored.video.id
         match.score = scored.score
         match.decided_by = "app"
+        match.error_kind = None
         match.checked_at = self._context.clock()
 
     # ---- the other songs

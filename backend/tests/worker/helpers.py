@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import fakes.base
 import httpx
+import pytest
 from conftest import StepClock, connect_youtube
 from fakes import Internet
 from fakes.youtube import FakePlaylist, FakeVideo, FakeYouTube
@@ -181,6 +182,10 @@ class Rig:
             assert row is not None
             return row.state, row.pause_reason
 
+    def test_goal(self) -> int | None:
+        with self.sessions() as session:
+            return session.scalars(select(Migration.test_goal)).one()
+
     def track_id(self, title: str) -> int:
         with self.sessions() as session:
             return session.scalars(select(Track.id).where(Track.title == title)).one()
@@ -248,6 +253,21 @@ class Rig:
         with self.sessions.begin() as session:
             session.execute(update(Write).where(Write.state == "failed").values(state="waiting"))
             session.execute(update(Match).where(Match.state == "failed").values(state="waiting"))
+
+
+def around(rig: Rig, patch: pytest.MonkeyPatch, method: str, call: int, act: Any) -> None:
+    """Run `act(send)` instead of the given call (1, 2, ...) of one of the target's methods."""
+    original = getattr(rig.youtube, method)
+    calls = 0
+
+    async def wrapped(*args: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        if calls == call:
+            return await act(lambda: original(*args))
+        return await original(*args)
+
+    patch.setattr(rig.youtube, method, wrapped)
 
 
 class Listener:

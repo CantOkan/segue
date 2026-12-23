@@ -70,8 +70,8 @@ async def test_the_song_test_goes_on_after_the_reset(rig: Rig) -> None:
     async with running(rig):
         await until(lambda: rig.migration()[0] == "test_check")
     assert set(states) == {"testing"}
-    # From 12:00 to the reset at 08:00 UTC, a minute at a time.
-    assert len(states) == pytest.approx(20 * 60, abs=1)
+    # From 12:00 to the reset at 08:05 UTC, a minute at a time.
+    assert len(states) == pytest.approx(20 * 60 + 5, abs=1)
     assert rig.handled_on("Two") == date(2026, 12, 24)
 
 

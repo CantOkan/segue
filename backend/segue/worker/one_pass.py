@@ -3,14 +3,15 @@
 from itertools import chain
 
 from sqlalchemy import select, update
+from sqlalchemy.orm import Session
 
 from segue.errors import ErrorKind
-from segue.models import Track, Write
+from segue.models import Migration, Track, Write
 from segue.planner.order import song_order
 from segue.planner.writes import sync_writes
 from segue.worker.context import Context, PassEnded
 from segue.worker.searching import Searcher, without_match
-from segue.worker.status import SongStatus, song_statuses
+from segue.worker.status import begun_songs, song_statuses
 from segue.worker.writing import Writer
 
 MAX_EQUAL_FAILURES = 10
@@ -25,33 +26,37 @@ class Pass:
         # For each kind that the last song failed with: how many songs in a row did.
         self._in_a_row: dict[ErrorKind, int] = {}
 
-    async def run(self, stop_after_moved: int | None, max_songs: int | None) -> None:
-        """Return when nothing is waiting or enough songs were moved or looked at.
+    async def run(
+        self, new_songs: int | None, max_songs: int | None, *, is_test: bool = False
+    ) -> None:
+        """Return when nothing is waiting, or enough new songs were begun or looked at.
 
-        Whatever else ends the pass is raised as PassEnded.
+        In the test, the end of the new songs is saved, so that a restart or a new day does not
+        start their count again. Whatever else ends the pass is raised as PassEnded.
         """
-        self._prepare()
-        is_limited = stop_after_moved is not None or max_songs is not None
-        moved = looked_at = place = 0
+        goal = self._prepare(new_songs, is_test=is_test)
+        is_limited = goal is not None or max_songs is not None
+        looked_at = place = 0
         while True:
             self._context.check_active()
-            found = self._next_waiting(place)
+            found = self._next_waiting(place, goal)
             if found is None:
                 return
             place = found + 1
-            status = await self._move(self._plan[found], may_search_ahead=not is_limited)
+            await self._move(self._plan[found], may_search_ahead=not is_limited)
             looked_at += 1
-            moved += status == "moved"
-            if stop_after_moved is not None and moved >= stop_after_moved:
-                return
             if max_songs is not None and looked_at >= max_songs:
                 return
 
-    def _prepare(self) -> None:
+    def _prepare(self, new_songs: int | None, *, is_test: bool) -> int | None:
+        """Bring the plan up to date. Returns how many songs may have been begun in the end."""
         with self._context.sessions.begin() as session:
             # Interrupted while sending: such a write is looked for before it is sent again.
             session.execute(update(Write).where(Write.state == "sending").values(state="waiting"))
             sync_writes(session)
+            goal = None if new_songs is None else len(begun_songs(session)) + new_songs
+            if goal is not None and is_test:
+                goal = _kept_goal(session, goal)
             self._plan = song_order(session)
             statuses = song_statuses(session, self._plan)
             new = set(session.scalars(select(Track.id).where(Track.handled_on.is_(None))))
@@ -63,27 +68,35 @@ class Pass:
         ]
         if unnoted:
             self._context.settle(unnoted)
+        return goal
 
-    def _next_waiting(self, place: int) -> int | None:
-        """Where the next waiting song is, starting at `place` and going round once."""
+    def _next_waiting(self, place: int, goal: int | None) -> int | None:
+        """Where the next waiting song is, starting at `place` and going round once.
+
+        Once the goal is reached, only songs that were begun are still finished.
+        """
         with self._context.sessions() as session:
             statuses = song_statuses(session, self._plan)
+            begun = begun_songs(session) if goal is not None else set()
+        only_begun = goal is not None and len(begun) >= goal
         for index in chain(range(place, len(self._plan)), range(place)):
-            if statuses[self._plan[index]] == "waiting":
+            track_id = self._plan[index]
+            if statuses[track_id] == "waiting" and (not only_begun or track_id in begun):
                 return index
         return None
 
-    async def _move(self, track_id: int, *, may_search_ahead: bool) -> SongStatus:
+    async def _move(self, track_id: int, *, may_search_ahead: bool) -> None:
         failure = await self._searcher.find(track_id, self._plan)
         if failure is not None:
-            return self._settle(track_id, {failure})
+            self._settle(track_id, {failure})
+            return
         try:
             failures = await self._writer.write_song(track_id)
         except PassEnded as end:
             if end.reason == "allowance" and may_search_ahead:
                 await self._search_ahead()
             raise
-        return self._settle(track_id, failures)
+        self._settle(track_id, failures)
 
     async def _search_ahead(self) -> None:
         """Today's writes are used up: spend the searches that are left on the next songs."""
@@ -96,10 +109,19 @@ class Pass:
             failure = await self._searcher.find(unmatched[0], self._plan)
             self._settle(unmatched[0], set() if failure is None else {failure})
 
-    def _settle(self, track_id: int, failures: set[ErrorKind]) -> SongStatus:
-        status = self._context.settle([track_id])[track_id]
+    def _settle(self, track_id: int, failures: set[ErrorKind]) -> None:
+        self._context.settle([track_id])
         self._in_a_row = {kind: self._in_a_row.get(kind, 0) + 1 for kind in failures}
         for kind, songs in self._in_a_row.items():
             if songs >= MAX_EQUAL_FAILURES:
                 raise PassEnded("repeated_failures", kind)
-        return status
+
+
+def _kept_goal(session: Session, goal: int) -> int:
+    """The goal of the test that is already on, or this one if it starts now."""
+    session.execute(
+        update(Migration)
+        .where(Migration.id == 1, Migration.test_goal.is_(None))
+        .values(test_goal=goal)
+    )
+    return session.scalars(select(Migration.test_goal)).one() or goal

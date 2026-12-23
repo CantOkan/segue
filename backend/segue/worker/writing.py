@@ -13,6 +13,14 @@ from segue.worker.recovery import FINISHED_ENTRY, find_landed, finished_copies, 
 from segue.worker.status import UNFINISHED
 
 _ENDS_THE_LIST: tuple[ErrorKind, ...] = ("playlist_full", "playlist_gone")
+# After so many failures in a row, the rest of a list fails too. The songs in between that work
+# would otherwise let one broken playlist use up every day's writes.
+MAX_FAILED_CREATIONS = 3
+MAX_EQUAL_ENTRY_FAILURES = 10
+
+
+class _Outdated(Exception):
+    """The user skipped the song or chose another video since the job was read."""
 
 
 @dataclass(frozen=True)
@@ -35,13 +43,22 @@ class Writer:
 
     def __init__(self, context: Context) -> None:
         self._context = context
-        self._contents: dict[int, list[str]] = {}  # by list ID; only the numbers matter
+        # All by list ID.
+        self._contents: dict[int, list[str]] = {}  # only the numbers matter, not the order
+        self._untouched: set[int] = set()  # new playlists to which no entry was added yet
+        self._failed_creations: dict[int, int] = {}  # in a row
+        self._failed_entries: dict[int, tuple[ErrorKind, int]] = {}  # equal ones in a row
 
     async def write_song(self, track_id: int) -> set[ErrorKind]:
         """Send everything the song still needs. Returns the kinds of the failures."""
         failures: set[ErrorKind] = set()
         while (job := self._next(track_id)) is not None:
-            kind = await self._write(job)
+            if self._context.allowance.writes_left() == 0:
+                raise PassEnded("allowance", "allowance")  # before looking anything up
+            try:
+                kind = await self._write(job)
+            except _Outdated:
+                continue  # with what the user decided
             if kind is not None:
                 failures.add(kind)
         return failures
@@ -110,11 +127,9 @@ class Writer:
             job = now
         else:
             kind = await self._try(job)
-            if kind == "busy":
-                kind = await self._look_once_more(job)
-        if kind is not None:
-            self._fail(job, kind)
-        return kind
+        if kind in ("busy", "unknown"):
+            kind = await self._look_once_more(job, kind)
+        return kind if kind is not None and self._fail(job, kind) else None
 
     async def _try(self, job: _Job) -> ErrorKind | None:
         """Send the write, unless it is there already."""
@@ -131,8 +146,13 @@ class Writer:
             if error.kind == "already_there" and job.kind != "playlist":
                 self._finish(job, "already_there", refused=True)
                 return None
-            return error.kind
+            return self._meaning(job, error)
         return None
+
+    def _meaning(self, job: _Job, error: ServiceError) -> ErrorKind:
+        """YouTube can answer "not found" for a moment after it created a playlist."""
+        is_too_early = job.kind == "entry" and job.list_id in self._untouched
+        return "busy" if error.kind == "playlist_gone" and is_too_early else error.kind
 
     async def _landed(self, job: _Job) -> bool:
         """Whether an earlier try reached the target after all; if so, the write is done."""
@@ -144,15 +164,18 @@ class Writer:
             return False
         if job.kind == "entry":
             self._remember_landed(job)
+        elif job.kind == "playlist":
+            self._remember_created(job)
         self._finish(job, "done", playlist_id=landed.playlist_id)
         return True
 
-    async def _look_once_more(self, job: _Job) -> ErrorKind | None:
-        """The last answer was "busy" as well, but the write may have landed all the same."""
+    async def _look_once_more(self, job: _Job, kind: ErrorKind) -> ErrorKind | None:
+        """No good answer came to the last try, but the write may have landed all the same."""
         try:
-            return None if await self._landed(job) else "busy"
+            return None if await self._landed(job) else kind
         except ServiceError as error:
-            return error.kind
+            found = self._meaning(job, error)
+            return found if found in _ENDS_THE_LIST else kind
 
     # ---- the three kinds
 
@@ -165,6 +188,7 @@ class Writer:
         playlist_id = await self._send(
             job, lambda: target.create_playlist(source.name, description)
         )
+        self._remember_created(job)
         self._finish(job, "done", playlist_id=playlist_id)
 
     async def _like(self, job: _Job) -> None:
@@ -198,7 +222,8 @@ class Writer:
         try:
             return await self._context.call(request, before=lambda: self._mark_sending(job))
         except (ServiceError, PassEnded):
-            self._set_state(job, "waiting")
+            with self._context.sessions.begin() as session:
+                _put_back(session, job)
             raise
 
     # ---- what the target playlists hold
@@ -210,6 +235,11 @@ class Writer:
                 lambda: target.playlist_video_ids(playlist_id)
             )
         return self._contents[list_id]
+
+    def _remember_created(self, job: _Job) -> None:
+        """A new playlist holds nothing of its list yet, so there is no need to read it."""
+        self._contents[job.list_id] = []
+        self._untouched.add(job.list_id)
 
     def _remember_landed(self, job: _Job) -> None:
         """Add the copy that landed unseen, unless the contents were read after it did."""
@@ -235,16 +265,16 @@ class Writer:
     # ---- saving
 
     def _mark_sending(self, job: _Job) -> None:
+        """The last look at what the user decided: an outdated job is not sent."""
         with self._context.sessions.begin() as session:
-            session.execute(
+            session.execute(  # first, for the lock (see _put_back)
                 update(Write)
                 .where(Write.id == job.write_id)
                 .values(state="sending", attempts=Write.attempts + 1)
             )
-
-    def _set_state(self, job: _Job, state: WriteState) -> None:
-        with self._context.sessions.begin() as session:
-            session.execute(update(Write).where(Write.id == job.write_id).values(state=state))
+            match = session.get(Match, job.track_id)
+            if match is None or match.state != "matched" or match.video_id != job.video_id:
+                raise _Outdated  # which undoes the change
 
     def _finish(
         self,
@@ -254,7 +284,14 @@ class Writer:
         refused: bool = False,
         playlist_id: str | None = None,
     ) -> None:
+        """Save a good end. If the user chose another video meanwhile, that one has to be sent."""
+        if job.kind == "entry":
+            self._untouched.discard(job.list_id)
+            self._failed_entries.pop(job.list_id, None)
         with self._context.sessions.begin() as session:
+            _put_back(session, job)
+            if job.kind != "playlist" and _has_other_video(session, job):
+                return
             session.execute(
                 update(Write)
                 .where(Write.id == job.write_id)
@@ -271,25 +308,34 @@ class Writer:
                     .values(target_id=playlist_id)
                 )
 
-    def _fail(self, job: _Job, kind: ErrorKind) -> None:
-        """Mark what cannot be moved because of this failure."""
+    def _fail(self, job: _Job, kind: ErrorKind) -> bool:
+        """Mark what cannot be moved because of this failure.
+
+        False if the user chose another video meanwhile: then it has not failed yet.
+        """
         if job.kind == "entry" and kind == "unknown":
             # Perhaps a position beyond the end, because the user removed songs just now.
             # Read the playlist again, or every later entry fails in the same way.
             self._contents.pop(job.list_id, None)
         failed = update(Write).where(Write.state.in_(UNFINISHED))
-        if job.kind == "playlist":
-            # The playlist itself stays waiting: the next song of the list tries again.
-            failed = failed.where(
-                Write.kind == "entry",
-                Write.list_id == job.list_id,
-                Write.track_id == job.track_id,
-            )
-        elif job.kind == "entry" and kind in _ENDS_THE_LIST:
-            failed = failed.where(Write.kind == "entry", Write.list_id == job.list_id)
-        else:
-            failed = failed.where(Write.id == job.write_id)
         with self._context.sessions.begin() as session:
+            _put_back(session, job)
+            if _has_other_video(session, job):
+                return False
+            if job.kind == "like":
+                failed = failed.where(Write.id == job.write_id)
+            elif self._ends_the_list(job, kind):
+                failed = failed.where(Write.kind == "entry", Write.list_id == job.list_id)
+            elif job.kind == "entry":
+                failed = failed.where(Write.id == job.write_id)
+            else:
+                failed = failed.where(
+                    Write.kind == "entry",
+                    Write.list_id == job.list_id,
+                    Write.track_id == job.track_id,
+                )
+            # A playlist that could not be created stays waiting: the next song of its list, or
+            # Retry, tries again.
             songs = set(
                 session.scalars(
                     failed.values(state="failed", error_kind=kind).returning(Write.track_id)
@@ -298,3 +344,30 @@ class Writer:
         others = sorted(track_id for track_id in songs if track_id not in (None, job.track_id))
         if others:
             self._context.settle(others)
+        return True
+
+    def _ends_the_list(self, job: _Job, kind: ErrorKind) -> bool:
+        """Count a failed entry or creation. True if the rest of its list fails with it."""
+        if job.kind == "playlist":
+            in_a_row = self._failed_creations.pop(job.list_id, 0) + 1
+            if in_a_row >= MAX_FAILED_CREATIONS:
+                return True
+            self._failed_creations[job.list_id] = in_a_row
+            return False
+        last, in_a_row = self._failed_entries.pop(job.list_id, (kind, 0))
+        in_a_row = in_a_row + 1 if last == kind else 1
+        if kind in _ENDS_THE_LIST or in_a_row >= MAX_EQUAL_ENTRY_FAILURES:
+            return True
+        self._failed_entries[job.list_id] = (kind, in_a_row)
+        return False
+
+
+def _put_back(session: Session, job: _Job) -> None:
+    """Back to waiting. Writing first takes SQLite's write lock, so that nobody can change the
+    match between a look at it and the commit."""
+    session.execute(update(Write).where(Write.id == job.write_id).values(state="waiting"))
+
+
+def _has_other_video(session: Session, job: _Job) -> bool:
+    match = session.get(Match, job.track_id)
+    return match is None or match.video_id != job.video_id

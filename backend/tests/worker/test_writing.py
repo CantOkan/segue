@@ -9,7 +9,7 @@ import pytest
 from conftest import StepClock
 from fakes import Internet
 from fakes.youtube import FakeYouTube
-from helpers import ITEMS, PLAYLISTS, RATE, RATINGS, Listener, Rig, limits, open_rig, tunes
+from helpers import ITEMS, PLAYLISTS, RATE, RATINGS, Listener, Rig, around, limits, open_rig, tunes
 from sqlalchemy import update
 
 from segue.config import Settings
@@ -39,21 +39,6 @@ async def rig(
 ) -> AsyncIterator[Rig]:
     async with open_rig(settings, clock, http, internet, fake_youtube) as made:
         yield made
-
-
-def around(rig: Rig, patch: pytest.MonkeyPatch, method: str, call: int, act: Any) -> None:
-    """Run `act(send)` instead of the given call (1, 2, ...) of one of the target's methods."""
-    original = getattr(rig.youtube, method)
-    calls = 0
-
-    async def wrapped(*args: Any) -> Any:
-        nonlocal calls
-        calls += 1
-        if calls == call:
-            return await act(lambda: original(*args))
-        return await original(*args)
-
-    patch.setattr(rig.youtube, method, wrapped)
 
 
 def all_there_once(rig: Rig) -> None:
@@ -122,6 +107,23 @@ async def test_a_busy_check_uses_up_a_retry(
     all_there_once(rig)
 
 
+@pytest.mark.parametrize("kind", KINDS)
+async def test_an_unreadable_answer_is_looked_up_at_once(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    rig.library(["One", "Two"], {"Mix": ["One", "Two", "One"]})
+
+    async def garble(send: Callable[[], Awaitable[Any]]) -> Any:
+        await send()
+        raise ServiceError("unknown", "an answer that could not be read")
+
+    around(rig, monkeypatch, KINDS[kind][0], 1, garble)
+    assert await rig.runner.run_once() == "done"
+    assert rig.sleeps == [1]  # only the gap between the two searches
+    all_there_once(rig)
+    assert rig.writes_to(SENT_TO[kind]) == {"like": 2, "playlist": 1, "entry": 3}[kind]
+
+
 @pytest.mark.parametrize("answer", ["busy", "unknown"])
 @pytest.mark.parametrize("kind", KINDS)
 async def test_a_failed_write_that_had_landed_is_not_sent_again_after_retry(
@@ -132,10 +134,9 @@ async def test_a_failed_write_that_had_landed_is_not_sent_again_after_retry(
 
     async def land_unseen(send: Callable[[], Awaitable[Any]]) -> Any:
         await send()
-        if answer == "busy":
-            rig.fake.fail_next_call(check, 503, "backendError", times=6)
-            raise ServiceError("busy", "timeout")
-        raise ServiceError("unknown", "an answer that could not be read")
+        # Every lookup of this pass fails too.
+        rig.fake.fail_next_call(check, 503, "backendError", times=6 if answer == "busy" else 1)
+        raise ServiceError(answer, "")  # type: ignore[arg-type]
 
     around(rig, monkeypatch, method, 1, land_unseen)
     # The song fails; for a playlist, the next song of the list finds it.
@@ -205,6 +206,7 @@ async def test_a_copy_that_landed_unseen_is_not_counted_twice(
 
     async def land_unseen(send: Callable[[], Awaitable[Any]]) -> Any:
         await send()
+        rig.fake.fail_next_call("playlistItems.list", 400, "somethingOdd")  # the lookup
         raise ServiceError("unknown", "an answer that could not be read")
 
     around(rig, monkeypatch, "add_to_playlist", 1, land_unseen)
@@ -302,6 +304,67 @@ async def test_a_deleted_playlist_fails_its_entries_only(rig: Rig) -> None:
     assert rig.on_youtube("More") == ["Two"]
 
 
+def not_found_yet(rig: Rig, patch: pytest.MonkeyPatch, method: str, times: int) -> list[str]:
+    """For a moment YouTube does not know the playlist it has just created."""
+    original, asked = getattr(rig.youtube, method), []
+
+    async def answer(*args: Any) -> Any:
+        asked.append(method)
+        if len(asked) <= times:
+            raise ServiceError("playlist_gone", "")
+        return await original(*args)
+
+    patch.setattr(rig.youtube, method, answer)
+    return asked
+
+
+async def test_a_new_playlist_may_not_be_found_for_a_moment(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig.library(playlists={"Mix": ["One", "Two"]})
+    sent = not_found_yet(rig, monkeypatch, "add_to_playlist", 2)
+    looked_up = not_found_yet(rig, monkeypatch, "count_in_playlist", 1)
+    assert await rig.runner.run_once() == "done"
+    assert (len(sent), len(looked_up)) == (4, 3)  # the first lookup used up a retry
+    assert rig.sleeps[:3] == [2, 4, 8]
+    assert rig.on_youtube("Mix") == ["One", "Two"]
+
+
+async def test_a_new_playlist_that_is_never_found_fails_the_entry_as_busy(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig.library(playlists={"Mix": ["One", "Two"]})
+    not_found_yet(rig, monkeypatch, "add_to_playlist", 1)
+    not_found_yet(rig, monkeypatch, "count_in_playlist", 6)
+    assert await rig.runner.run_once() == "done"
+    assert rig.sleeps[:5] == ALL_BUSY
+    assert [rig.write(t, "entry").error_kind for t in ("One", "Two")] == ["busy", None]
+    assert rig.on_youtube("Mix") == ["Two"]  # the list itself goes on
+
+
+async def test_a_new_playlist_found_by_its_reference_is_not_read_either(rig: Rig) -> None:
+    rig.library(playlists={"Mix": ["One"]})
+    rig.fake.lose_next_answer()  # of the creation
+    assert await rig.runner.run_once() == "done"
+    assert rig.reads_of(ITEMS) == 0
+    assert rig.on_youtube("Mix") == ["One"]
+
+
+async def test_after_its_first_entry_a_new_playlist_can_be_gone(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig.library(playlists={"Mix": ["One", "Two", "Three"]})
+
+    async def delete_it(send: Callable[[], Awaitable[Any]]) -> Any:
+        rig.fake.playlists.clear()
+        return await send()
+
+    around(rig, monkeypatch, "add_to_playlist", 2, delete_it)
+    assert await rig.runner.run_once() == "done"
+    assert 2 not in rig.sleeps
+    assert [rig.write(t, "entry").error_kind for t in ("Two", "Three")] == ["playlist_gone"] * 2
+
+
 async def test_position_is_never_beyond_the_end(rig: Rig) -> None:
     rig.library(playlists={"Mix": ["One", "Two", "Three", "Four"]})
     await rig.runner.run_once(max_songs=2)
@@ -336,9 +399,9 @@ async def test_contents_are_loaded_once_a_pass(rig: Rig) -> None:
     rig.library(playlists={"New": titles, "Old": titles})
     rig.append_to("Old", "Two")
     await rig.runner.run_once(max_songs=2)
-    assert rig.reads_of(ITEMS) == 2
+    assert rig.reads_of(ITEMS) == 1  # New was just created, so it is empty
     await rig.runner.run_once()
-    assert rig.reads_of(ITEMS) == 4
+    assert rig.reads_of(ITEMS) == 3
     assert rig.on_youtube("New") == titles
     assert rig.on_youtube("Old") == ["Two", "One", "Three", "Four"]
 
@@ -378,6 +441,37 @@ async def test_allowance_ends_in_the_middle_of_a_song(rig: Rig) -> None:
     assert (rig.writes_to(RATE), rig.writes_to(PLAYLISTS), rig.writes_to(ITEMS)) == (1, 1, 1)
     assert rig.write("One", "entry").done_on == date(2026, 12, 24)
     assert rig.handled_on("One") == date(2026, 12, 24)
+
+
+async def test_the_last_lookup_can_find_the_playlist_gone(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig.library(playlists={"Mix": ["One", "Two"]})
+    rig.append_to("Mix")
+    rig.fake.fail_next_call("playlistItems.insert", 503, "backendError", times=6)
+
+    async def delete_it(send: Callable[[], Awaitable[Any]]) -> Any:
+        rig.fake.playlists.clear()
+        return await send()
+
+    around(rig, monkeypatch, "count_in_playlist", 6, delete_it)  # one before each retry, and this
+    assert await rig.runner.run_once() == "done"
+    assert [rig.write(t, "entry").error_kind for t in ("One", "Two")] == ["playlist_gone"] * 2
+
+
+async def test_nothing_is_looked_up_after_the_last_write_of_the_day(rig: Rig) -> None:
+    rig.use(limits(writes=1))
+    rig.library(["One", "Two", "Three"])
+    assert await rig.runner.run_once() == "allowance"
+    assert len(rig.searches()) == 3  # searching ahead still happens
+    units = rig.fake.read_units
+    for _ in range(3):  # as after three wake-up calls
+        assert await rig.runner.run_once() == "allowance"
+    assert rig.fake.read_units == units
+    assert rig.write("Two", "like").attempts == 0
+    rig.next_day()
+    assert await rig.runner.run_once() == "allowance"
+    assert rig.liked() == ["One", "Two"]
 
 
 async def test_a_pause_is_seen_before_the_next_request(

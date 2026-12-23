@@ -47,18 +47,24 @@ class Runner:
     ) -> StopReason:
         """Move songs until something ends the pass.
 
-        The limits are for the 5-song test: stop with "done" after so many songs were moved, or
-        looked at.
+        The limits are for the 5-song test. `stop_after_moved` counts the songs that this pass
+        begins (something is sent, or found to be there already), whatever becomes of them:
+        after so many, only songs already begun are finished. `max_songs` counts the songs
+        looked at. Both end with "done".
         """
         reason, _ = await self._pass(stop_after_moved, max_songs)
         return reason
 
     async def _pass(
-        self, stop_after_moved: int | None = None, max_songs: int | None = None
+        self,
+        new_songs: int | None = None,
+        max_songs: int | None = None,
+        *,
+        is_test: bool = False,
     ) -> tuple[StopReason, ErrorKind | None]:
         """Why the pass ended, and the failure behind it if there is one."""
         try:
-            await Pass(self._context, self._searcher).run(stop_after_moved, max_songs)
+            await Pass(self._context, self._searcher).run(new_songs, max_songs, is_test=is_test)
         except PassEnded as end:
             log.info("the pass ended: %s", end.reason)
             return end.reason, end.kind
@@ -101,7 +107,7 @@ class Runner:
         # Taken before the pass: one that runs past midnight has a new allowance to use at once.
         reset = self._context.allowance.next_reset()
         if state == "testing":
-            reason, kind = await self._pass(TEST_SONGS, TEST_SONGS_LOOKED_AT)
+            reason, kind = await self._pass(TEST_SONGS, TEST_SONGS_LOOKED_AT, is_test=True)
         else:
             reason, kind = await self._pass()
         if reason == "allowance":
@@ -140,11 +146,12 @@ class Runner:
         self, seen: MigrationState, new: MigrationState, reason: ErrorKind | None
     ) -> None:
         """Change the state, unless somebody else did since it was read."""
+        values = {"state": new, "pause_reason": reason}
+        if new == "test_check":
+            values["test_goal"] = None  # the test is over; the next one counts from there
         with self._context.sessions.begin() as session:
             result = session.execute(
-                update(Migration)
-                .where(Migration.id == 1, Migration.state == seen)
-                .values(state=new, pause_reason=reason)
+                update(Migration).where(Migration.id == 1, Migration.state == seen).values(values)
             )
             changed = result.rowcount == 1  # type: ignore[attr-defined]
         if changed:

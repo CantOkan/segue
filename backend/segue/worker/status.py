@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from itertools import batched
 from typing import Literal
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from segue.errors import ErrorKind
@@ -55,6 +55,16 @@ def _from_writes(states: set[WriteState]) -> SongStatus:
     if not states.isdisjoint(UNFINISHED):
         return "waiting"
     return "failed" if "failed" in states else "moved"
+
+
+def begun_songs(session: Session) -> set[int]:
+    """The songs for which something was sent, or found to be there already."""
+    begun = session.scalars(
+        select(Write.track_id)
+        .where(or_(Write.state.in_(("done", "already_there")), Write.attempts > 0))
+        .distinct()
+    )
+    return {track_id for track_id in begun if track_id is not None}  # None: a new playlist
 
 
 _REASONS: dict[ErrorKind, str] = {

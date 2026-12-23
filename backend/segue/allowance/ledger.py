@@ -13,6 +13,10 @@ from segue.targets.base import Limits
 
 Bucket = Literal["searches", "units"]
 
+# This computer's clock can be ahead of YouTube's. A request sent before YouTube starts its new
+# day is refused, and that refusal would then count as the end of the whole new day.
+DAY_STARTS_AFTER_MIDNIGHT = timedelta(minutes=5)
+
 _SEARCHES_GONE = "Today's YouTube search allowance is used up. It starts again at {reset} UTC."
 _UNITS_GONE = (
     "Today's YouTube allowance for adding and reading songs is used up. "
@@ -24,7 +28,7 @@ class Allowance:
     """Counts what is sent to YouTube against its daily allowance.
 
     A request is charged before it is sent, so a crash can only over-count.
-    Days start at midnight in the limits' time zone.
+    Days start shortly after midnight in the limits' time zone.
     """
 
     def __init__(self, sessions: sessionmaker[Session], limits: Limits, clock: Clock) -> None:
@@ -95,10 +99,11 @@ class Allowance:
         return max(0, min(by_reserve, by_total) // limits.write_cost)
 
     def today(self) -> date:
-        return self._clock().astimezone(self._zone).date()
+        return (self._clock() - DAY_STARTS_AFTER_MIDNIGHT).astimezone(self._zone).date()
 
     def day_start(self, day: date) -> datetime:
-        return datetime.combine(day, time.min, tzinfo=self._zone).astimezone(UTC)
+        midnight = datetime.combine(day, time.min, tzinfo=self._zone)
+        return midnight.astimezone(UTC) + DAY_STARTS_AFTER_MIDNIGHT
 
     def next_reset(self) -> datetime:
         return self.day_start(self.today() + timedelta(days=1))

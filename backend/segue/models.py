@@ -86,6 +86,8 @@ class Migration(Base):
     state: Mapped[MigrationState] = mapped_column(String, default="choosing")
     pause_reason: Mapped[str | None] = mapped_column(String)
     test_passed: Mapped[bool] = mapped_column(default=False)
+    # While the 5-song test is on: how many songs may have been begun, ever, before it ends.
+    test_goal: Mapped[int | None] = mapped_column()
     first_lists: Mapped[list[int] | None] = mapped_column(JSON)
     country: Mapped[str | None] = mapped_column(String)
     started_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
