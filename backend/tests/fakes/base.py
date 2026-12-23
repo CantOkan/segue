@@ -58,12 +58,18 @@ class _Recorder:
             replayed = True
             return {"type": "http.request", "body": body, "more_body": False}
 
-        await self.app(scope, replay, send)
+        async def slow_send(message: Any) -> None:
+            if message["type"] == "http.response.start" and self.fake.reply_delay:
+                await asyncio.sleep(self.fake.reply_delay)  # the answer is on its way
+            await send(message)
+
+        await self.app(scope, replay, slow_send)
 
 
 class FakeService:
     def __init__(self) -> None:
         self.requests: list[Recorded] = []
+        self.reply_delay = 0.0  # seconds between handling a request and answering it
         self._errors: list[tuple[str | None, Response]] = []
         self._app = Starlette(routes=self.routes(), middleware=[Middleware(_Recorder, fake=self)])
 

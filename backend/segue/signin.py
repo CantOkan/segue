@@ -40,6 +40,8 @@ _MAX_WAITING = 20
 _REFRESH_MARGIN = 60  # seconds before expiry at which a new access token is fetched
 _DEFAULT_LIFETIME = 3600
 _NAMES = {"spotify": "Spotify", "youtube": "Google"}
+# What a service says when only signing in again will help.
+_REJECTED = ("invalid_grant", "invalid_client", "unauthorized_client")
 _FREE_STATES = ("choosing", "finished")  # a different account may sign in only then
 
 
@@ -117,10 +119,7 @@ class SignIns:
         self._http = http
         self._clock = clock
         self._waiting: OrderedDict[str, _Waiting] = OrderedDict()  # oldest first
-        self._refreshing: dict[str, asyncio.Lock] = {
-            "spotify": asyncio.Lock(),
-            "youtube": asyncio.Lock(),
-        }
+        self._refreshes: dict[str, asyncio.Task[str]] = {}
 
     # ---- addresses -------------------------------------------------------------------------
 
@@ -204,6 +203,10 @@ class SignIns:
         except SignInProblem as problem:
             log.warning("%s sign-in did not complete: %s", _NAMES[service], problem.code)
             raise
+        except Exception as unexpected:  # e.g. the database is locked; CancelledError passes
+            # Only the type is logged: the text can hold account details.
+            log.error("%s sign-in failed: %s", _NAMES[service], type(unexpected).__name__)
+            raise SignInProblem("failed") from None
         log.info("%s sign-in completed", _NAMES[service])
 
     async def _finish(
@@ -340,21 +343,60 @@ class SignIns:
     def _is_fresh(self, stored: _Stored) -> bool:
         return stored.expires_at - _REFRESH_MARGIN > self._clock().timestamp()
 
+    def _connected(self, service: Service) -> _Stored:
+        """The saved connection, or ServiceError "signed_out" (also if it cannot be opened)."""
+        signed_out = ServiceError("signed_out", f"Sign in to {_NAMES[service]} again.")
+        try:
+            stored = self._load(service)
+        except VaultError:
+            self._expire(service)  # only signing in again helps
+            raise signed_out from None
+        if stored is None or stored.status != "connected":
+            raise signed_out
+        return stored
+
+    def _expire(self, service: Service) -> None:
+        with self._sessions.begin() as session:
+            row = session.get(Connection, service)
+            if row is not None and row.status != "expired":
+                row.status = "expired"
+                row.updated_at = self._clock()
+        log.warning("%s needs a new sign-in", _NAMES[service])
+
     async def token(self, service: Service) -> str:
         """A working access token. Raises ServiceError "signed_out" or "busy"."""
-        stored = self._load(service)
-        if stored is None or stored.status != "connected":
-            raise ServiceError("signed_out", f"Sign in to {_NAMES[service]} again.")
+        stored = self._connected(service)
         if self._is_fresh(stored):
             return stored.access_token
-        async with self._refreshing[service]:
-            # Another caller may have refreshed while this one waited.
-            stored = self._load(service)
-            if stored is None or stored.status != "connected":
-                raise ServiceError("signed_out", f"Sign in to {_NAMES[service]} again.")
-            if self._is_fresh(stored):
-                return stored.access_token
-            return await self._refresh(service, stored)
+        # One refresh per service at a time, as its own task: if this caller is cancelled
+        # after the service replaced the refresh token, the new one is still saved.
+        task = self._refreshes.get(service)
+        if task is None:
+            task = asyncio.create_task(self._refresh_once(service))
+            self._refreshes[service] = task
+            task.add_done_callback(lambda done: self._refresh_ended(service, done))
+        return await asyncio.shield(task)
+
+    def _refresh_ended(self, service: Service, task: "asyncio.Task[str]") -> None:
+        if self._refreshes.get(service) is task:
+            del self._refreshes[service]
+        if not task.cancelled():
+            task.exception()  # looked at, so a caller that left cannot cause a warning
+
+    async def _refresh_once(self, service: Service) -> str:
+        stored = self._connected(service)
+        if self._is_fresh(stored):  # someone refreshed between the caller's check and now
+            return stored.access_token
+        return await self._refresh(service, stored)
+
+    async def aclose(self, timeout: float = 5) -> None:
+        """Let a running refresh finish (for a limited time) before the HTTP client closes."""
+        running = list(self._refreshes.values())
+        if not running:
+            return
+        _, stuck = await asyncio.wait(running, timeout=timeout)
+        for task in stuck:
+            task.cancel()
 
     async def _refresh(self, service: Service, stored: _Stored) -> str:
         data = {
@@ -371,7 +413,7 @@ class SignIns:
             raise busy from None
         if response.status_code == 429 or response.status_code >= 500:
             raise busy
-        if response.status_code == 400 and _oauth_error(response) == "invalid_grant":
+        if _oauth_error(response) in _REJECTED:
             self._update_if_unchanged(service, stored.refresh_token, self._mark_expired)
             log.warning("%s no longer accepts the saved sign-in", _NAMES[service])
             raise ServiceError("signed_out", f"Sign in to {_NAMES[service]} again.")

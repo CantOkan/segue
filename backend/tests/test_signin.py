@@ -614,3 +614,145 @@ def test_the_access_log_hides_callback_queries() -> None:
     assert "/api/connect/spotify/callback" in first
     assert "/api/connections" in records[1].getMessage()
     assert len([f for f in access.filters if type(f).__name__ == "_HideCallbackQuery"]) == 1
+
+
+# ---- fix round 1 ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"client_secret": "TOP-SECRET-VALUE"},
+        {"client_id": "abc", "client_secret": ["TOP-SECRET-VALUE"]},
+        {"client_id": {"TOP-SECRET-VALUE": 1}},
+        ["TOP-SECRET-VALUE"],
+    ],
+)
+async def test_invalid_requests_get_a_plain_422_without_their_input(rig: Rig, body: Any) -> None:
+    app = create_app(rig.settings, clock=rig.clock, http=rig.http)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8321"
+    ) as client:
+        response = await client.post("/api/connect/youtube", json=body)
+    app.state.sessions.kw["bind"].dispose()
+    assert response.status_code == 422
+    assert "TOP-SECRET-VALUE" not in response.text and "input" not in response.text
+    assert response.json() == {"detail": "Something in this request is missing or not valid."}
+
+
+async def test_cancelling_a_refresh_keeps_the_replacement_token(rig: Rig) -> None:
+    rig.spotify.rotate_refresh_tokens = True
+    await rig.sign_in("spotify")
+    rig.clock.advance(3600)
+    rig.spotify.reply_delay = 0.05
+    caller = asyncio.create_task(rig.sign_ins.token("spotify"))
+    await asyncio.sleep(0.03)  # Spotify has replaced the token; the answer is not back yet
+    caller.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await caller
+    rig.spotify.reply_delay = 0
+    await asyncio.sleep(0.1)
+    assert await rig.sign_ins.token("spotify") in rig.spotify.access_tokens
+    row = rig.connection("spotify")
+    assert row is not None and row.status == "connected"
+    grants = [r.form["grant_type"] for r in rig.spotify.requests_to("/api/token")]
+    assert grants == ["authorization_code", "refresh_token"]
+
+
+async def test_closing_waits_for_a_running_refresh(rig: Rig) -> None:
+    rig.spotify.rotate_refresh_tokens = True
+    await rig.sign_in("spotify")
+    rig.clock.advance(3600)
+    rig.spotify.reply_delay = 0.05
+    caller = asyncio.create_task(rig.sign_ins.token("spotify"))
+    await asyncio.sleep(0.03)
+    caller.cancel()
+    await rig.sign_ins.aclose(timeout=2)
+    rig.spotify.reply_delay = 0
+    assert await rig.sign_ins.token("spotify") in rig.spotify.access_tokens  # no refresh needed
+
+
+async def test_closing_gives_up_on_a_stuck_refresh(rig: Rig) -> None:
+    await rig.sign_in("spotify")
+    rig.clock.advance(3600)
+    rig.spotify.reply_delay = 5
+    caller = asyncio.create_task(rig.sign_ins.token("spotify"))
+    await asyncio.sleep(0.03)
+    await rig.sign_ins.aclose(timeout=0.05)
+    with pytest.raises(asyncio.CancelledError):
+        await caller
+
+
+async def test_a_database_failure_while_saving_is_a_failed_sign_in(
+    rig: Rig, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sqlalchemy.exc import OperationalError
+
+    def broken(*_args: Any, **_kwargs: Any) -> None:
+        raise OperationalError("INSERT ... VALUES (?)", ("Test Listener",), Exception("locked"))
+
+    monkeypatch.setattr(rig.sign_ins, "_save", broken)
+    caplog.set_level(logging.DEBUG)
+    assert await finish_problem(rig, "spotify") == "failed"
+    assert "OperationalError" in caplog.text
+    assert "Test Listener" not in caplog.text and SPOTIFY_CLIENT_ID not in caplog.text
+
+
+async def test_cancelling_finish_is_not_turned_into_a_problem(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def cancelled(*_args: Any, **_kwargs: Any) -> None:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(rig.sign_ins, "_exchange", cancelled)
+    callback = await rig.approve(rig.start("spotify"))
+    with pytest.raises(asyncio.CancelledError):
+        await rig.sign_ins.finish("spotify", callback["state"], callback["code"])
+
+
+def test_database_errors_hide_their_parameters(rig: Rig) -> None:
+    assert rig.sessions.kw["bind"].hide_parameters is True
+
+
+@pytest.mark.parametrize("error", ["invalid_client", "unauthorized_client"])
+async def test_a_refusal_that_only_signing_in_again_fixes_expires_the_connection(
+    rig: Rig, error: str
+) -> None:
+    await rig.sign_in("spotify")
+    rig.clock.advance(3600)
+    rig.spotify.fail_next(400, {"error": error}, path="/api/token")
+    with pytest.raises(ServiceError) as caught:
+        await rig.sign_ins.token("spotify")
+    assert caught.value.kind == "signed_out"
+    row = rig.connection("spotify")
+    assert row is not None and row.status == "expired"
+
+
+def break_the_seal(rig: Rig, service: Service) -> None:
+    with rig.sessions.begin() as session:
+        row = session.get(Connection, service)
+        assert row is not None
+        row.sealed = b"sealed with another key"
+
+
+async def test_unreadable_credentials_expire_the_connection(rig: Rig) -> None:
+    await rig.sign_in("youtube")
+    break_the_seal(rig, "youtube")
+    for _ in range(2):
+        with pytest.raises(ServiceError) as caught:
+            await rig.sign_ins.token("youtube")
+        assert caught.value.kind == "signed_out"
+    row = rig.connection("youtube")
+    assert row is not None and row.status == "expired"
+    assert rig.sign_ins.connections()[0]["status"] == "expired"
+
+
+async def test_sign_in_rules_still_apply_to_unreadable_credentials(rig: Rig) -> None:
+    await rig.sign_in("youtube")
+    break_the_seal(rig, "youtube")
+    rig.set_migration_state("running")
+    rig.youtube.channel = {"id": "UC-someone-else", "title": "Someone Else"}
+    assert await finish_problem(rig, "youtube") == "other_account"
+    rig.youtube.channel = {"id": "UC-test-channel", "title": "Test Channel"}
+    await rig.sign_in("youtube")
+    assert await rig.sign_ins.token("youtube") in rig.youtube.access_tokens

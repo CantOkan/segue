@@ -3,7 +3,9 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import httpx
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
 from segue.api import connect
 from segue.api.connect import hide_callback_queries
@@ -33,10 +35,12 @@ def create_app(
         try:
             yield
         finally:
+            await sign_ins.aclose()
             if own_http:
                 await client.aclose()
             sessions.kw["bind"].dispose()
 
+    sign_ins = SignIns(settings, sessions, vault, client, clock)
     app = FastAPI(title="Segue", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.settings = settings
     app.state.sessions = sessions
@@ -44,10 +48,17 @@ def create_app(
     app.state.clock = clock
     app.state.sleep = sleep
     app.state.http = client
-    app.state.sign_ins = SignIns(settings, sessions, vault, client, clock)
+    app.state.sign_ins = sign_ins
     app.add_middleware(Guard, port=settings.port)
 
     app.include_router(connect.router)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(_request: Request, _error: RequestValidationError) -> JSONResponse:
+        # FastAPI's default answer repeats the input it refused, which can be a client secret.
+        return JSONResponse(
+            {"detail": "Something in this request is missing or not valid."}, status_code=422
+        )
 
     @app.get("/api/health")
     def health() -> dict[str, bool]:

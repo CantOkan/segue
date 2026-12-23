@@ -38,7 +38,7 @@ def open_database(path: Path) -> sessionmaker[Session]:
     ensure_private_dir(path.parent)
     if not path.exists():
         os.close(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600))
-    engine = create_engine(f"sqlite:///{path}")
+    engine = create_engine(f"sqlite:///{path}", hide_parameters=True)
     event.listen(engine, "connect", _set_pragmas)
     _migrate(engine)
     factory = sessionmaker(engine, expire_on_commit=False)
