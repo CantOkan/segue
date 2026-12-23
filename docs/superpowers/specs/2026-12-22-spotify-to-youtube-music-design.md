@@ -23,7 +23,7 @@ Success looks like this:
 - Move liked songs and playlists.
 - Sign in with Google for both services: on Spotify's own login page, and on Google's consent screen.
 - List every failed track with its reason and a way to retry. A failed track never stops the job.
-- Collect matches that score below 0.80 for manual review.
+- Collect matches that score below 0.80 for manual review. For videos that are not on the artist's own channel, the owner raised this to 0.90 after the trial.
 - Survive restarts, network drops and used-up daily limits without duplicates or losses.
 - Give the user a downloadable copy of their Spotify library as soon as it has been read **(proposed)**.
 - Give the user a by-hand list for albums, podcasts, followed artists and anything the API cannot move **(proposed)**.
@@ -55,7 +55,7 @@ These would make the project a failure even if it technically worked:
 
 | Fact | Effect on the design |
 |---|---|
-| 100 searches a day, in their own allowance | About 100 new songs a day. This is what sets the length of the move. |
+| 100 searches a day, in their own allowance | About 95 new songs a day, because about 1 song in 20 needs a second search. This is what sets the length of the move. |
 | 10,000 units a day for everything else. A like, a new playlist and a playlist entry cost 50 each. Reading 50 items costs 1. | With 200 units kept for reads, 196 writes a day. |
 | Allowances reset at midnight Pacific Time | Show the reset in the user's local time. |
 | No way to save an album or podcast was found in the API | Goes on the by-hand list. |
@@ -101,7 +101,7 @@ The owner's choice of the official API leaves this question open.
 
 | Approach | Trade-off |
 |---|---|
-| **Official search (proposed)** | Follows YouTube's rules. 1,000 songs take about 10 days. |
+| **Official search (proposed)** | Follows YouTube's rules. 1,000 songs take about 11 days. |
 | Signed-out YouTube Music search | Fast, and worked in a test of 20 songs. It is undocumented, so it breaks YouTube's rules and could cost users their API access. |
 | Odesli link lookup | Ruled out. Its public API now returns `PUBLIC_API_ACCESS_DEPRECATED`. |
 
@@ -118,7 +118,7 @@ The owner's choice of the official API leaves this question open.
 2. **Read YouTube.** Load existing likes and playlists, so nothing is added twice.
 3. **Choose** what to move.
 4. **Test with 5 songs.** See below.
-5. **Each day:** search for up to 100 songs, score them, and write up to 196 likes and playlist entries. Then wait for the reset.
+5. **Each day:** make up to 100 searches, score the results, and write up to 196 likes and playlist entries. Then wait for the reset.
 6. **Final check.** Read Spotify once more and add anything new to the plan. Songs removed from Spotify in the meantime are ignored. When the plan is empty, read YouTube again and compare it with the saved library. If Spotify can no longer be read, skip that part and say so **(proposed)**.
 7. **Clean up.** Revoke the Google sign-in and delete stored tokens and YouTube data.
 
@@ -138,12 +138,12 @@ Liked songs go first, oldest to newest, then songs that are only in playlists. T
 
 | Library | Days |
 |---|---|
-| 300 songs, all liked, plus 200 playlist entries | 3 |
-| 1,000 songs, all liked | 10 |
-| 1,000 songs, all liked, plus 600 playlist entries | 10 |
+| 300 songs, all liked, plus 200 playlist entries | 4 |
+| 1,000 songs, all liked | 11 |
+| 1,000 songs, all liked, plus 600 playlist entries | 11 |
 | 1,000 songs, all liked, plus 1,500 playlist entries | 13 |
 
-These are upper estimates. One search returns up to 50 videos, and every result is compared with all unmatched songs, so a single search can settle several.
+These estimates assume a second search for 1 song in 20, as in the trial. Two things can move them. One search returns up to 50 videos, and every result is compared with all unmatched songs, so a single search can settle several. YouTube also refuses some searches for a moment, and each refused attempt is counted as used.
 
 If the day's writes run out first, the app keeps searching for songs further down the plan until the day's searches are used too. Without this, songs in many playlists would waste searches and add a day.
 
@@ -159,17 +159,23 @@ The app must run at some point each day. If it was closed when the allowance res
 
 Each unique Spotify track is matched once and reused across lists. Songs are searched in the order they will be written.
 
-**Search:** cleaned title plus first artist, restricted to videos in the Music category, 50 results. One extra unit then fetches durations and regional availability for those 50.
+**Search, artist first:** the first search is the cleaned title, the first artist and the phrase "Provided to YouTube by" in quotes. YouTube puts that phrase in the description of every song it publishes for an artist, so the results are almost only official uploads. If nothing is accepted, a second search uses the title and artist alone, and the best results of both go to review if there is still no match. Both are restricted to videos in the Music category, 50 results.
+
+An artist's own song list cannot be read: YouTube answers "not found" for the upload lists of Topic channels.
+
+One extra unit per search fetches durations, regional availability and descriptions for those 50.
 
 **Cleaning:** remove "feat.", remaster notes, "Official Video", "Lyrics" and similar from both sides. Remove the artist's name from the video title.
 
-**Score:** title 0.45, artist 0.35, duration 0.20, as in the original specification. YouTube search has no artist field, so the artist is compared with the channel name (without "- Topic", "VEVO" or "Official") and with names in the video title.
+**Score:** title 0.45, artist 0.35, duration 0.20, as in the original specification. YouTube search has no artist field, so the artist is compared with the channel name (without "- Topic", "VEVO" or "Official") and with names in the video title. On Topic channels, the description lists the artists, and only those names count.
 
 **Ties:** among results scoring 0.80 or higher, only those within 0.10 of the best of them compete. Of those, prefer "Artist - Topic" channels, then the artist's official channel, then others; then the higher score. Topic channels carry the album version of a song, but a clearly better match from another channel still wins.
 
 | Result | What happens |
 |---|---|
-| 0.80 or higher | Accepted |
+| 0.80 or higher, on a Topic channel or the artist's own channel | Accepted |
+| 0.90 or higher, on any other channel | Accepted |
+| 0.80 to 0.90, on any other channel | Goes to review |
 | Below 0.80 | Goes to review with the top 5 results |
 | Karaoke, live, remix, cover, sped-up or similar wording on one side only, or a different part number ("Interlude I" and "Interlude II") | Goes to review, whatever the score |
 | No results | Goes to review with a field to paste a YouTube link |
@@ -177,7 +183,7 @@ Each unique Spotify track is matched once and reused across lists. Songs are sea
 
 Review never blocks the move. The user can do it at any point or leave it all to the end.
 
-The earlier 20-song test used YouTube Music's own search, which returns clean song data. Official results are messier, so the 0.80 cut-off has to be proven again (section 11).
+The earlier 20-song test used YouTube Music's own search, which returns clean song data. Official results are messier. The trial (section 11) led to the artist-first search, the artist names from descriptions and the 0.90 cut-off for other channels.
 
 ## 7. Failures and recovery
 
@@ -206,7 +212,7 @@ Allowance is recorded before each call, so a crash can only over-count usage.
 
 If a YouTube playlist has the same name, the user chooses per playlist: "Add missing songs to it" (the default, from the original specification) or "Make a new playlist". Two Spotify playlists with the same name are never merged. Only the first can use the existing one, and the other gets a new playlist.
 
-Songs that appear twice in a Spotify playlist are kept twice in a new playlist if YouTube accepts it. YouTube documents a `videoAlreadyInPlaylist` error, so the trial checks this. If the repeat is refused, the final report counts it as already there.
+Songs that appear twice in a Spotify playlist are kept twice in a new playlist if YouTube accepts it. YouTube accepted a repeat in the trial, but it also documents a `videoAlreadyInPlaylist` error. If a repeat is refused, the final report counts it as already there.
 
 ## 8. Architecture
 
@@ -404,6 +410,8 @@ These checks use throwaway code and the owner's own keys. They run in this order
 | Allowance costs match the documentation | Usage in Google Cloud agrees with the app's count | Correct the numbers |
 
 The 8-day check runs in the background and does not hold up the build.
+
+Results are in [trial-results.md](../../trial-results.md). The first four checks were run on 2026-12-23. After the search check, the owner approved the changes in section 6 and the start of the build.
 
 ## 12. Testing
 

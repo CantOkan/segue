@@ -15,7 +15,8 @@
 - YouTube limits: 100 searches a day; 10,000 units a day for everything else; a write costs 50 and a read 1; 200 units are reserved for reads, leaving 196 writes a day. Days start at midnight `America/Los_Angeles`.
 - These numbers live only in `targets/youtube.py`. The frontend gets them from `/api/limits`.
 - Official YouTube Data API only. No `ytmusicapi`, no scraping, no second Google project.
-- Score weights: title 0.45, artist 0.35, duration 0.20. Accept at 0.80 or higher.
+- Score weights: title 0.45, artist 0.35, duration 0.20. Accept at 0.80 or higher on a Topic channel or the artist's own channel, and at 0.90 or higher on any other channel.
+- Each song gets one artist-first search. A second, plain search follows only when nothing was accepted. Estimates assume a second search for every 20th song.
 - The app is always opened at `http://127.0.0.1:8321`. Never use `localhost` in a redirect address.
 - Redirect addresses: `http://127.0.0.1:8321/api/connect/spotify/callback` and `http://127.0.0.1:8321/api/connect/youtube/callback`.
 - Scopes: Google `https://www.googleapis.com/auth/youtube`; Spotify `user-library-read playlist-read-private playlist-read-collaborative user-follow-read`.
@@ -66,7 +67,7 @@ segue/
 
 # Part 1: Prove it works
 
-Tasks 1 and 3 need the owner's own accounts. **Stop and report after each.** Do not start Part 2 until both have passed.
+Tasks 1 and 3 need the owner's own accounts. **Stop and report after each.** Do not start Part 2 until both have passed. (On 2026-12-23 the owner approved starting Part 2 with the two extra matching rules. A check on unseen songs follows; more than one wrong match stops the work.)
 
 ### Task 1: Repository and the write trial
 
@@ -237,7 +238,9 @@ These rules pass every case above in a prototype:
 - Title score: the better of `token_sort_ratio` on cleaned titles and on folded originals, with rapidfuzz's `default_process`.
 - Artist score: the best over all artists of the ratio to the channel name (without "- Topic", "VEVO", "Official"; also compared with spaces removed), or 1.0 if the artist's name is a whole phrase in the video title.
 - Duration score: 1.0 up to 3 seconds apart, falling evenly to 0.0 at 15 seconds.
-- `decide`: accept a video at 0.80 or higher with `version_differs` false. Only videos within `CHANNEL_PREFERENCE_MARGIN` (0.10) of the best of those compete: take the lowest `channel_rank`, then the highest score.
+- On a Topic channel, `Video.credits` (the artists in the description, from `credits_from_description`) decide the artist score and the channel rank; the title and channel name do not. "Release - Topic" with a matching credit has rank 0.
+- `decide`: accept a video at 0.80 or higher, or 0.90 (`ACCEPT_OTHER_CHANNEL`) for rank 2, with `version_differs` false. Only videos within `CHANNEL_PREFERENCE_MARGIN` (0.10) of the best of those compete: take the lowest `channel_rank`, then the highest score.
+- `artist_search_query`: `search_query` plus `"Provided to YouTube by"`, quotes included.
 - `search_query`: the title with bracketed noise and remaster notes removed, plus the first artist. Keep the original letters, including accents.
 
 - [ ] **Step 5: Run again**
@@ -330,7 +333,7 @@ Tables, in `models.py`:
 | `Track` | `id`, `spotify_id` unique, `title`, `artists` JSON, `album`, `duration_ms`, `handled_on` date null |
 | `SourceList` | `id`, `kind` liked/playlist, `spotify_id` unique, `name`, `description`, `movable` yes/made_by_spotify/made_by_other, `selected`, `mode` new/append, `target_id` null, `ref_code` |
 | `Entry` | `id`, `list_id`, `position`, `track_id`, `occurrence`, `added_at`; unique (`list_id`, `position`) |
-| `Match` | `track_id` PK, `state` waiting/matched/review/skipped/failed, `video_id`, `score`, `decided_by` app/user, `error_kind`, `checked_at` |
+| `Match` | `track_id` PK, `state` waiting/matched/review/skipped/failed, `searches_done` 0/1/2, `video_id`, `score`, `decided_by` app/user, `error_kind`, `checked_at` |
 | `Candidate` | PK (`track_id`, `rank`), `video_id`, `title`, `channel`, `duration_s`, `score`, `fetched_at` |
 | `ByHandItem` | `id`, `key` unique, `kind` album/podcast/artist/playlist/song/episode, `name`, `detail`, `url`, `done` |
 | `Write` | `id`, `key` unique, `kind` playlist/like/entry, `track_id`, `list_id`, `entry_id`, `state` waiting/sending/done/failed/already_there, `attempts`, `error_kind`, `done_on` |
@@ -493,7 +496,8 @@ def export_csv(sessions) -> str                         # list, position, title,
 async def test_likes_are_stored_oldest_first(): ...
 async def test_reads_every_page(): ...                  # 120 likes at limit 50; a 230-song playlist at limit 100
 async def test_playlist_songs_come_from_item_field(): ...
-async def test_null_item_is_skipped_and_reported(): ... # progress reports "1 entry in Road trip is no longer on Spotify"
+async def test_null_item_goes_to_by_hand(): ...         # kind "song", detail names the playlist; progress reports "1 entry in Road trip is no longer on Spotify"
+async def test_unmovable_playlists_go_to_by_hand(): ... # one item each, kind "playlist"
 async def test_local_files_and_episodes_go_to_by_hand(): ...
 async def test_playlist_ownership(): ...                # own -> yes; owner "spotify" -> made_by_spotify; else made_by_other
 async def test_other_peoples_playlists_are_not_opened(): ...
@@ -517,7 +521,7 @@ def test_csv_keeps_turkish_characters_and_neutralises_formulas(): ...   # a titl
 - [ ] **Step 4: Implement.**
   - Paths: `/me`, `/me/tracks` (song in `track`, limit 50), `/me/playlists` (limit 50), `/playlists/{id}/items` (song in `item`, limit 100), `/me/albums`, `/me/shows`, `/me/following?type=artist`.
   - Entries match across reads on list, track and `occurrence`.
-  - Endpoints: `POST /api/library/read` starts a read. `GET /api/library` returns lists with counts and `movable`. `GET /api/library/export?format=json|csv` downloads the copy.
+  - Endpoints: `POST /api/library/read` starts a read. `GET /api/library` returns lists with counts and `movable`, and `reading: str | null` with the latest progress message while a read runs. `GET /api/library/export?format=json|csv` downloads the copy.
 - [ ] **Step 5: Run again.** Expected: PASS.
 - [ ] **Step 6: Commit.** `git commit -m "feat: read and export the Spotify library"`
 
@@ -549,7 +553,7 @@ class Target(Protocol):
     async def create_playlist(self, title: str, description: str) -> str      # private
     async def add_to_playlist(self, playlist_id: str, video_id: str, position: int | None) -> None
 YOUTUBE_LIMITS = Limits(100, 10_000, 200, 50, 1, "America/Los_Angeles", 5_000)
-class YouTube(Target):  def __init__(self, settings, signins, allowance, http, country: str)
+class YouTube(Target):  def __init__(self, settings, signins, allowance, http, country: str | None = None)
 def video_id_from_link(text: str) -> str | None
 def playlist_title(name: str) -> str
 ```
@@ -557,8 +561,9 @@ def playlist_title(name: str) -> str
 - [ ] **Step 1: Write the failing tests**
 
 ```python
-async def test_search_request(): ...      # type=video, videoCategoryId=10, maxResults=50, regionCode=country; HTML entities decoded
-async def test_search_costs_one_search_and_one_read(): ...       # durations come from one videos.list call
+async def test_search_request(): ...      # type=video, videoCategoryId=10, maxResults=50, regionCode=country (left out when unset); HTML entities decoded
+async def test_search_costs_one_search_and_one_read(): ...       # durations and credits come from one videos.list call
+async def test_topic_videos_carry_credits(): ...                 # from the description; empty for ordinary uploads
 async def test_blocked_videos_are_dropped(): ...                 # regionRestriction blocked or not allowed; private
 async def test_charges_before_sending(): ...                     # the row is committed even when the request fails
 async def test_likes_and_playlists_read_every_page(): ...
@@ -614,10 +619,10 @@ def sync_writes(session) -> int                         # creates missing Write 
 `lib(songs, entries, lists)` gives each song one write, spreads `entries` over songs in turn, and adds one write to each of the first `lists` songs.
 
 ```python
-@pytest.mark.parametrize("library,days", [((300, 200, 5), 3), ((1000, 0, 0), 10), ((1000, 600, 10), 10), ((1000, 1500, 15), 13)])
+@pytest.mark.parametrize("library,days", [((300, 200, 5), 4), ((1000, 0, 0), 11), ((1000, 600, 10), 11), ((1000, 1500, 15), 13)])
 def test_estimate_matches_spec(library, days): assert estimate(lib(*library), YT, 100, 196).days == days
-def test_boards():             # 1,000 likes -> ten boards of 100, limited_by "searches"; 1,500 entries -> limited_by "writes"
-def test_partly_used_day():    # 250 likes with 40 searches left -> board sizes 40, 100, 100, 10
+def test_boards():             # 1,000 likes -> 96, 95, 95, 95, 96, 95, 95, 95, 96, 95, 47, limited_by "searches"; 1,500 entries -> limited_by "writes"
+def test_partly_used_day():    # 250 likes with 40 searches left -> board sizes 39, 95, 95, 21
 def test_empty_library():      # days == 0
 def test_order_is_likes_oldest_first_then_playlist_only_songs(): ...
 def test_chosen_playlists_go_first(): ...
@@ -628,7 +633,7 @@ def test_append_list_has_no_playlist_write(): ...
 
 - [ ] **Step 2: Run.** Expected: FAIL.
 - [ ] **Step 3: Implement.** `estimate` repeats this for each day until every song is finished:
-  1. Take songs in order. Search for a song if it has no match and searches are left; otherwise the day ends.
+  1. Take songs in order. A song without a match needs one search, and every 20th such song (`SECOND_SEARCH_EVERY = 20`, from the trial) needs two. If searches run out before the song has all it needs, the day ends, and the rest is spent on the next day.
   2. Use up writes for that song. If some remain when writes run out, the day's writing ends. A song joins the board of the day its last write is made.
   3. Spend leftover searches on the next songs without a match.
   4. Reset both allowances.
@@ -657,6 +662,7 @@ class Events:  def publish(self, event: dict) -> None; def subscribe(self) -> As
 StopReason = Literal["done", "allowance", "signed_out", "repeated_failures", "paused"]
 class Runner:
     def __init__(self, sessions, target: Target, allowance: Allowance, clock, sleep, events)
+    # Task 12 adds a keyword parameter: source: Source | None = None
     async def run_once(self, stop_after_moved: int | None = None, max_songs: int | None = None) -> StopReason
     async def run_forever(self) -> None
     def wake(self) -> None
@@ -669,6 +675,8 @@ async def test_moves_a_small_library(): ...             # 3 likes, 1 playlist of
 async def test_song_already_liked_uses_no_write(): ...
 async def test_append_adds_only_missing_songs_at_the_end(): ...
 async def test_late_song_goes_to_its_place_in_new_playlist(): ...   # approve song 2 of 3 last -> order 1, 2, 3
+async def test_second_search_only_when_first_finds_nothing(): ...    # first query has the quoted phrase, second is plain
+async def test_allowance_ends_between_the_two_searches(): ...       # next day sends only the second; review shows the best 5 of both
 async def test_one_search_can_settle_several_songs(): ...
 async def test_searches_ahead_when_writes_run_out(): ...            # 100 searches used on day one, writes stop at 196
 async def test_review_does_not_block(): ...                         # song 1 in review, songs 2 and 3 moved
@@ -676,10 +684,11 @@ async def test_retries_then_fails_and_carries_on(): ...             # sleeps [2,
 async def test_failed_playlist_entry_keeps_the_like(): ...          # retry sends only the entry
 async def test_playlist_full_fails_the_rest_of_that_list(): ...
 async def test_ten_equal_failures_in_a_row_pause(): ...             # 9 failures and a success do not
+async def test_searches_are_a_second_apart(): ...                   # also while searching ahead
 async def test_early_quota_error_waits(): ...                       # "allowance"; nothing marked failed
 async def test_signed_out_pauses_with_write_still_waiting(): ...
 async def test_two_songs_with_the_same_video(): ...                 # one like sent; second already_there; both "moved"
-async def test_refused_repeat_counts_as_already_there(): ...
+async def test_refused_repeat_counts_as_already_there(): ...        # error_kind "already_there"; one found beforehand has none
 async def test_wakes_after_sleeping_through_reset(): ...            # clock jumps 3 days during a 60 s sleep -> next pass runs
 async def test_run_forever_stops_when_paused_and_resumes_on_wake(): ...
 def test_failure_text():
@@ -690,6 +699,7 @@ def test_failure_text():
 
 - [ ] **Step 2: Run.** `uv run pytest tests/worker -v`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
+  - Matching: search with `artist_search_query`, save the best 5 as candidates and set `searches_done` to 1. If nothing is accepted, search with `search_query` and set it to 2. Nothing from the first search can be accepted later, so the second decision looks at the new videos only, and review shows the best 5 of both. Wait at least 1 second between searches, because YouTube refused some in quick succession.
   - For each song in order: match, then create any missing playlist, like, and add entries. Commit `sending` before each call and the result after it.
   - The position in a new playlist is the number of finished entries before it. In an existing playlist, send none.
   - Load existing likes and the contents of existing playlists once per run and keep them up to date in memory.
