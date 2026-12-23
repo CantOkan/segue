@@ -57,6 +57,7 @@ def estimate(
     """
     if limits.searches_per_day <= 0 or limits.writes_per_day <= 0:
         raise ValueError("a full day allows no searches or no writes, so the move would never end")
+    searches_left, writes_left = max(searches_left, 0), max(writes_left, 0)
     search_left = _searches_needed(songs)
     write_left = [song.writes for song in songs]
     searching = 0  # the first song that still needs a search

@@ -107,6 +107,8 @@ def song_costs(session: Session) -> list[SongCost]:
             writes[track_id] = writes.get(track_id, 0) + 1
             if kind == "entry" and list_id is not None:
                 lists_of.setdefault(track_id, set()).add(list_id)
+    # Songs only in lists that are no longer selected are not in song_order, so they are left out:
+    # the worker goes by song_order and never sends their waiting writes.
     ordered = [t for t in song_order(session) if t in writes and t not in blocked]
     first_in: dict[int, int] = {}
     for track_id in ordered:

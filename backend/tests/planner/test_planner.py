@@ -1,13 +1,13 @@
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from segue.db import open_database
 from segue.models import Entry, Match, Migration, SourceList, Track, Write
-from segue.planner.estimate import SongCost, estimate
+from segue.planner.estimate import Estimate, SongCost, estimate
 from segue.planner.order import song_order
 from segue.planner.writes import song_costs, sync_writes
 from segue.targets.base import Limits
@@ -23,8 +23,8 @@ def lib(songs: int, entries: int, lists: int) -> list[SongCost]:
     return [SongCost(number, True, count) for number, count in enumerate(writes)]
 
 
-def sizes(result: object) -> list[int]:
-    return [len(board) for board in result.boards]  # type: ignore[attr-defined]
+def sizes(result: Estimate) -> list[int]:
+    return [len(board) for board in result.boards]
 
 
 @pytest.mark.parametrize(
@@ -85,6 +85,21 @@ def test_a_day_with_no_searches_left_is_an_empty_board() -> None:
 def test_a_song_with_more_writes_than_a_day_is_spread() -> None:
     result = estimate([SongCost(1, False, 400)], YT, 100, 196)
     assert sizes(result) == [0, 0, 1]
+
+
+def test_negative_allowances_count_as_zero() -> None:
+    songs = lib(10, 0, 0)
+    assert estimate(songs, YT, -5, 196) == estimate(songs, YT, 0, 196)
+    assert estimate(songs, YT, 100, -5) == estimate(songs, YT, 100, 0)
+    assert sizes(estimate(songs, YT, 100, -5)) == [0, 10]
+
+
+def test_the_last_song_may_use_the_last_write_of_the_day() -> None:
+    songs = [SongCost(n, False, 1) for n in range(195)] + [SongCost(195, False, 1)]
+    result = estimate(songs, YT, 100, 196)
+    assert result.days == 1
+    assert sizes(result) == [196]
+    assert estimate(songs + [SongCost(196, False, 1)], YT, 100, 196).days == 2
 
 
 def test_a_day_that_allows_nothing_is_refused() -> None:
@@ -232,31 +247,147 @@ def test_append_list_has_no_playlist_write(session: Session, tracks: list[int]) 
     assert not any(key.startswith("playlist:") for key in keys(session))
 
 
+def entry_ids(session: Session, source: SourceList) -> list[int]:
+    return list(
+        session.scalars(select(Entry.id).where(Entry.list_id == source.id).order_by(Entry.position))
+    )
+
+
+def set_state(session: Session, key: str, state: str) -> None:
+    session.scalars(select(Write).where(Write.key == key)).one().state = state  # type: ignore[assignment]
+    session.flush()
+
+
 def test_sync_drops_unneeded_waiting_writes_only(session: Session, tracks: list[int]) -> None:
     t = tracks
-    one = make_list(session, "one", [t[0], t[1]])
-    two = make_list(session, "two", [t[2]])
-    sync_writes(session)
-    sending = session.scalars(select(Write).where(Write.list_id == one.id, Write.kind == "entry"))
-    kept = sending.first()
-    assert kept is not None
-    kept.state = "sending"
-    one.selected = False
-    two.mode = "append"
+    keep = make_list(session, "keep", [t[0], t[1]])
+    gone = make_list(session, "gone", [t[2], t[3], t[4], t[5], t[6]])
+    sent = make_list(session, "sent", [t[0]])
+    done = make_list(session, "done", [t[1]])
+    waits = make_list(session, "waits", [t[2]])
+    assert sync_writes(session) == 3 + 6 + 2 + 2 + 2
+    keep_e = entry_ids(session, keep)
+    gone_e = entry_ids(session, gone)
+    sent_e, done_e, waits_e = (entry_ids(session, x) for x in (sent, done, waits))
+    # gone: one row in each state, the 5th entry stays waiting
+    for entry, state in zip(gone_e, ["sending", "done", "failed", "already_there"], strict=False):
+        set_state(session, f"entry:{entry}", state)
+    set_state(session, f"playlist:{sent.id}", "sending")
+    set_state(session, f"playlist:{done.id}", "done")
+    gone.selected = False
+    for source in (sent, done, waits):
+        source.mode = "append"
     session.flush()
-    sync_writes(session)
-    left = session.scalars(select(Write)).all()
-    assert {w.key for w in left} == {kept.key, f"entry:{kept.entry_id}"} | {
-        w.key for w in left if w.list_id == two.id and w.kind == "entry"
+
+    assert sync_writes(session) == 0
+
+    assert keys(session) == {
+        f"playlist:{keep.id}",
+        f"entry:{keep_e[0]}",
+        f"entry:{keep_e[1]}",
+        # the unselected list: only the rows that are not waiting stay
+        f"entry:{gone_e[0]}",
+        f"entry:{gone_e[1]}",
+        f"entry:{gone_e[2]}",
+        f"entry:{gone_e[3]}",
+        # lists changed to append: entries stay, the playlist row stays unless it is waiting
+        f"entry:{sent_e[0]}",
+        f"entry:{done_e[0]}",
+        f"entry:{waits_e[0]}",
+        f"playlist:{sent.id}",
+        f"playlist:{done.id}",
     }
-    assert not any(w.kind == "playlist" for w in left)
-    assert [w.state for w in left if w.key == kept.key] == ["sending"]
+    states = {w.key: w.state for w in session.scalars(select(Write))}
+    assert states[f"entry:{gone_e[0]}"] == "sending"
+    assert states[f"entry:{gone_e[3]}"] == "already_there"
+    assert states[f"playlist:{done.id}"] == "done"
+
+
+def test_costs_leave_out_songs_only_in_an_unselected_list(
+    session: Session, tracks: list[int]
+) -> None:
+    t = tracks
+    make_list(session, "liked", [t[0]], kind="liked")
+    off = make_list(session, "off", [t[1]])
+    sync_writes(session)
+    off.selected = False
+    session.flush()
+    # its waiting rows still exist, but the worker goes by song_order and never sends them
+    assert session.scalars(select(Write).where(Write.list_id == off.id)).first() is not None
+    assert [c.track_id for c in song_costs(session)] == [t[0]]
+
+
+def test_a_liked_song_in_a_new_playlist_costs_three(session: Session, tracks: list[int]) -> None:
+    t = tracks
+    make_list(session, "liked", [t[0]], kind="liked")
+    make_list(session, "mix", [t[0], t[1]])
+    sync_writes(session)
+    assert [(c.track_id, c.writes) for c in song_costs(session)] == [(t[0], 3), (t[1], 1)]
+
+
+def test_a_song_twice_in_one_playlist_costs_each_entry(session: Session, tracks: list[int]) -> None:
+    t = tracks
+    make_list(session, "mix", [t[0], t[1], t[0]])
+    sync_writes(session)
+    assert [(c.track_id, c.writes) for c in song_costs(session)] == [(t[0], 3), (t[1], 1)]
+
+
+def count_statements(sessions: sessionmaker[Session], work: Callable[[Session], object]) -> int:
+    engine = sessions.kw["bind"]
+    seen: list[str] = []
+
+    def record(*args: object) -> None:
+        seen.append("statement")
+
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        with sessions.begin() as opened:
+            work(opened)
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+    return len(seen)
+
+
+def fill(sessions: sessionmaker[Session], songs: int) -> None:
+    with sessions.begin() as session:
+        rows = [
+            Track(spotify_id=f"x{n}", title=f"S{n}", artists=["A"], album="B", duration_ms=1)
+            for n in range(songs)
+        ]
+        session.add_all(rows)
+        session.flush()
+        ids = [row.id for row in rows]
+        make_list(session, "liked", ids, kind="liked")
+        make_list(session, "mix", ids[: songs // 2])
+        make_list(session, "more", ids[songs // 2 :])
+        sync_writes(session)
+        session.add_all(Match(track_id=i, state="matched") for i in ids[::3])
+
+
+@pytest.mark.parametrize("which", ["order", "sync", "costs"])
+def test_statement_count_does_not_grow_with_the_library(tmp_path: Path, which: str) -> None:
+    def work(session: Session) -> object:
+        if which == "order":
+            return song_order(session)
+        if which == "sync":
+            return sync_writes(session)
+        return song_costs(session)
+
+    counts = []
+    for songs in (6, 1200):
+        made = open_database(tmp_path / f"{which}-{songs}.db")
+        try:
+            fill(made, songs)
+            counts.append(count_statements(made, work))
+        finally:
+            made.kw["bind"].dispose()
+    assert counts[0] == counts[1]
 
 
 def test_costs_follow_the_order_and_skip_what_is_done(session: Session, tracks: list[int]) -> None:
     t = tracks
     make_list(session, "liked", [t[0], t[1], t[2], t[3]], kind="liked")
-    mix = make_list(session, "mix", [t[1], t[4]])
+    make_list(session, "mix", [t[1], t[4]])
     sync_writes(session)
     session.add(Match(track_id=t[0], state="matched", searches_done=1, video_id="v"))
     session.add(Match(track_id=t[2], state="review"))
@@ -272,7 +403,6 @@ def test_costs_follow_the_order_and_skip_what_is_done(session: Session, tracks: 
         (t[3], True, 1),
         (t[4], True, 1),
     ]
-    assert mix.id
 
 
 def test_failed_writes_do_not_count_and_sending_writes_do(
@@ -291,10 +421,9 @@ def test_playlist_creation_goes_to_first_song_with_an_unfinished_entry(
     session: Session, tracks: list[int]
 ) -> None:
     t = tracks
-    mix = make_list(session, "mix", [t[0], t[1], t[2]])
+    make_list(session, "mix", [t[0], t[1], t[2]])
     sync_writes(session)
     session.add(Match(track_id=t[0], state="skipped"))
     session.flush()
     costs = song_costs(session)
     assert [(c.track_id, c.writes) for c in costs] == [(t[1], 2), (t[2], 1)]
-    assert mix.id
