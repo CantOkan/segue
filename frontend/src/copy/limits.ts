@@ -7,16 +7,22 @@ import { count, list, number } from "./words";
 const DONE_ALREADY = "Everything you chose is already done.";
 const ONE_DAY = "This will take one day.";
 
-const searchLimit = (searches: number) =>
-  `YouTube lets each person search ${number(searches)} times a day, and some songs need two searches`;
+const searchLimit = (searches: number) => {
+  const often = searches === 1 ? "once" : `${number(searches)} times`;
+  return `YouTube lets each person search ${often} a day, and some songs need two searches`;
+};
+
+const additions = (writes: number) =>
+  writes === 1 ? "1 like or playlist addition" : `${number(writes)} likes and playlist additions`;
 
 const writeLimit = (writes: number) =>
-  `YouTube allows about ${number(writes)} likes and playlist additions a day, and songs in several playlists need more than one.`;
+  `YouTube allows about ${additions(writes)} a day, and songs in several playlists need more than one.`;
 
 export function length(days: number, searches: number, songsPerDay: number): string {
   if (days === 0) return DONE_ALREADY;
   if (days === 1) return ONE_DAY;
-  return `This will take about ${number(days)} days. ${searchLimit(searches)}, so about ${count(songsPerDay, "song")} move each day.`;
+  const songs = count(songsPerDay, "song moves", "songs move");
+  return `This will take about ${number(days)} days. ${searchLimit(searches)}, so about ${songs} each day.`;
 }
 
 /** For a move of many playlist entries, where `limited_by` is "writes". */
@@ -39,7 +45,7 @@ export function whyLimit(
 }
 
 export function dailyWrites(writes: number): string {
-  return `YouTube also allows about ${number(writes)} likes and playlist additions a day.`;
+  return `YouTube also allows about ${additions(writes)} a day.`;
 }
 
 export function waiting(next: Date, songs: number, timeZone?: string): string {

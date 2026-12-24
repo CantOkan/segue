@@ -15,6 +15,16 @@ describe("length of the move", () => {
     expect(copy.lengthByWrites(1, 196)).toBe("This will take one day.");
   });
 
+  test("a limit of 1", () => {
+    expect(copy.length(3, 1, 1)).toBe(
+      "This will take about 3 days. YouTube lets each person search once a day, and some songs need two searches, so about 1 song moves each day.",
+    );
+    expect(copy.lengthByWrites(3, 1)).toBe(
+      "This will take about 3 days. YouTube allows about 1 like or playlist addition a day, and songs in several playlists need more than one.",
+    );
+    expect(copy.dailyWrites(1)).toBe("YouTube also allows about 1 like or playlist addition a day.");
+  });
+
   test("nothing left", () => {
     expect(copy.length(0, 100, 84)).toBe("Everything you chose is already done.");
     expect(copy.lengthByWrites(0, 196)).toBe("Everything you chose is already done.");
