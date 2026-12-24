@@ -1,20 +1,20 @@
 import { useCallback, useEffect, useRef } from "react";
-import type { Board as BoardOfSongs } from "../api/client";
 import { daysAfter } from "../copy/shelf";
 import { SpotifyLogo } from "../ui/SpotifyLogo";
 import { Board } from "./Board";
+import type { Day } from "./days";
 import { nearestTo, onShelf, scaleOf } from "./drawing";
 import { PhoneBoard } from "./PhoneBoard";
 import { useIsPhone } from "./useIsPhone";
 import "./shelf.css";
 
 /** The songs of a move as records: a board for each day, and on it a spine for each song. */
-export function Shelf({ boards }: { boards: BoardOfSongs[] }) {
+export function Shelf({ days }: { days: Day[] }) {
   const isPhone = useIsPhone();
   const list = useRef<HTMLOListElement>(null);
-  const { shown, rest } = onShelf(boards);
-  const scale = scaleOf(boards);
-  const last = rest.at(-1);
+  const { shown, rest } = onShelf(days);
+  const scale = scaleOf(days.map((day) => day.board));
+  const last = rest.at(-1)?.board;
 
   const shownRef = useRef(shown);
   useEffect(() => {
@@ -22,8 +22,8 @@ export function Shelf({ boards }: { boards: BoardOfSongs[] }) {
   });
   // The same function every time, so that a board is only drawn again if its songs change.
   const toOtherBoard = useCallback((from: string, step: 1 | -1, middle: number) => {
-    const index = shownRef.current.findIndex((board) => board.starts_at === from) + step;
-    const songs = shownRef.current[index]?.songs;
+    const index = shownRef.current.findIndex((day) => day.board.starts_at === from) + step;
+    const songs = shownRef.current[index]?.board.songs;
     if (songs === undefined) return;
     const spines = list.current?.querySelectorAll('[role="listbox"]')[index]?.children;
     (spines?.[nearestTo(middle, songs)] as HTMLElement | undefined)?.focus();
@@ -35,11 +35,11 @@ export function Shelf({ boards }: { boards: BoardOfSongs[] }) {
         <SpotifyLogo />
       </div>
       <ol className="shelf" ref={list}>
-        {shown.map((board) =>
+        {shown.map((day) =>
           isPhone ? (
-            <PhoneBoard key={board.starts_at} board={board} scale={scale} />
+            <PhoneBoard key={day.board.starts_at} {...day} scale={scale} />
           ) : (
-            <Board key={board.starts_at} board={board} scale={scale} onLeave={toOtherBoard} />
+            <Board key={day.board.starts_at} {...day} scale={scale} onLeave={toOtherBoard} />
           ),
         )}
         {last && <li className="days-after">{daysAfter(rest.length, new Date(last.starts_at))}</li>}

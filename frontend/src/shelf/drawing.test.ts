@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { aShelf } from "../test/fakeApi";
+import type { Day } from "./days";
 import { PLANNED_SHOWN, middleOf, nearestTo, onShelf, scaleOf, shadeOf, widthOf } from "./drawing";
 
 const songs = (...lengths: number[]) => lengths.map((duration_s) => ({ duration_s }));
@@ -60,8 +61,10 @@ describe("the nearest spine on another board", () => {
 });
 
 describe("which boards are drawn", () => {
-  const long = (planned: number) =>
-    aShelf(...Array.from({ length: planned + 1 }, () => ["waiting" as const])).boards;
+  const long = (planned: number): Day[] =>
+    aShelf(...Array.from({ length: planned + 1 }, () => ["waiting" as const])).boards.map(
+      (board) => ({ board, name: "date", size: "usual" }),
+    );
 
   test("today and 14 planned ones, and the rest is counted", () => {
     const { shown, rest } = onShelf(long(PLANNED_SHOWN + 21));
@@ -74,7 +77,10 @@ describe("which boards are drawn", () => {
   });
 
   test("past boards are never left out", () => {
-    const past = long(30).map((board) => ({ ...board, kind: "past" as const }));
+    const past = long(30).map((day) => ({
+      ...day,
+      board: { ...day.board, kind: "past" as const },
+    }));
     expect(onShelf([...past, ...long(20)]).shown).toHaveLength(31 + 15);
   });
 });

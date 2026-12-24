@@ -1,17 +1,20 @@
-import { memo } from "react";
+import { type ReactNode, memo } from "react";
 import { Link } from "react-router";
-import type { Board, ShelfSong } from "../api/client";
+import type { ShelfSong } from "../api/client";
 import { stateName } from "../copy/shelf";
-import { Day, addressOf } from "./Board";
+import { DayName, addressOf } from "./Board";
+import type { Day } from "./days";
+
+type NamedBoard = Pick<Day, "board" | "name">;
 
 interface Props {
-  boards: Board[];
+  days: NamedBoard[];
   /** Whether the first column says which day it is. */
   withDays?: boolean;
 }
 
 /** The same songs as on the shelf, in the same order, as a table. */
-export function BoardList({ boards, withDays = false }: Props) {
+export function BoardList({ days, withDays = false }: Props) {
   return (
     <table className="songs-of-days">
       <thead>
@@ -22,21 +25,23 @@ export function BoardList({ boards, withDays = false }: Props) {
           <th scope="col">State</th>
         </tr>
       </thead>
-      {boards.map((board) => (
-        <DayRows key={board.starts_at} board={board} withDay={withDays} />
+      {days.map(({ board, name }) => (
+        <DayRows key={board.starts_at} board={board} name={name} withDay={withDays} />
       ))}
     </table>
   );
 }
 
-const DayRows = memo(function DayRows({ board, withDay }: { board: Board; withDay: boolean }) {
+const DayRows = memo(function DayRows({ board, name, withDay }: NamedBoard & { withDay: boolean }) {
   return (
-    <tbody className={board.kind}>
+    <tbody>
       {board.songs.map((song, index) => (
         <Row
           key={song.id}
           song={song}
-          dayOf={withDay && index === 0 ? board : undefined}
+          day={
+            withDay && index === 0 ? <DayName name={name} startsAt={board.starts_at} /> : undefined
+          }
           rows={board.songs.length}
         />
       ))}
@@ -46,22 +51,20 @@ const DayRows = memo(function DayRows({ board, withDay }: { board: Board; withDa
 
 interface RowProps {
   song: ShelfSong;
-  /** The board, if this row begins it. */
-  dayOf: Board | undefined;
+  /** The name of the day, if this row begins it. */
+  day: ReactNode;
   /** How many rows the day has. */
   rows: number;
 }
 
-const Row = memo(function Row({ song, dayOf, rows }: RowProps) {
+const Row = memo(function Row({ song, day, rows }: RowProps) {
   const address = addressOf(song);
   const state = stateName(song.status);
   return (
     <tr>
-      {dayOf && (
+      {day && (
         <th scope="rowgroup" rowSpan={rows}>
-          <span className="day">
-            <Day board={dayOf} />
-          </span>
+          <span className="day">{day}</span>
         </th>
       )}
       <td>

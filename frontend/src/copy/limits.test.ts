@@ -71,6 +71,14 @@ describe("waiting", () => {
     );
   });
 
+  test("later today, which is before YouTube’s day begins", () => {
+    vi.setSystemTime(new Date("2026-12-24T05:30Z")); // 08:30
+    const next = (songs: number) =>
+      copy.waiting(new Date("2026-12-24T08:05Z"), songs, "Europe/Istanbul");
+    expect(next(86)).toBe("The next 86 songs start at 11:05.");
+    expect(next(1)).toBe("The next song starts at 11:05.");
+  });
+
   test("a start after tomorrow names the day", () => {
     // 21:30 UTC is already the 24th in Istanbul, so the 25th there is still tomorrow.
     vi.setSystemTime(new Date("2026-12-23T21:30Z"));

@@ -2,7 +2,7 @@
 // Every number comes from the API.
 
 import type { DailyLimits, Plan } from "../api/client";
-import { dayNumber, dayOf } from "./days";
+import { dayNumber, dayOf, timeOf } from "./days";
 import { count, list, number } from "./words";
 
 const DONE_ALREADY = "Everything you chose is already done.";
@@ -49,9 +49,16 @@ export function dailyWrites(writes: number): string {
   return `YouTube also allows about ${additions(writes)} a day.`;
 }
 
+/** Before YouTube's day begins, the next songs start later today. Then nothing is said about
+ * those of the day before. */
 export function waiting(next: Date, songs: number, timeZone?: string): string {
+  const when = start(next, timeZone);
+  if (dayNumber(next, timeZone) === dayNumber(new Date(), timeZone)) {
+    const those = songs === 1 ? "song starts" : `${number(songs)} songs start`;
+    return `The next ${those} ${when}.`;
+  }
   const those = songs === 1 ? "one starts" : `${number(songs)} start`;
-  return `Today’s songs are done. The next ${those} ${start(next, timeZone)}.`;
+  return `Today’s songs are done. The next ${those} ${when}.`;
 }
 
 /** The final check reads YouTube, and that has a daily limit too. */
@@ -61,16 +68,7 @@ export function checkGoesOn(next: Date): string {
 
 /** "at 11:00", or "on Sat 26 Dec at 11:00" if that is later than tomorrow. */
 function start(moment: Date, timeZone?: string): string {
-  // English words, but 12 or 24 hours as people know them from the rest of their browser.
-  const { hourCycle } = new Intl.DateTimeFormat(navigator.language, {
-    hour: "numeric",
-  }).resolvedOptions();
-  const time = new Intl.DateTimeFormat("en", {
-    hour: "numeric",
-    minute: "2-digit",
-    hourCycle,
-    timeZone,
-  }).format(moment);
+  const time = timeOf(moment, timeZone);
   if (dayNumber(moment, timeZone) - dayNumber(new Date(), timeZone) <= 1) return `at ${time}`;
   return `on ${dayOf(moment, timeZone)} at ${time}`;
 }

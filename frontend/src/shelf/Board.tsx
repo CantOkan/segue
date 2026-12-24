@@ -8,14 +8,14 @@ import {
   useState,
 } from "react";
 import { useNavigate } from "react-router";
-import type { Board as BoardOfSongs, ShelfSong } from "../api/client";
-import { dayLabel } from "../copy/days";
+import type { ShelfSong } from "../api/client";
+import { type BoardName, boardName, timeOf } from "../copy/days";
 import { boardCounts, stateName } from "../copy/shelf";
+import type { Day } from "./days";
 import { middleOf } from "./drawing";
 import { Spine } from "./Spine";
 
-export interface BoardProps {
-  board: BoardOfSongs;
+export interface BoardProps extends Day {
   /** How many seconds a full board holds. */
   scale: number;
 }
@@ -26,7 +26,7 @@ interface Props extends BoardProps {
 }
 
 /** The songs of one day. One stop of the Tab key; the arrow keys go from spine to spine. */
-export const Board = memo(function Board({ board, scale, onLeave }: Props) {
+export const Board = memo(function Board({ board, name, size, scale, onLeave }: Props) {
   const navigate = useNavigate();
   const { songs } = board;
   // Songs by their ID, because the order can change when the shelf is read again.
@@ -73,15 +73,15 @@ export const Board = memo(function Board({ board, scale, onLeave }: Props) {
   };
 
   return (
-    <li className={`board ${board.kind}`}>
+    <li className={`board ${board.kind} ${size}`}>
       <h2>
-        <Day board={board} />
+        <DayName name={name} startsAt={board.starts_at} />
       </h2>
       <div
         role="listbox"
         aria-orientation="horizontal"
         tabIndex={-1} // the spines are what gets the focus
-        aria-label={[dayName(board), ...counts].join(", ")}
+        aria-label={[boardName(name, new Date(board.starts_at)), ...counts].join(", ")}
         className="spines"
         style={numbersOf(songs)}
         onPointerOver={(event: PointerEvent<HTMLDivElement>) => {
@@ -142,16 +142,20 @@ function needsUser({ status }: ShelfSong): boolean {
   return status === "review" || status === "failed";
 }
 
-function dayName({ kind, starts_at }: BoardOfSongs): string {
-  return kind === "today" ? "Today" : dayLabel(new Date(starts_at));
-}
-
-/** The name of a day is in the language of the browser, the rest of the page is not. */
-export function Day({ board }: { board: BoardOfSongs }) {
-  if (board.kind === "today") return "Today";
+/** A date is in the language of the browser, the rest of the page is not. */
+export function DayName({ name, startsAt }: { name: BoardName; startsAt: string }) {
+  const start = new Date(startsAt);
+  if (name === "today") return boardName(name, start);
+  if (name === "later") {
+    return (
+      <>
+        Today, <span className="from">from {timeOf(start)}</span>
+      </>
+    );
+  }
   return (
-    <time dateTime={board.starts_at} lang={navigator.language}>
-      {dayName(board)}
+    <time dateTime={startsAt} lang={navigator.language}>
+      {boardName(name, start)}
     </time>
   );
 }

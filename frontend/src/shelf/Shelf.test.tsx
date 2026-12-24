@@ -1,5 +1,5 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Board, Move, Shelf, ShelfSong } from "../api/client";
 import {
   FakeEventSource,
@@ -71,6 +71,15 @@ beforeEach(() => {
   localStorage.clear();
   vi.stubEnv("TZ", "Europe/Istanbul");
   vi.spyOn(navigator, "language", "get").mockReturnValue("en-GB");
+  // Only the clock, on the evening of day 2
+  vi.useFakeTimers({
+    now: new Date("2026-12-23T18:00Z"),
+    toFake: ["Date"],
+    shouldAdvanceTime: true,
+  });
+});
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("the boards", () => {
@@ -80,6 +89,31 @@ describe("the boards", () => {
     await boards();
     const days = screen.getAllByRole("heading", { level: 2 }).map((one) => one.textContent);
     expect(days).toEqual(["Tue 22 Dec", "Today", "Thu 24 Dec", "Fri 25 Dec", "Sat 26 Dec"]);
+  });
+
+  test("the names of the days change at midnight, also while the page is open", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-23T18:00Z"), shouldAdvanceTime: true });
+    server({}, { waiting_for: "tomorrow" });
+    open("/");
+    await boards();
+    const said = () => screen.getAllByRole("heading").map((one) => one.textContent);
+    expect(said().slice(0, 4)).toEqual([
+      "Today’s songs are done. The next 84 start at 11:05.",
+      "Tue 22 Dec",
+      "Today",
+      "Thu 24 Dec",
+    ]);
+    act(() => {
+      vi.setSystemTime(new Date("2026-12-23T21:00Z"));
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(said().slice(0, 4)).toEqual([
+      "The next 84 songs start at 11:05.",
+      "Tue 22 Dec",
+      "Wed 23 Dec",
+      "Today, from 11:05",
+    ]);
+    expect(await board(/^Today, from 11:05, 84 waiting$/)).toBeInTheDocument();
   });
 
   test("board summary counts each status in words", async () => {

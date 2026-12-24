@@ -26,14 +26,6 @@ describe("a day that stands alone", () => {
     browserSpeaks(language);
     expect(dayLabel(TUESDAY)).toBe(expected);
   });
-
-  test("has the date of the place where the browser is", () => {
-    browserSpeaks("en");
-    vi.stubEnv("TZ", "Pacific/Honolulu"); // YouTube's day starts at 22:05 there
-    expect(dayLabel(TUESDAY)).toBe("Mon 21 Dec");
-    vi.stubEnv("TZ", "Asia/Tokyo");
-    expect(dayLabel(TUESDAY)).toBe("Tue 22 Dec");
-  });
 });
 
 test("days are counted by their date and not by 24 hours", () => {

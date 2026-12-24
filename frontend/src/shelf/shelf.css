@@ -31,7 +31,7 @@
   contain-intrinsic-block-size: auto 84px;
 }
 
-.board.today {
+.board.tall {
   --height: 112px;
   margin-top: 20px;
   contain-intrinsic-block-size: auto 142px;
@@ -47,10 +47,20 @@
   font-weight: 480;
 }
 
-.shelf .today h2 {
+.shelf .tall h2 {
   margin-bottom: -1px;
   font-size: 26px;
   font-weight: 760;
+}
+
+.shelf .tall .from {
+  font-size: 19px;
+  font-weight: 600;
+}
+
+/* "Today, from 11:05" may only break after "Today,". */
+.from {
+  white-space: nowrap;
 }
 
 .spines {
@@ -312,14 +322,14 @@
   }
 
   .board,
-  .board.today {
+  .board.tall {
     display: block;
     margin: 20px -8px 0;
     padding: 4px 8px;
     contain-intrinsic-block-size: auto 104px;
   }
 
-  .board.today {
+  .board.tall {
     contain-intrinsic-block-size: auto 168px;
   }
 

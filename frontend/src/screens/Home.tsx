@@ -5,6 +5,8 @@ import { queries } from "../api/queries";
 import { keepPremium, openOnceADay, whyLimit } from "../copy/limits";
 import { BoardList } from "../shelf/BoardList";
 import { Shelf } from "../shelf/Shelf";
+import { daysOf } from "../shelf/days";
+import { useToday } from "../shelf/useToday";
 import { useView } from "../shelf/useView";
 import { Button } from "../ui/Button";
 import { Notice } from "../ui/Notice";
@@ -24,6 +26,7 @@ export function Home({ move }: { move: Move }) {
   const connections = useQuery({ ...queries.connections, enabled: isPaused });
   const { problem, run } = useAction();
   const [view, setView] = useView();
+  const today = useToday();
   /** What the server said to the last click. */
   const [answer, setAnswer] = useState<Move>();
 
@@ -55,6 +58,7 @@ export function Home({ move }: { move: Move }) {
     isSignedIn,
     nextReset: new Date(limits.data.next_reset),
   });
+  const days = daysOf(boards, move.waiting_for, today);
   const why = whyLimit(limited_by, limits.data);
 
   return (
@@ -70,7 +74,7 @@ export function Home({ move }: { move: Move }) {
           )}
         </div>
       )}
-      {view === "shelf" && <Shelf boards={boards} />}
+      {view === "shelf" && <Shelf days={days} />}
       <div className="under-shelf">
         {next !== null && (
           <>
@@ -95,7 +99,7 @@ export function Home({ move }: { move: Move }) {
       {view === "list" && (
         <>
           <SpotifyLogo />
-          <BoardList boards={boards} withDays />
+          <BoardList days={days} withDays />
         </>
       )}
     </Page>

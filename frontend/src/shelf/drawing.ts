@@ -1,6 +1,7 @@
 // From the songs of the move to what the shelf draws. Pure functions, no pixels.
 
-import type { Board, ShelfSong } from "../api/client";
+import type { ShelfSong } from "../api/client";
+import type { Day } from "./days";
 
 type Lasting = Pick<ShelfSong, "duration_s">;
 
@@ -55,9 +56,9 @@ export function nearestTo(middle: number, songs: Lasting[]): number {
   return found === -1 ? songs.length - 1 : found;
 }
 
-/** The boards that are drawn, and the days after them. */
-export function onShelf(boards: Board[]): { shown: Board[]; rest: Board[] } {
-  const begun = boards.filter((board) => board.kind !== "planned").length;
+/** The days whose boards are drawn, and those after them. */
+export function onShelf(days: Day[]): { shown: Day[]; rest: Day[] } {
+  const begun = days.filter(({ board }) => board.kind !== "planned").length;
   const end = begun + PLANNED_SHOWN;
-  return { shown: boards.slice(0, end), rest: boards.slice(end) };
+  return { shown: days.slice(0, end), rest: days.slice(end) };
 }
