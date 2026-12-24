@@ -15,9 +15,9 @@ const FITTING: Record<MoveState, [string, ...string[]]> = {
   testing: ["/test"],
   test_check: ["/test"],
   ready: ["/start", "/choose"],
-  running: ["/"],
-  checking: ["/"],
-  paused: ["/", "/test"],
+  running: ["/", "/setup"],
+  checking: ["/", "/setup"],
+  paused: ["/", "/setup", "/test"],
   finished: ["/finished"],
 };
 const ALWAYS_OPEN = ["/settings", "/privacy", "/needs-you", "/by-hand"];
@@ -51,10 +51,13 @@ function Start() {
   const isChoosing = move.data?.state === "choosing";
   const connections = useQuery({ ...queries.connections, enabled: isChoosing });
   const connected = connections.data?.filter((one) => one.status === "connected").length;
+  const areConnected = isChoosing && connected === 2;
   // Slow after a sign-in, so it is only asked for if the answer matters.
-  const library = useQuery({ ...queries.library, enabled: isChoosing && connected === 2 });
+  const library = useQuery({ ...queries.library, enabled: areConnected });
 
-  const error = move.error ?? connections.error ?? library.error;
+  // A query that is not in use can still hold an old error.
+  const error =
+    move.error ?? (isChoosing ? connections.error : null) ?? (areConnected ? library.error : null);
   if (error) {
     return (
       <Page title="Your move can’t be shown">

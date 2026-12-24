@@ -9,6 +9,8 @@ import {
   aShelf,
   fakeApi,
   google,
+  noGoogle,
+  noSpotify,
   refuse,
   spotify,
 } from "./test/fakeApi";
@@ -47,8 +49,8 @@ test.each<[MoveState, string]>([
 });
 
 test.each([
-  ["nothing is connected", { "GET /connections": [] }],
-  ["only Spotify is connected", { "GET /connections": [spotify] }],
+  ["nothing is connected", { "GET /connections": [noSpotify, noGoogle] }],
+  ["only Spotify is connected", { "GET /connections": [spotify, noGoogle] }],
   ["Google has to sign in again", { "GET /connections": [spotify, { ...google, status: "expired" }] }],
   ["the library is unread", { "GET /library": aLibrary() }],
 ])("while %s, it leads to Set up", async (_, more) => {
@@ -76,6 +78,22 @@ test("without an answer the page says why", async () => {
   expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
 });
 
+test("an error about something that is no longer needed does not stay", async () => {
+  const { routes } = server("choosing", {
+    "GET /connections": refuse(500, "Something went wrong inside Segue."),
+  });
+  open("/");
+  await screen.findByRole("alert");
+  routes["GET /migration"] = aMove({ state: "running", test_passed: true });
+  act(() => {
+    FakeEventSource.send({ type: "state", state: "running", reason: null });
+  });
+  await waitFor(() => {
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Shelf");
+  });
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
 test("an open screen that no longer fits gives way when the state changes", async () => {
   const { routes } = server("ready");
   open("/start");
@@ -98,7 +116,9 @@ test.each([
   ["/privacy", "running"],
   ["/needs-you", "running"],
   ["/by-hand", "finished"],
-  ["/setup", "paused"], // to sign in again
+  ["/setup", "running"], // to sign in again
+  ["/setup", "checking"],
+  ["/setup", "paused"],
   ["/test", "paused"], // a test can be paused too
 ] satisfies [string, MoveState][])("%s stays open while %s", async (address, state) => {
   const { asked } = server(state);
@@ -113,6 +133,9 @@ test.each([
 test.each([
   ["/settings", "running", "finished"],
   ["/needs-you", "running", "checking"],
+  ["/setup", "running", "paused"],
+  ["/setup", "paused", "running"],
+  ["/setup", "running", "checking"],
   ["/test", "test_check", "choosing"], // after a "No" the page says what to check
 ] satisfies [string, MoveState, MoveState][])(
   "%s stays open when %s becomes %s",
