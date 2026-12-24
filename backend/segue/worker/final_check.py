@@ -6,7 +6,7 @@ After it the user cancels Spotify, so a song that is not on YouTube must show up
 import asyncio
 import logging
 from collections import Counter
-from collections.abc import Awaitable, Callable, Iterator, Sequence, Set
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence, Set
 from dataclasses import asdict, dataclass, replace
 from functools import partial
 from itertools import batched, groupby
@@ -37,6 +37,7 @@ log = logging.getLogger(__name__)
 
 ADDED_LATER = "Added on Spotify after you chose what to move"
 _VIDEOS_AT_ONCE = 50  # so that a pause, or a busy answer, costs no more than that
+_SECOND_LOOK_AFTER = 5  # seconds, so that one short fault does not spoil both looks
 _CHUNK = 500
 
 _FINISHED: tuple[WriteState, ...] = ("done", "already_there")
@@ -315,16 +316,21 @@ def _by_video(writes: Sequence[_Sent]) -> Iterator[dict[str, list[int]]]:
 
 async def _check_videos(context: Context, writes: dict[str, list[int]]) -> None:
     """An answer can be incomplete, so a video is only gone if two answers say so."""
-    gone = set(writes)
-    for _ in range(2):
-        if gone:
-            asked = sorted(gone)
-            usable = await _ask(context, partial(context.target.videos, asked))
-            gone.difference_update(video.id for video in usable)
+    gone = await _unusable(context, writes)
+    if gone:
+        await context.sleep(_SECOND_LOOK_AFTER)
+        gone = await _unusable(context, gone)
     _mark_missing(context, _writes_of(writes, gone), "video_removed")
     # For the checks that follow, a video that came back is one like any other.
     back = _writes_of(writes, writes.keys() - gone)
     _change(context, back, _REMOVED, "failed", "not_found_at_check")
+
+
+async def _unusable(context: Context, videos: Iterable[str]) -> set[str]:
+    """The videos among these that the target does not describe as usable."""
+    asked = sorted(videos)
+    usable = await _ask(context, partial(context.target.videos, asked))
+    return set(asked).difference(video.id for video in usable)
 
 
 async def _check_likes(context: Context, writes: dict[str, list[int]]) -> None:

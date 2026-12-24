@@ -244,18 +244,23 @@ async def test_an_old_answer_of_google_is_not_in_a_later_report(
         (["like video_removed"], "The video was removed."),
         (
             ["like video_removed", "Mix video_removed", "More video_removed"],
-            "The video was removed. The song is not in “Mix” or “More”.",
+            "The video was removed. The song is not in “More”. A copy is missing in “Mix”.",
         ),
+        (["Mix busy"], "YouTube did not respond. A copy is missing in “Mix”."),
         (["Mix busy", "Mix busy"], "YouTube did not respond. The song is not in “Mix”."),
+        (
+            ["Mix busy", "Mix busy", "More busy"],
+            "YouTube did not respond. The song is not in “Mix” or “More”.",
+        ),
         (
             ["like rating_disabled", "Mix busy", "More unknown"],
             "Likes are turned off for this video. YouTube did not respond. "
             "YouTube answered in a way Segue does not understand. "
-            "The song is not in “Mix” or “More”.",
+            "The song is not in “More”. A copy is missing in “Mix”.",
         ),
         (
             ["like not_found_at_check", "Mix not_found_at_check"],
-            "The song was missing on YouTube at the final check. The song is not in “Mix”.",
+            "The song was missing on YouTube at the final check. A copy is missing in “Mix”.",
         ),
         (
             ["Mix playlist_gone", "More playlist_full", "Mix playlist_gone"],
@@ -285,6 +290,27 @@ async def test_a_reason_is_given_once(rig: Rig, failures: list[str], text: str) 
     rig.set_state("paused")
     await clean_up(rig.sessions, rig.sign_ins, rig.clock)
     assert [detail for _, _, detail, _ in by_hand(rig)] == [f"{ARTIST} · {text}"]
+
+
+@pytest.mark.parametrize(
+    "state,error", [("done", None), ("already_there", None), ("already_there", "already_there")]
+)
+async def test_a_song_that_is_in_the_playlist_once_only_misses_a_copy(
+    rig: Rig, state: str, error: str | None
+) -> None:
+    rig.library(playlists={"Mix": ["One", "One"], "More": ["One", "One"]})
+    await rig.runner.run_once()
+    with rig.sessions.begin() as session:
+        for number, write in enumerate(rig.writes("One", "entry")):
+            failed = number % 2 == 1  # the second one in each playlist
+            values = ("failed", "busy") if failed else (state, error)
+            saved = session.get_one(Write, write.id)
+            saved.state, saved.error_kind = values  # type: ignore[assignment]
+    rig.set_state("paused")
+    await clean_up(rig.sessions, rig.sign_ins, rig.clock)
+    assert [detail for _, _, detail, _ in by_hand(rig)] == [
+        f"{ARTIST} · YouTube did not respond. A copy is missing in “Mix” and “More”."
+    ]
 
 
 async def test_songs_that_were_not_moved_go_on_the_by_hand_list(rig: Rig) -> None:

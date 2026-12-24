@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Sequence
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 
 from sqlalchemy import delete, insert, select, update
@@ -152,36 +152,56 @@ def _list_what_was_not_moved(session: Session) -> None:
         session.execute(insert(ByHandItem), items)
 
 
-def _why(failures: Sequence[tuple[ErrorKind, str | None]]) -> str:
-    """Each reason once, and then the playlists that the song is not in because of them."""
+@dataclass(frozen=True)
+class _Failure:
+    kind: ErrorKind
+    playlist: str | None = None  # its name on Spotify, if the song failed in one
+    is_repeat: bool = False  # the playlist holds the song, and only another copy failed
+
+
+def _why(failures: Sequence[_Failure]) -> str:
+    """Each reason once, and then the playlists that miss the song, or a copy of it."""
     sentences: list[str] = []
-    playlists: list[str] = []
-    for kind, playlist in failures:
-        names_it = kind in _ABOUT_A_PLAYLIST
-        sentences.append(failure_text(kind, playlist if names_it else None))
-        if playlist is not None and not names_it:
-            playlists.append(f"“{playlist}”")
-    if playlists:
-        sentences.append(f"The song is not in {' or '.join(dict.fromkeys(playlists))}.")
+    without_song: list[str] = []
+    without_copy: list[str] = []
+    for failure in failures:
+        names_it = failure.kind in _ABOUT_A_PLAYLIST
+        sentences.append(failure_text(failure.kind, failure.playlist if names_it else None))
+        if failure.playlist is not None and not names_it:
+            playlists = without_copy if failure.is_repeat else without_song
+            playlists.append(f"“{failure.playlist}”")
+    if without_song:
+        sentences.append(f"The song is not in {' or '.join(dict.fromkeys(without_song))}.")
+    if without_copy:
+        sentences.append(f"A copy is missing in {' and '.join(dict.fromkeys(without_copy))}.")
     return " ".join(dict.fromkeys(sentences))
 
 
-def _failures(session: Session) -> dict[int, list[tuple[ErrorKind, str | None]]]:
-    """Why songs failed, and in which playlist (its name on Spotify), if it was one."""
+def _failures(session: Session) -> dict[int, list[_Failure]]:
+    """Why songs failed, and where."""
     of_matches = session.execute(
         select(Match.track_id, Match.error_kind).where(Match.state == "failed")
     )
+    held = select(Write.track_id, Write.list_id).where(
+        Write.kind == "entry", Write.state.in_(("done", "already_there"))
+    )
+    in_playlists = {(song, list_id) for song, list_id in session.execute(held)}
     of_writes = session.execute(
-        select(Write.track_id, Write.error_kind, SourceList.name, Write.kind)
+        select(Write.track_id, Write.error_kind, SourceList.name, Write.kind, Write.list_id)
         .join(SourceList, SourceList.id == Write.list_id)
         .where(Write.state == "failed")  # in any list, as `song_statuses` sees it
         .order_by(Write.id)
     )
-    found: dict[int, list[tuple[ErrorKind, str | None]]] = {}
+    found: dict[int, list[_Failure]] = {}
     for track_id, error in of_matches:
-        found[track_id] = [(error or "unknown", None)]
-    for song, error, playlist, kind in of_writes:
-        if song is not None:
-            failure = (error or "unknown", playlist if kind == "entry" else None)
-            found.setdefault(song, []).append(failure)
+        found[track_id] = [_Failure(error or "unknown")]
+    for song, error, playlist, kind, list_id in of_writes:
+        if song is None:
+            continue
+        if kind == "entry":
+            is_repeat = (song, list_id) in in_playlists
+            failure = _Failure(error or "unknown", playlist, is_repeat)
+        else:
+            failure = _Failure(error or "unknown")
+        found.setdefault(song, []).append(failure)
     return found

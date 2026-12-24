@@ -599,6 +599,32 @@ async def test_an_incomplete_answer_about_videos_costs_no_song(rig: Rig) -> None
     assert [len(ids) for ids in asked_for(rig)[before:]] == [40, 40]
 
 
+async def test_the_second_look_at_the_videos_comes_five_seconds_later(rig: Rig) -> None:
+    await moved(rig, ["One"])
+    rig.sleeps.clear()
+    assert await check(rig) == Report(1, 1, 0, False, True, 0, 0)
+    assert rig.sleeps == []  # there was nothing to look at again
+    asked: list[int] = []
+    rig.on_sleep = lambda _: asked.append(len(asked_for(rig)))
+    before = len(asked_for(rig))
+    rig.fake.answer_next_call("videos.list", {"items": []})
+    assert await check(rig) == Report(1, 1, 0, False, True, 0, 0)
+    assert rig.sleeps == [5]
+    assert asked == [before + 1]
+    assert len(asked_for(rig)) == before + 2
+
+
+async def test_a_pause_before_the_second_look_leaves_the_videos_alone(rig: Rig) -> None:
+    await moved(rig, ["One"])
+    rig.on_sleep = lambda _: rig.set_state("paused")
+    before = len(asked_for(rig))
+    rig.fake.answer_next_call("videos.list", {"items": []})
+    with pytest.raises(PassEnded):
+        await check(rig)
+    assert len(asked_for(rig)) == before + 1
+    assert ends(rig, "One", "like") == [("done", None)]
+
+
 async def test_a_video_is_not_removed_while_nobody_can_confirm_it(rig: Rig) -> None:
     await moved(rig, ["One"])
     rig.fake.answer_next_call("videos.list", {"items": []})
