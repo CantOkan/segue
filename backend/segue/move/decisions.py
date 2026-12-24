@@ -64,18 +64,21 @@ def skip(sessions: sessionmaker[Session], track_id: int) -> SongDecided:
     with sessions.begin() as session:
         locked_move(session)
         match = _open_match(session, track_id)
+        if match.state == "skipped":
+            raise NotPossible(_DECIDED)
         match.state, match.decided_by, match.error_kind = "skipped", "user", None
         return _decided(session, track_id)
 
 
 def _open_match(session: Session, track_id: int) -> Match:
-    """The match of a song that waits for the user: in review, or something of it failed."""
+    """The match of a song that a video can be chosen for: it is in review, something of it failed,
+    or the user has skipped it."""
     if session.get(Track, track_id) is None:
         raise NotThere("There is no such song.")
     match = session.get(Match, track_id)
-    if match is None or match.state == "skipped":
+    if match is None:
         raise NotPossible(_DECIDED)
-    if match.state not in ("review", "failed"):
+    if match.state not in ("review", "failed", "skipped"):
         failed = (
             select(Write.id)
             .join(SourceList, SourceList.id == Write.list_id)

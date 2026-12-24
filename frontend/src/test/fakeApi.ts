@@ -5,13 +5,16 @@ import type {
   Connection,
   Consent,
   DailyLimits,
+  FailedSong,
   Library,
   Move,
   MoveEvent,
   Plan,
   PlanRequest,
+  ReviewSong,
   Shelf,
   SongTest,
+  VideoChoice,
 } from "../api/client";
 
 /** What the server answers with 200, a `Response`, or a function that gives one of these. */
@@ -195,6 +198,52 @@ export const CHANGED = "What will be moved has changed. Read it again, then deci
 /** Starts only what has this version. */
 export function onlyWith(version: string, move: Move): (consent: Consent) => unknown {
   return (consent) => (consent.version === version ? move : refuse(409, CHANGED));
+}
+
+export function aVideo(id: string, changes: Partial<VideoChoice> = {}): VideoChoice {
+  return {
+    video_id: id,
+    title: `Video ${id}`,
+    channel: "Paper Lanterns - Topic",
+    duration_s: 210,
+    score: 0.7,
+    ...changes,
+  };
+}
+
+/** A song of `aShelf` that needs a choice. */
+export function aReviewSong(id: number, changes: Partial<ReviewSong> = {}): ReviewSong {
+  return {
+    track_id: id,
+    title: `Tune ${id}`,
+    artists: ["Paper Lanterns"],
+    duration_s: 210,
+    liked: true,
+    candidates: [aVideo(`${id}a`), aVideo(`${id}b`)],
+    ...changes,
+  };
+}
+
+const REASONS = {
+  busy: "YouTube did not respond.",
+  video_removed: "The video was removed.",
+  rating_disabled: "Likes are turned off for this video.",
+};
+
+export function aFailedSong(
+  id: number,
+  kind: keyof typeof REASONS,
+  changes: Partial<FailedSong> = {},
+): FailedSong {
+  return {
+    track_id: id,
+    title: `Tune ${id}`,
+    artists: ["Paper Lanterns"],
+    duration_s: 210,
+    reasons: [{ kind, text: REASONS[kind] }],
+    candidates: [aVideo(`${id}a`)],
+    ...changes,
+  };
 }
 
 type Song = Shelf["boards"][number]["songs"][number];

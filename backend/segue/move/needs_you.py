@@ -2,30 +2,42 @@
 
 from collections.abc import Sequence
 from itertools import batched
+from typing import Literal
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from segue.api.shapes import ByHandEntry, FailedSong, FailureReason, ReviewSong, VideoChoice
 from segue.errors import NotThere
-from segue.models import ByHandItem, Candidate, Match, Track
-from segue.planner.order import song_order
+from segue.models import ByHandItem, Candidate, Match, SourceList, Track, Write
+from segue.planner.order import CHOSEN, song_order
 from segue.worker.status import Failure, failures_of_songs
 
 _CHUNK = 500
 
 
-def review_songs(session: Session) -> list[ReviewSong]:
-    """The songs without a sure match, in the order in which they are moved."""
-    in_review = set(session.scalars(select(Match.track_id).where(Match.state == "review")))
-    ids = [track_id for track_id in song_order(session) if track_id in in_review]
+def review_songs(
+    session: Session, state: Literal["review", "skipped"] = "review"
+) -> list[ReviewSong]:
+    """The songs without a sure match, or those that the user skipped, in the order in which they
+    are moved."""
+    wanted = set(session.scalars(select(Match.track_id).where(Match.state == state)))
+    ids = [track_id for track_id in song_order(session) if track_id in wanted]
     tracks, candidates = tracks_by_id(session, ids), _candidates(session, ids)
+    liked = set(
+        session.scalars(
+            select(Write.track_id)
+            .join(SourceList, SourceList.id == Write.list_id)
+            .where(Write.kind == "like", CHOSEN)
+        )
+    )
     return [
         ReviewSong(
             track_id=track_id,
             title=tracks[track_id].title,
             artists=tracks[track_id].artists,
             duration_s=seconds(tracks[track_id]),
+            liked=track_id in liked,
             candidates=candidates.get(track_id, []),
         )
         for track_id in ids
@@ -50,19 +62,35 @@ def failed_songs(session: Session) -> list[FailedSong]:
     failing = failing_songs(session)
     ids = list(failing)
     tracks, candidates = tracks_by_id(session, ids), _candidates(session, ids)
+    useless = _useless_videos(session)
     return [
         FailedSong(
             track_id=track_id,
             title=tracks[track_id].title,
             artists=tracks[track_id].artists,
+            duration_s=seconds(tracks[track_id]),
             reasons=[
                 FailureReason(kind=failure.kind, text=failure.text)
                 for failure in dict.fromkeys(failures)
             ],
-            candidates=candidates.get(track_id, []),
+            candidates=[
+                one
+                for one in candidates.get(track_id, [])
+                if (track_id, one.video_id) not in useless
+            ],
         )
         for track_id, failures in failing.items()
     ]
+
+
+def _useless_videos(session: Session) -> set[tuple[int, str]]:
+    """The videos that are the reason why their songs failed, as (song, video)."""
+    rows = session.execute(
+        select(Match.track_id, func.coalesce(Write.video_id, Match.video_id))
+        .join(Write, Write.track_id == Match.track_id)
+        .where(Write.state == "failed", Write.error_kind.in_(("video_removed", "rating_disabled")))
+    )
+    return {(track_id, video_id) for track_id, video_id in rows}
 
 
 def by_hand(session: Session) -> list[ByHandEntry]:

@@ -254,6 +254,7 @@ class ReviewSong(Answer):
     title: str
     artists: list[str]
     duration_s: int
+    liked: bool  # whether it is moved to the likes, which are in the order of adding
     candidates: list[VideoChoice]
 
 
@@ -283,8 +284,9 @@ class FailedSong(Answer):
     track_id: int
     title: str
     artists: list[str]
+    duration_s: int
     reasons: list[FailureReason]
-    candidates: list[VideoChoice]
+    candidates: list[VideoChoice]  # without the videos that are the reason
 
 
 class RetryRequest(Body):

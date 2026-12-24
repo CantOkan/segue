@@ -30,6 +30,13 @@ def review(sessions: SessionsDep) -> list[ReviewSong]:
         return review_songs(session)
 
 
+@router.get("/skipped")
+def skipped(sessions: SessionsDep) -> list[ReviewSong]:
+    """For these, a video can still be chosen in the same way."""
+    with snapshot(sessions) as session:
+        return review_songs(session, "skipped")
+
+
 @router.post("/review/{track_id}", responses=refusals(404, 409, 422, 503))
 async def decide(
     track_id: RowId,

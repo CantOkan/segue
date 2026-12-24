@@ -10,15 +10,19 @@ export type Board = Shapes["Board"];
 export type ByHandItem = Shapes["ByHandEntry"];
 export type Consent = Shapes["Consent"];
 export type DailyLimits = Shapes["DailyLimits"];
+export type Decision = Shapes["UseCandidate"] | Shapes["UseLink"] | Shapes["SkipSong"];
+export type FailedSong = Shapes["FailedSong"];
 export type Library = Shapes["LibraryInfo"];
 export type Move = Shapes["MoveInfo"];
 export type MoveState = Move["state"];
 export type MoveEvent = Shapes["StateEvent"] | Shapes["SongEvent"] | Shapes["AllowanceEvent"];
 export type Plan = Shapes["Plan"];
 export type PlanRequest = Shapes["PlanRequest"];
+export type ReviewSong = Shapes["ReviewSong"];
 export type Shelf = Shapes["Shelf"];
 export type ShelfSong = Shapes["ShelfSong"];
 export type SongTest = Shapes["SongTest"];
+export type VideoChoice = Shapes["VideoChoice"];
 
 const NOT_RUNNING = "Segue isn’t running. Start it again, then reload this page.";
 const UNREADABLE = "Segue gave an answer this page can’t read. Reload the page and try again.";
@@ -76,6 +80,14 @@ export const api = {
   start: (consent: Consent) => request<Move>("POST", "/migration/start", consent),
   pause: () => request<Move>("POST", "/migration/pause"),
   resume: () => request<Move>("POST", "/migration/resume"),
+  review: () => request<ReviewSong[]>("GET", "/review"),
+  skipped: () => request<ReviewSong[]>("GET", "/skipped"),
+  decide: (song: number, decision: Decision) =>
+    request<Shapes["SongDecided"]>("POST", `/review/${song}`, decision),
+  failures: () => request<FailedSong[]>("GET", "/failures"),
+  /** Without any song: all of them. */
+  retry: (songs: number[]) =>
+    request<Shapes["RetryResult"]>("POST", "/failures/retry", { track_ids: songs }),
 };
 
 /** Where the browser downloads the library from. */

@@ -72,7 +72,7 @@ async def test_choosing_another_match_replaces_failed_video(rig: AppRig) -> None
     assert failed["reasons"] == [
         {"kind": "rating_disabled", "text": "Likes are turned off for this video."}
     ]
-    assert [one["video_id"] for one in failed["candidates"]] == [video_id("Tune 1")]
+    assert (failed["duration_s"], failed["candidates"]) == (210, [])  # not that video again
 
     rig.video("Tune 1 again", "tune-1-new_")
     await rig.post(f"/review/{failed['track_id']}", {"link": "https://youtu.be/tune-1-new_"})
@@ -156,7 +156,11 @@ async def test_review_lists_songs_in_the_order_of_the_move(rig: AppRig) -> None:
     rig.unsure_video("Other")
     await rig.tested()
     songs = await rig.get("/review")
-    assert [one["title"] for one in songs] == ["Unsure", "Unknown", "Other"]
+    assert [(one["title"], one.pop("liked")) for one in songs] == [
+        ("Unsure", True),
+        ("Unknown", True),
+        ("Other", False),
+    ]
     (candidate,) = songs[0].pop("candidates")
     score = candidate.pop("score")
     assert 0 < score < 1
@@ -228,6 +232,26 @@ async def test_skipping(rig: AppRig) -> None:
     await rig.refusal(path, {"skip": True})  # decided
 
 
+async def test_a_skipped_song_can_be_chosen_after_all(rig: AppRig) -> None:
+    rig.likes(["Fine", "Unsure", "Unknown"], videos=False)
+    rig.videos("Fine")
+    rig.unsure_video("Unsure")
+    rig.video("Somewhere else", OTHER)
+    await rig.finished()
+    before = {one["title"]: one for one in await rig.get("/review")}
+    unsure, unknown = before["Unsure"], before["Unknown"]
+    for song in (unknown, unsure):
+        await rig.post(f"/review/{song['track_id']}", {"skip": True})
+    assert await rig.get("/skipped") == [unsure, unknown]
+
+    await rig.post(f"/review/{unsure['track_id']}", {"video_id": video_id("Unsure")})
+    assert await rig.get("/skipped") == [unknown]
+    await rig.post(f"/review/{unknown['track_id']}", {"link": LINK + OTHER})
+    assert await rig.get("/skipped") == []
+    await rig.until_state("finished")
+    assert rig.youtube.likes == {video_id("Fine"), video_id("Unsure"), OTHER}
+
+
 async def test_decisions_at_the_same_time(rig: AppRig) -> None:
     rig.likes(["Fine", "Unsure"], videos=False)
     rig.videos("Fine")
@@ -241,11 +265,13 @@ async def test_decisions_at_the_same_time(rig: AppRig) -> None:
         (path, {"skip": True}),
         (path, {"video_id": video_id("Unsure")}),
     )
-    assert sorted(status for status, _ in answers) == [200, 409, 409, 409]
+    chosen = [status for status, answer in answers if answer.get("status") == "waiting"]
+    assert chosen == [200]  # also if the skip came first
+    assert {status for status, _ in answers} == {200, 409}
     await rig.until_state("finished")
     match = rig.match("Unsure")
-    sent = rig.sent_likes()[1:]
-    assert sent == ([] if match.state == "skipped" else [match.video_id])
+    assert match.state == "matched"
+    assert rig.sent_likes()[1:] == [match.video_id]
 
 
 async def test_a_choice_while_the_worker_saves_another_song(rig: AppRig) -> None:

@@ -38,6 +38,7 @@ def test_every_route_is_in_the_schema() -> None:
         ("POST", "/api/migration/pause"),
         ("POST", "/api/migration/resume"),
         ("GET", "/api/review"),
+        ("GET", "/api/skipped"),
         ("POST", "/api/review/{track_id}"),
         ("GET", "/api/failures"),
         ("POST", "/api/failures/retry"),

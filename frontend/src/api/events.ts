@@ -4,6 +4,9 @@ import { rememberArrival } from "./arrivals";
 import type { Board, MoveEvent, Shelf, ShelfSong } from "./client";
 import { SONG_TEST, queries } from "./queries";
 
+/** The songs that need the user. */
+const NEED_USER = [queries.review, queries.failures];
+
 /** Keeps what the page shows up to date while the move goes on. Used once, in `App`.
  *
  * The browser connects again by itself. Every connection begins with a "state" event, so what was
@@ -27,7 +30,7 @@ type AskAgain = (queryKey: QueryKey) => void;
 
 function apply(client: QueryClient, askAgain: AskAgain, event: MoveEvent): void {
   if (event.type === "state") {
-    for (const { queryKey } of [queries.move, queries.shelf, queries.connections]) {
+    for (const { queryKey } of [queries.move, queries.shelf, queries.connections, ...NEED_USER]) {
       askAgain(queryKey);
     }
     askAgain(SONG_TEST);
@@ -40,6 +43,7 @@ function apply(client: QueryClient, askAgain: AskAgain, event: MoveEvent): void 
     if (client.isFetching(queries.shelf) > 0 || changesMore(before, event)) {
       askAgain(queries.shelf.queryKey);
     }
+    for (const { queryKey } of NEED_USER) askAgain(queryKey);
     askAgain(SONG_TEST); // another song may take its place; costs nothing outside the test
   }
 }

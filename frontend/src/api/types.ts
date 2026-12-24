@@ -305,6 +305,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/skipped": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Skipped
+         * @description For these, a video can still be chosen in the same way.
+         */
+        get: operations["skipped_api_skipped_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/review/{track_id}": {
         parameters: {
             query?: never;
@@ -509,6 +529,8 @@ export interface components {
             title: string;
             /** Artists */
             artists: string[];
+            /** Duration S */
+            duration_s: number;
             /** Reasons */
             reasons: components["schemas"]["FailureReason"][];
             /** Candidates */
@@ -712,6 +734,8 @@ export interface components {
             artists: string[];
             /** Duration S */
             duration_s: number;
+            /** Liked */
+            liked: boolean;
             /** Candidates */
             candidates: components["schemas"]["VideoChoice"][];
         };
@@ -1378,6 +1402,26 @@ export interface operations {
         };
     };
     review_api_review_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewSong"][];
+                };
+            };
+        };
+    };
+    skipped_api_skipped_get: {
         parameters: {
             query?: never;
             header?: never;

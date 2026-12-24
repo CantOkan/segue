@@ -17,6 +17,9 @@ export const queries = {
   limits: queryOptions({ queryKey: ["limits"], queryFn: api.limits }),
   move: queryOptions({ queryKey: ["move"], queryFn: api.move }),
   shelf: queryOptions({ queryKey: ["shelf"], queryFn: afterSaving(api.shelf) }),
+  review: queryOptions({ queryKey: ["review"], queryFn: api.review }),
+  skipped: queryOptions({ queryKey: ["skipped"], queryFn: api.skipped }),
+  failures: queryOptions({ queryKey: ["failures"], queryFn: api.failures }),
   /** Which songs these are depends on the state of the move. The answer says which state it is
    * for, so that a page can keep what it shows until the songs for the next one are there. */
   songTest: (state: MoveState) =>

@@ -1,0 +1,479 @@
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, test } from "vitest";
+import type { FailedSong, Move, MoveEvent, ReviewSong } from "../api/client";
+import {
+  FakeEventSource,
+  aFailedSong,
+  aMove,
+  aReviewSong,
+  aShelf,
+  aVideo,
+  fakeApi,
+  refuse,
+} from "../test/fakeApi";
+import { open } from "../test/open";
+
+const LINK = "https://youtu.be/abcdefghijk";
+const NOT_A_LINK = "That isn't a YouTube link.";
+
+/** Forgets a song when it is decided or tried again, as the real one does. */
+function server(
+  songs: { review?: ReviewSong[]; failed?: FailedSong[]; skipped?: ReviewSong[] },
+  move: Partial<Move> = {},
+  more: Record<string, unknown> = {},
+) {
+  const { review = [], failed = [], skipped = [] } = songs;
+  const lists = { "GET /review": review, "GET /failures": failed, "GET /skipped": skipped };
+  const decided = (id: number) => () => {
+    for (const route of Object.keys(lists)) {
+      fake.routes[route] = (fake.routes[route] as { track_id: number }[]).filter(
+        (song) => song.track_id !== id,
+      );
+    }
+    return { track_id: id, status: "waiting" };
+  };
+  const all = [...review, ...failed, ...skipped].map((song) => song.track_id);
+  const fake = fakeApi({
+    "GET /migration": aMove({ state: "running", test_passed: true, ...move }),
+    "GET /migration/shelf": aShelf(["moved"]),
+    "GET /by-hand": [],
+    ...lists,
+    ...Object.fromEntries(all.map((id) => [`POST /review/${id}`, decided(id)])),
+    "POST /failures/retry": ({ track_ids }: { track_ids: number[] }) => {
+      const tried = track_ids.length > 0 ? track_ids : failed.map((song) => song.track_id);
+      for (const id of tried) decided(id)();
+      return { songs: tried.length };
+    },
+    ...more,
+  });
+  return fake;
+}
+
+const title = () => screen.findByRole("heading", { level: 1 });
+const part = async (name: string) => within(await screen.findByRole("region", { name }));
+const openSong = (name: string) => screen.findByRole("group", { name });
+const button = (name: string) => screen.getByRole("button", { name });
+const posted = (asked: { route: string; body: unknown }[]) =>
+  asked.filter((one) => one.route.startsWith("POST")).map((one) => [one.route, one.body]);
+
+function send(event: MoveEvent) {
+  act(() => {
+    FakeEventSource.send(event);
+  });
+}
+
+describe("choosing a video", () => {
+  test("review shows song length next to each candidate's length and a link to listen", async () => {
+    const layla = aReviewSong(1, {
+      title: "Layla - Acoustic",
+      artists: ["Eric Clapton", "Another Guitar"],
+      duration_s: 286,
+      candidates: [
+        aVideo("v1", { title: "Layla (Acoustic Live)", duration_s: 290 }),
+        aVideo("v2", { title: "Layla (Unplugged)", channel: "Harbour Records", duration_s: 304 }),
+        aVideo("v3", { title: "Layla live", duration_s: null }),
+      ],
+    });
+    server({ review: [layla] });
+    open("/needs-you");
+    const song = within(await openSong("Layla - Acoustic"));
+    expect((await part("To review")).getByText("4:46")).toBeVisible();
+    expect(screen.getByText("Eric Clapton, Another Guitar")).toBeVisible();
+    const choices = song.getAllByRole("radio");
+    expect(choices.map((one) => (one as HTMLInputElement).labels?.[0]?.textContent)).toEqual([
+      "Layla (Acoustic Live) Paper Lanterns - Topic 4:50",
+      "Layla (Unplugged) Harbour Records 5:04 18 seconds longer",
+      "Layla live Paper Lanterns - Topic Length unknown",
+      "Paste a YouTube link",
+    ]);
+    expect(choices.filter((one) => (one as HTMLInputElement).checked)).toEqual([]);
+    const listen = song.getAllByRole("link", { name: /Listen/ });
+    expect(listen.map((one) => one.getAttribute("href"))).toEqual(
+      ["v1", "v2", "v3"].map((id) => `https://www.youtube.com/watch?v=${id}`),
+    );
+    expect(listen[0]).toHaveAttribute("target", "_blank");
+    expect(within(listen[0] as HTMLElement).getByAltText("YouTube")).toBeInTheDocument();
+  });
+
+  test("Use this match is disabled until something is chosen", async () => {
+    const { asked } = server({ review: [aReviewSong(1)] });
+    const { user } = open("/needs-you");
+    await openSong("Tune 1");
+    expect(button("Use this match")).toBeDisabled();
+    await user.click(screen.getByRole("radio", { name: /^Paste/ }));
+    expect(button("Use this match")).toBeDisabled(); // there is no link yet
+    await user.click(screen.getByRole("radio", { name: /^Video 1b/ }));
+    expect(button("Use this match")).toBeEnabled();
+    await user.click(button("Use this match"));
+    await waitFor(async () => {
+      expect(await title()).toHaveTextContent("Nothing needs you right now.");
+    });
+    expect(posted(asked)).toEqual([["POST /review/1", { video_id: "1b" }]]);
+  });
+
+  test("pasted text that isn't a YouTube link shows: That isn't a YouTube link.", async () => {
+    const { asked, routes } = server({ review: [aReviewSong(1)] });
+    const works = routes["POST /review/1"];
+    routes["POST /review/1"] = refuse(422, NOT_A_LINK);
+    const { user } = open("/needs-you");
+    await openSong("Tune 1");
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: "Paste a YouTube link" }));
+    const field = screen.getByRole("textbox", { name: "YouTube link" });
+    await user.type(field, "Layla");
+    await user.click(button("Use this match"));
+    await waitFor(() => {
+      expect(field).toHaveAccessibleDescription(new RegExp(`^${NOT_A_LINK}`));
+    });
+    expect(field).toHaveFocus();
+    expect(field).toBeInvalid();
+    expect(field).toHaveValue("Layla");
+
+    routes["POST /review/1"] = works;
+    await user.clear(field);
+    expect(screen.queryByText(NOT_A_LINK)).not.toBeInTheDocument();
+    await user.type(field, ` ${LINK} {Enter}`);
+    await waitFor(async () => {
+      expect(await title()).toHaveTextContent("Nothing needs you right now.");
+    });
+    expect(posted(asked)).toEqual([
+      ["POST /review/1", { link: "Layla" }],
+      ["POST /review/1", { link: LINK }],
+    ]);
+  });
+
+  test("a song without any candidate asks for a link at once", async () => {
+    server({ review: [aReviewSong(1, { candidates: [] })] });
+    open("/needs-you");
+    await openSong("Tune 1");
+    expect(screen.getByText("Segue found no video for this song.")).toBeVisible();
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Paste a YouTube link" })).toBeVisible();
+    expect(screen.getByRole("link", { name: /^Search on YouTube Music/ })).toHaveAttribute(
+      "href",
+      "https://music.youtube.com/search?q=Tune%201%20Paper%20Lanterns",
+    );
+    expect(button("Use this match")).toBeDisabled();
+  });
+
+  test("another refusal is shown beside the buttons, and the song stays open", async () => {
+    server({ review: [aReviewSong(1)] }, {}, { "POST /review/1": refuse(409, "Not now.") });
+    const { user } = open("/needs-you");
+    await user.click(await screen.findByRole("radio", { name: /^Video 1a/ }));
+    await user.click(button("Use this match"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Not now.");
+    expect(screen.getByRole("radio", { name: /^Video 1a/ })).toBeChecked();
+  });
+
+  test("Skip this song needs no confirmation", async () => {
+    const { asked } = server({ review: [aReviewSong(1), aReviewSong(2)] });
+    const { user } = open("/needs-you");
+    await openSong("Tune 1");
+    await user.click(button("Skip this song"));
+    await openSong("Tune 2");
+    expect(posted(asked)).toEqual([["POST /review/1", { skip: true }]]);
+  });
+});
+
+describe("one song after the other", () => {
+  const five = [1, 2, 3, 4, 5].map((id) => aReviewSong(id));
+
+  test("after approval the next song gets focus", async () => {
+    server({ review: five.slice(0, 3) });
+    const { user } = open("/needs-you");
+    await user.click(await screen.findByRole("button", { name: /^Tune 2/ })); // not the first one
+    expect(screen.getByRole("heading", { name: "Tune 2" })).toHaveFocus();
+    expect(screen.queryByRole("group", { name: "Tune 1" })).not.toBeInTheDocument();
+    for (const next of ["Tune 3", "Tune 1"]) {
+      await user.click(screen.getAllByRole("radio")[0] as HTMLElement);
+      await user.click(button("Use this match"));
+      await openSong(next);
+      expect(screen.getByRole("heading", { name: next })).toHaveFocus();
+      expect(button("Use this match")).toBeDisabled();
+    }
+    await user.click(screen.getAllByRole("radio")[0] as HTMLElement);
+    await user.click(button("Use this match"));
+    await waitFor(async () => {
+      expect(await title()).toHaveTextContent("Nothing needs you right now.");
+    });
+    expect(await title()).toHaveFocus();
+  });
+
+  test("the first song is open at first, and does not take the focus", async () => {
+    server({ review: five });
+    open("/needs-you");
+    await openSong("Tune 1");
+    expect(document.body).toHaveFocus();
+    expect(screen.getAllByRole("group")).toHaveLength(1);
+    const closed = screen.getAllByRole("button", { name: /^Tune/ });
+    expect(closed.map((one) => one.textContent)).toEqual(
+      [2, 3, 4, 5].map((id) => `Tune ${id} Paper Lanterns 3:30`),
+    );
+  });
+
+  test("nothing jumps when an event arrives", async () => {
+    const { routes } = server({ review: five.slice(1, 4) });
+    const { user } = open("/needs-you");
+    await user.click(await screen.findByRole("radio", { name: /^Video 2b/ }));
+    // The search has found two more, and by their place in the move they come first.
+    routes["GET /review"] = [five[0], ...five.slice(1, 4).toReversed(), five[4]];
+    send({ type: "song", id: 1, status: "review" });
+    await waitFor(async () => {
+      expect(await title()).toHaveTextContent("5 songs need your choice");
+    });
+    const titles = (await part("To review")).getAllByRole("heading", { level: 3 });
+    expect(titles.map((one) => one.textContent.slice(0, 6))).toEqual(
+      [2, 3, 4, 1, 5].map((id) => `Tune ${id}`),
+    );
+    expect(screen.getByRole("radio", { name: /^Video 2b/ })).toBeChecked();
+    expect(screen.getByRole("radio", { name: /^Video 2b/ })).toHaveFocus();
+  });
+
+  test("an answer that was on its way does not bring a decided song back", async () => {
+    const { routes } = server({ review: five.slice(0, 2) });
+    const { user } = open("/needs-you");
+    await user.click(await screen.findByRole("radio", { name: /^Video 1a/ }));
+    let answer: (songs: ReviewSong[]) => void = () => undefined;
+    const answers = [new Promise<ReviewSong[]>((resolve) => (answer = resolve))];
+    routes["GET /review"] = () => answers.shift() ?? five.slice(1, 2);
+    routes["POST /review/1"] = { track_id: 1, status: "waiting" };
+    send({ type: "song", id: 9, status: "moved" });
+    await user.click(button("Use this match"));
+    await openSong("Tune 2");
+    answer(five.slice(0, 2));
+    await act(() => new Promise((done) => setTimeout(done, 20)));
+    expect(await title()).toHaveTextContent("1 song needs your choice");
+  });
+
+  test("a song that was decided on another device gives way to the next", async () => {
+    const { routes } = server({ review: five.slice(0, 2) });
+    open("/needs-you");
+    await openSong("Tune 1");
+    routes["GET /review"] = five.slice(1, 2);
+    send({ type: "song", id: 1, status: "waiting" });
+    await openSong("Tune 2");
+  });
+});
+
+describe("the order of the likes", () => {
+  const note = "Songs you approve now will appear nearer the top of your likes.";
+
+  test("late approval shows the order note", async () => {
+    server({ review: [aReviewSong(1, { liked: false }), aReviewSong(2), aReviewSong(3)] });
+    open("/needs-you");
+    expect(await screen.findAllByText(note)).toHaveLength(1);
+  });
+
+  test("songs that only go to playlists do not change it", async () => {
+    server({ review: [aReviewSong(1, { liked: false })] });
+    open("/needs-you");
+    await openSong("Tune 1");
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+  });
+});
+
+describe("songs that failed", () => {
+  test("failed songs show the reason, and Choose another match only when the video is the problem", async () => {
+    server({
+      failed: [
+        aFailedSong(1, "busy", { artists: ["Ada Merritt", "Niko Papadakis"] }),
+        aFailedSong(2, "video_removed"),
+        aFailedSong(3, "rating_disabled"),
+      ],
+    });
+    open("/needs-you");
+    expect(await title()).toHaveTextContent("3 songs could not be moved");
+    const failed = await part("Could not be moved");
+    const rows = failed.getAllByRole("listitem").map((row) => [
+      row.querySelector("p")?.textContent,
+      within(row)
+        .getAllByRole("button")
+        .map((one) => one.textContent),
+    ]);
+    expect(rows).toEqual([
+      ["YouTube did not respond.", ["Retry Tune 1"]],
+      ["The video was removed.", ["Choose another match for Tune 2"]],
+      ["Likes are turned off for this video.", ["Choose another match for Tune 3"]],
+    ]);
+    expect(failed.getByText("Ada Merritt, Niko Papadakis")).toBeVisible();
+    expect(screen.queryByRole("region", { name: "To review" })).not.toBeInTheDocument();
+  });
+
+  test("a song that failed in two playlists gives both reasons", async () => {
+    const reasons: FailedSong["reasons"] = [
+      { kind: "playlist_full", text: "The YouTube playlist “Mix” is full." },
+      { kind: "playlist_gone", text: "The YouTube playlist “Gym” no longer exists." },
+    ];
+    server({ failed: [aFailedSong(1, "busy", { reasons })] });
+    open("/needs-you");
+    for (const { text } of reasons) expect(await screen.findByText(text)).toBeVisible();
+  });
+
+  test("Retry tries this song again, and the next one gets the focus", async () => {
+    const { asked } = server({ failed: [aFailedSong(1, "busy"), aFailedSong(2, "busy")] });
+    const { user } = open("/needs-you");
+    await user.click(await screen.findByRole("button", { name: "Retry Tune 1" }));
+    await waitFor(async () => {
+      expect(await title()).toHaveTextContent("1 song could not be moved");
+    });
+    expect(posted(asked)).toEqual([["POST /failures/retry", { track_ids: [1] }]]);
+    expect(screen.getByRole("heading", { name: "Tune 2" })).toHaveFocus();
+    await user.click(button("Retry Tune 2"));
+    await waitFor(async () => {
+      expect(await title()).toHaveFocus();
+    });
+  });
+
+  test("Retry all sends an empty list", async () => {
+    const { asked } = server({ failed: [aFailedSong(1, "busy"), aFailedSong(2, "busy")] });
+    const { user } = open("/needs-you");
+    await user.click(await screen.findByRole("button", { name: "Retry all" }));
+    await waitFor(async () => {
+      expect(await title()).toHaveTextContent("Nothing needs you right now.");
+    });
+    expect(posted(asked)).toEqual([["POST /failures/retry", { track_ids: [] }]]);
+    expect(await title()).toHaveFocus();
+  });
+
+  test.each([
+    ["one song", [aFailedSong(1, "busy")]],
+    [
+      "one song beside others where only another video helps",
+      [
+        aFailedSong(1, "busy"),
+        aFailedSong(2, "rating_disabled"),
+        aFailedSong(3, "rating_disabled"),
+      ],
+    ],
+  ])("there is no Retry all for %s", async (_, failed) => {
+    server({ failed });
+    open("/needs-you");
+    expect(await screen.findByRole("button", { name: "Retry Tune 1" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Retry all" })).not.toBeInTheDocument();
+  });
+
+  test("Retry all says what it does about videos that were removed", async () => {
+    server({ failed: [aFailedSong(1, "video_removed"), aFailedSong(2, "busy")] });
+    open("/needs-you");
+    expect(await screen.findByRole("button", { name: "Retry all" })).toBeVisible();
+    expect(
+      screen.getByText("Segue searches again for songs whose video was removed."),
+    ).toBeVisible();
+  });
+
+  test("why a retry was refused stands next to that song", async () => {
+    const busy = "YouTube is busy right now. Try again in a little while.";
+    server(
+      { failed: [aFailedSong(1, "busy"), aFailedSong(2, "busy")] },
+      {},
+      { "POST /failures/retry": refuse(503, busy) },
+    );
+    const { user } = open("/needs-you");
+    await user.click(await screen.findByRole("button", { name: "Retry Tune 2" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(busy);
+    expect(alert.closest("li")).toHaveTextContent("Tune 2");
+  });
+
+  test("without another video it asks for a link", async () => {
+    server({ failed: [aFailedSong(1, "video_removed", { candidates: [] })] });
+    const { user } = open("/needs-you");
+    await user.click(
+      await screen.findByRole("button", { name: "Choose another match for Tune 1" }),
+    );
+    expect(screen.getByText("Segue found no other video for this song.")).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Paste a YouTube link" })).toBeVisible();
+  });
+
+  test("Choose another match opens the song in its place", async () => {
+    const { asked } = server({
+      review: [aReviewSong(1)],
+      failed: [aFailedSong(2, "video_removed"), aFailedSong(3, "busy")],
+    });
+    const { user } = open("/needs-you");
+    expect(await title()).toHaveTextContent("1 song needs your choice, 2 could not be moved");
+    await user.click(button("Choose another match for Tune 2"));
+    await openSong("Tune 2");
+    expect(screen.getByRole("heading", { name: "Tune 2" })).toHaveFocus();
+    expect(screen.getAllByRole("group")).toHaveLength(1); // the other one is closed
+    await user.click(screen.getByRole("radio", { name: /^Video 2a/ }));
+    await user.click(button("Use this match"));
+    await waitFor(async () => {
+      expect(await title()).toHaveTextContent("1 song needs your choice, 1 could not be moved");
+    });
+    expect(posted(asked)).toEqual([["POST /review/2", { video_id: "2a" }]]);
+    expect(screen.getByRole("heading", { name: "Tune 3" })).toHaveFocus();
+  });
+});
+
+describe("nothing to do", () => {
+  test("nothing left shows: Nothing needs you right now.", async () => {
+    server({});
+    open("/needs-you");
+    expect(await title()).toHaveTextContent("Nothing needs you right now.");
+    expect(screen.queryByRole("region")).not.toBeInTheDocument();
+  });
+
+  test("without the songs the page says why", async () => {
+    server({}, {}, { "GET /failures": refuse(500, "Something went wrong inside Segue.") });
+    open("/needs-you");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Something went wrong");
+  });
+});
+
+describe("a link from the shelf", () => {
+  const songs = {
+    review: [aReviewSong(1), aReviewSong(2)],
+    failed: [aFailedSong(3, "busy"), aFailedSong(4, "rating_disabled")],
+    skipped: [aReviewSong(5)],
+  };
+
+  test("opens that song", async () => {
+    const { asked } = server(songs);
+    open("/needs-you#song-2");
+    await openSong("Tune 2");
+    expect(screen.getByRole("heading", { name: "Tune 2" })).toHaveFocus();
+    expect(asked.map((one) => one.route)).not.toContain("GET /skipped"); // not needed
+  });
+
+  test("leads to a failed song too", async () => {
+    server(songs);
+    open("/needs-you#song-3");
+    expect(await screen.findByRole("heading", { name: "Tune 3" })).toHaveFocus();
+  });
+
+  test("a failed song that needs another video is opened", async () => {
+    server(songs);
+    open("/needs-you#song-4");
+    await openSong("Tune 4");
+    expect(screen.getByRole("heading", { name: "Tune 4" })).toHaveFocus();
+  });
+
+  test("a song that was skipped can be chosen after all", async () => {
+    const { asked } = server({ skipped: songs.skipped }, { state: "finished" });
+    const { user } = open("/needs-you#song-5");
+    await openSong("Tune 5");
+    expect(await title()).toHaveTextContent("Nothing needs you right now.");
+    expect((await part("You skipped this song")).getAllByRole("listitem")).toHaveLength(1);
+    expect(screen.getByRole("heading", { name: "Tune 5" })).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "Skip this song" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: /^Video 5a/ }));
+    await user.click(button("Use this match"));
+    await waitFor(async () => {
+      expect(await title()).toHaveFocus();
+    });
+    expect(screen.queryByRole("region")).not.toBeInTheDocument();
+    expect(posted(asked)).toEqual([["POST /review/5", { video_id: "5a" }]]);
+  });
+
+  test.each(["#song-99", "#song-", "#other", ""])(
+    "an address that ends in “%s” opens the page normally",
+    async (hash) => {
+      server(songs);
+      open(`/needs-you${hash}`);
+      await openSong("Tune 1");
+      expect(document.body).toHaveFocus();
+      expect(await title()).toHaveTextContent("2 songs need your choice, 2 could not be moved");
+    },
+  );
+});

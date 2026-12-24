@@ -14,8 +14,18 @@ STATES = {
     "tenth_day": "running",
     "waiting": "running",
     "signed_out": "paused",
+    "needs_you": "finished",
 }
-AFTER_THE_TEST = ("ready", "running", "tenth_day", "waiting", "paused", "signed_out", "checking")
+AFTER_THE_TEST = (
+    "ready",
+    "running",
+    "tenth_day",
+    "waiting",
+    "paused",
+    "signed_out",
+    "needs_you",
+    "checking",
+)
 
 
 @pytest.mark.parametrize("name", [name for name in SCENES if name != "waiting"])
@@ -47,6 +57,16 @@ async def test_the_songs_of_the_third_day_are_done(tmp_path: Path) -> None:
         boards = _what_boards_hold(await rig.get("/migration/shelf"))
         assert [kind for kind, _ in boards[:4]] == ["past", "past", "today", "planned"]
         assert "waiting" not in boards[2][1]
+
+
+async def test_songs_need_the_user_in_every_way(tmp_path: Path) -> None:
+    async with open_scene("needs_you", "unsure", tmp_path) as rig:
+        assert (await rig.get("/migration"))["waiting_for"] == "tomorrow"
+        review = await rig.get("/review")
+        assert len(review) > 10
+        assert {len(song["candidates"]) for song in review} == {0, 1, 2, 3, 4, 5}
+        kinds = {one["kind"] for song in await rig.get("/failures") for one in song["reasons"]}
+        assert kinds == {"rating_disabled", "video_removed", "unknown"}
 
 
 @pytest.mark.parametrize("library", LIBRARIES)

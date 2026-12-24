@@ -31,6 +31,8 @@ function server(state: MoveState, more: Record<string, unknown> = {}) {
     "GET /migration/test": aSongTest(5),
     "GET /limits": limits,
     "GET /by-hand": [],
+    "GET /review": [],
+    "GET /failures": [],
     "POST /plan": aPlan(),
     ...more,
   });

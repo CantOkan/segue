@@ -242,6 +242,18 @@ async def signed_out(rig: AppRig) -> None:
     await rig.until_state("paused")
 
 
+async def needs_you(rig: AppRig) -> None:
+    """The songs of the first day are done. YouTube was not sure about some and refused three, so
+    this fits best with the library `unsure`."""
+    await _started(rig, days_ago=0)
+    rig.youtube.fail_next_call("videos.rate", 403, "videoRatingDisabled")
+    rig.youtube.fail_next_call("videos.rate", 404, "videoNotFound")
+    rig.youtube.fail_next_call("videos.rate", 400, "somethingOdd")
+    await rig.post("/migration/start")
+    if not await _day_is_over(rig):
+        await rig.until_state("finished")
+
+
 async def checking(rig: AppRig) -> None:
     """All songs are handled. Spotify does not answer the final check, so it stays on."""
     assert isinstance(rig.internet, SlowInternet)
@@ -266,6 +278,7 @@ SCENES: dict[str, Callable[[AppRig], Awaitable[None]]] = {
         waiting,
         paused,
         signed_out,
+        needs_you,
         checking,
     )
 }

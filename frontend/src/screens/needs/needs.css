@@ -1,0 +1,240 @@
+/* Songs that need the user, and in one of them the videos to choose from. Both have the same
+   columns: radio button, title, artist, link to listen, length. */
+
+.to-review {
+  max-width: 860px;
+  margin-top: 48px;
+}
+
+.to-review > h2 + p {
+  margin-top: 6px;
+}
+
+.to-review .spotify img {
+  margin-top: 28px;
+}
+
+.needs {
+  --columns: 21px minmax(0, 1.6fr) minmax(0, 1fr) 80px 74px;
+}
+
+.needs > li {
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+
+.needs .song {
+  display: grid;
+  grid-template-columns: var(--columns);
+  column-gap: 16px;
+  align-items: baseline;
+  padding: 10px 0;
+}
+
+.needs .song .title {
+  grid-column: 1 / 3;
+}
+
+.needs .time {
+  grid-column: -2 / -1;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.needs h3 {
+  font: inherit;
+}
+
+/* A closed song is one button as wide as the list. */
+.needs button.song {
+  width: 100%;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.needs button.song .title {
+  justify-self: start;
+  text-decoration: underline 1px;
+  text-underline-offset: 4px;
+}
+
+.needs button.song:hover .title {
+  text-decoration-thickness: 2px;
+}
+
+.needs .open {
+  padding: 6px 0 24px;
+}
+
+.needs .open .title {
+  font-size: 20px;
+  font-weight: 680;
+  line-height: 1.3;
+}
+
+/* The videos */
+
+.choice {
+  display: grid;
+  grid-template-columns: var(--columns);
+  column-gap: 16px;
+  align-items: baseline;
+  border-top: 1px solid var(--ink-22);
+}
+
+.choice.chosen {
+  background: color-mix(in srgb, var(--petrol) 11%, transparent);
+}
+
+/* The whole row can be clicked. The link lies over its place in it. */
+.choice label {
+  display: grid;
+  grid-row: 1;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  padding: 10px 0;
+  cursor: pointer;
+}
+
+.choice input {
+  align-self: start;
+}
+
+.choice > a {
+  display: inline-flex; /* so that the icon is not underlined */
+  grid-area: 1 / 4;
+  gap: 6px;
+  align-items: center;
+  align-self: start;
+  margin-top: 10px;
+}
+
+.choice .apart {
+  grid-column: 2 / -1;
+  font-size: 16px;
+}
+
+.youtube img {
+  display: block;
+}
+
+.choices .field {
+  max-width: none;
+  padding: 4px 0 12px 37px;
+}
+
+.choices .field:first-of-type {
+  padding: 0;
+}
+
+.choices > p + .field {
+  margin-top: 14px;
+}
+
+/* The choice right above it says the same. */
+.choice + .field label {
+  position: absolute;
+  clip-path: inset(50%);
+}
+
+.needs form > .notice {
+  margin-top: 14px;
+}
+
+/* Songs that failed. Their mark is what they look like on the shelf. */
+
+.failed:not(.open) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 214px;
+  gap: 0 24px;
+  align-items: center;
+  min-height: 74px;
+  padding: 10px 0;
+}
+
+.failed .title {
+  font-weight: 600;
+}
+
+.failed .who {
+  position: relative;
+  padding-left: 24px;
+}
+
+.failed .who .by {
+  display: block;
+}
+
+.failed .who::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 10px;
+  max-height: 48px;
+  background: var(--plum);
+  clip-path: polygon(0 0, 50% 6px, 100% 0, 100% 100%, 0 100%);
+}
+
+.failed .button {
+  justify-self: start;
+}
+
+.failed p + p {
+  margin-top: 0;
+}
+
+.failed .notice {
+  grid-column: 1 / -1;
+  margin-top: 6px;
+}
+
+.retry-all {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  align-items: center;
+  margin-top: 14px;
+}
+
+@media (max-width: 640px) {
+  .needs {
+    --columns: 21px minmax(0, 1fr) auto;
+  }
+
+  .needs .by {
+    grid-row: 2;
+    grid-column: 1 / 3;
+    font-size: 16px;
+  }
+
+  .choice :is(.by, .apart) {
+    grid-column: 2;
+  }
+
+  .needs .time {
+    grid-row: 1;
+  }
+
+  .choice > a {
+    grid-area: 1 / 3;
+    align-self: end;
+    margin: 0 0 10px;
+  }
+
+  .choice .apart {
+    grid-row: 3;
+  }
+
+  .failed:not(.open) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding: 14px 0;
+  }
+}

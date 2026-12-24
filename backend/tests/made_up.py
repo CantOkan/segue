@@ -168,6 +168,48 @@ def many(rig: AppRig) -> None:
         rig.youtube.add_playlist(name)
 
 
+def unsure(rig: AppRig) -> None:
+    """120 likes. For every sixth one YouTube has no video that is surely right."""
+    all_tunes = tunes(114) + _in_other_scripts()
+    all_tunes[14] = song(
+        "tune-long",
+        "Live at the Harbour Arena (Remastered 2011, with an introduction that the band tells "
+        "for longer than the song itself)",
+        ("Paper Lanterns", "The Night Ferries", "Glasshouse Choir"),
+        duration_ms=286_000,
+    )
+    for number, tune in enumerate(all_tunes):
+        rig.spotify.add_like(tune)
+        if number % 6 == 2:
+            _almost_on_youtube(rig, tune, videos=number // 6 % 6)
+        else:
+            _on_youtube(rig, tune)
+
+
+def _almost_on_youtube(rig: AppRig, tune: Tune, videos: int) -> None:
+    """So many videos that are more or less like this song."""
+    title, artist = tune["name"], tune["artists"][0]["name"]
+    seconds = tune["duration_ms"] // 1000
+    for number, (name, channel, longer) in enumerate(
+        (
+            (f"{title} (Live at the Harbour Arena)", f"{artist} - Topic", 18),
+            (f"{artist} - {title} (cover)", "guitarfan71", -7),
+            (f"{artist} – {title} live 1992, full version with the long guitar solo", "Tapes", 95),
+            (f"{title} (Karaoke, {artist})", "Sing with Harbour Records", 2),
+            (f"{artist} {title} 10 hours", "Sleep Sounds and More", 36_000),
+        )[:videos]
+    ):
+        minutes, rest = divmod(seconds + longer, 60)
+        rig.youtube.add_video(
+            FakeVideo(
+                f"{number}{tune['id']}".ljust(11, "_"),
+                name,
+                channel=channel,
+                duration=f"PT{minutes}M{rest}S",
+            )
+        )
+
+
 def few(rig: AppRig) -> None:
     """Six songs: one more than a test."""
     for tune in _in_other_scripts():
@@ -181,5 +223,5 @@ def small(rig: AppRig) -> None:
 
 
 LIBRARIES: dict[str, Callable[[AppRig], None]] = {
-    one.__name__: one for one in (typical, likes, many, few, small)
+    one.__name__: one for one in (typical, likes, many, unsure, few, small)
 }

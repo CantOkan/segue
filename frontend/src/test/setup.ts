@@ -10,6 +10,8 @@ class NoResizes {
   disconnect() {}
 }
 
+Element.prototype.scrollIntoView = () => {}; // jsdom has none
+
 beforeEach(() => {
   // Always the day before Christmas 2026, 15:00 in Istanbul: the days in `fakeApi.ts` are around it.
   vi.useFakeTimers({
