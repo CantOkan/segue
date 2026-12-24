@@ -1,16 +1,20 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef } from "react";
+import { arrivalsOf } from "../api/arrivals";
 import { daysAfter } from "../copy/shelf";
 import { SpotifyLogo } from "../ui/SpotifyLogo";
 import { Board } from "./Board";
 import type { Day } from "./days";
 import { nearestTo, onShelf, scaleOf } from "./drawing";
 import { PhoneBoard } from "./PhoneBoard";
+import { useFocusOnSong } from "./useFocusOnSong";
 import { useIsPhone } from "./useIsPhone";
 import "./shelf.css";
 
 /** The songs of a move as records: a board for each day, and on it a spine for each song. */
 export function Shelf({ days }: { days: Day[] }) {
   const isPhone = useIsPhone();
+  const arrivals = arrivalsOf(useQueryClient());
   const list = useRef<HTMLOListElement>(null);
   const { shown, rest } = onShelf(days);
   const scale = scaleOf(days.map((day) => day.board));
@@ -28,20 +32,22 @@ export function Shelf({ days }: { days: Day[] }) {
     const spines = list.current?.querySelectorAll('[role="listbox"]')[index]?.children;
     (spines?.[nearestTo(middle, songs)] as HTMLElement | undefined)?.focus();
   }, []);
+  const keepFocus = useFocusOnSong(list);
 
   return (
     <>
       <div className="source">
         <SpotifyLogo />
       </div>
-      <ol className="shelf" ref={list}>
-        {shown.map((day) =>
-          isPhone ? (
-            <PhoneBoard key={day.board.starts_at} {...day} scale={scale} />
+      <ol className="shelf" ref={list} {...keepFocus}>
+        {shown.map((day) => {
+          const props = { ...day, scale, arrivals };
+          return isPhone ? (
+            <PhoneBoard key={day.board.starts_at} {...props} />
           ) : (
-            <Board key={day.board.starts_at} {...day} scale={scale} onLeave={toOtherBoard} />
-          ),
-        )}
+            <Board key={day.board.starts_at} {...props} onLeave={toOtherBoard} />
+          );
+        })}
         {last && <li className="days-after">{daysAfter(rest.length, new Date(last.starts_at))}</li>}
       </ol>
     </>

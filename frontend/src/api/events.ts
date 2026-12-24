@@ -1,6 +1,7 @@
 import { type QueryClient, type QueryKey, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
-import type { MoveEvent, Shelf } from "./client";
+import { rememberArrival } from "./arrivals";
+import type { Board, MoveEvent, Shelf, ShelfSong } from "./client";
 import { SONG_TEST, queries } from "./queries";
 
 /** Keeps what the page shows up to date while the move goes on. Used once, in `App`.
@@ -31,6 +32,7 @@ function apply(client: QueryClient, askAgain: AskAgain, event: MoveEvent): void 
     }
     askAgain(SONG_TEST);
   } else if (event.type === "song") {
+    if (event.status === "moved") rememberArrival(client, event.id);
     const before = client.getQueryData(queries.shelf.queryKey);
     client.setQueryData(queries.shelf.queryKey, (shelf) =>
       shelf === undefined ? undefined : withStatus(shelf, event.id, event.status),
@@ -60,8 +62,7 @@ function newAsker(client: QueryClient): { askAgain: AskAgain; stop: () => void }
   return { askAgain, stop };
 }
 
-/** What an event does not say: why a song failed, and that a song planned for a later day is now
- * one of today's. */
+/** What an event does not say: why a song failed, and what is left for the days to come. */
 function changesMore(shelf: Shelf | undefined, { id, status }: SongEvent): boolean {
   const board = shelf?.boards.find((one) => one.songs.some((song) => song.id === id));
   if (board === undefined) return false;
@@ -77,12 +78,37 @@ function withStatus(shelf: Shelf, id: number, status: Status): Shelf {
   const board = shelf.boards.find((one) => one.songs.some((song) => song.id === id));
   const before = board?.songs.find((song) => song.id === id);
   if (board === undefined || before === undefined || before.status === status) return shelf;
-  const songs = board.songs.map((song) =>
-    song === before ? { ...song, status, reason: null } : song,
-  );
+  const song = { ...before, status, reason: null };
   return {
     ...shelf,
     moved: shelf.moved + Number(status === "moved") - Number(before.status === "moved"),
-    boards: shelf.boards.map((one) => (one === board ? { ...board, songs } : one)),
+    boards:
+      board.kind === "planned" && status !== "waiting"
+        ? withToday(shelf.boards, song)
+        : withSong(shelf.boards, song),
   };
+}
+
+function withSong(boards: Board[], song: ShelfSong): Board[] {
+  return boards.map((board) =>
+    board.songs.some((one) => one.id === song.id)
+      ? { ...board, songs: board.songs.map((one) => (one.id === song.id ? song : one)) }
+      : board,
+  );
+}
+
+/** A day can have room for more songs than expected. What is done with a song today belongs on
+ * today's board, before those that still wait there. */
+function withToday(boards: Board[], song: ShelfSong): Board[] {
+  if (!boards.some((board) => board.kind === "today")) return withSong(boards, song);
+  return boards
+    .map((board) => {
+      if (board.kind === "today") {
+        const place = board.songs.findLastIndex((one) => one.status !== "waiting") + 1;
+        return { ...board, songs: board.songs.toSpliced(place, 0, song) };
+      }
+      const songs = board.songs.filter((one) => one.id !== song.id);
+      return songs.length === board.songs.length ? board : { ...board, songs };
+    })
+    .filter((board) => board.kind === "today" || board.songs.length > 0);
 }

@@ -7,6 +7,8 @@ interface Props {
   song: ShelfSong;
   /** How many seconds a full board holds. */
   scale: number;
+  /** The songs that have just moved. The same set every time. */
+  arrivals: ReadonlySet<number>;
 }
 
 interface SpineProps extends Props {
@@ -17,11 +19,12 @@ interface SpineProps extends Props {
 }
 
 /** One song on a board that is a list box: `Board` handles the pointer and the keys. */
-export const Spine = memo(function Spine({ song, scale, isOpen, isStop }: SpineProps) {
-  const { className, style } = useDrawing(song, scale);
+export const Spine = memo(function Spine({ song, isOpen, isStop, ...drawing }: SpineProps) {
+  const { className, style } = useDrawing({ song, ...drawing });
   return (
     <div
       role="option"
+      data-song={song.id}
       aria-label={spineLabel(song)}
       aria-selected={isStop}
       tabIndex={isStop ? 0 : -1}
@@ -34,14 +37,15 @@ export const Spine = memo(function Spine({ song, scale, isOpen, isStop }: SpineP
 });
 
 /** One song on a phone, where a spine is too narrow for a finger. */
-export const DrawnSpine = memo(function DrawnSpine({ song, scale }: Props) {
-  return <span {...useDrawing(song, scale)} />;
+export const DrawnSpine = memo(function DrawnSpine(props: Props) {
+  return <span {...useDrawing(props)} />;
 });
 
-function useDrawing({ status, artist, duration_s }: ShelfSong, scale: number) {
-  // Only a song that moves while the page is open slides into place.
+function useDrawing({ song, scale, arrivals }: Props) {
+  const { id, status, artist, duration_s } = song;
+  // Only a song that moves while the page is open slides into place, also on another board.
   const [last, setLast] = useState(status);
-  const [hasArrived, setHasArrived] = useState(false);
+  const [hasArrived, setHasArrived] = useState(() => status === "moved" && arrivals.has(id));
   if (status !== last) {
     setLast(status);
     setHasArrived(status === "moved");

@@ -300,6 +300,98 @@ describe("while songs move", () => {
   });
 });
 
+describe("when a spine moves to another board", () => {
+  const names = (board: HTMLElement) =>
+    within(board)
+      .getAllByRole("option")
+      .map((one) => one.getAttribute("aria-label"));
+
+  /** The first song of tomorrow moves today, because the day had more room than expected. */
+  async function moveOneOfTomorrow() {
+    const { routes } = server();
+    open("/");
+    const planned = within(await board(/^Thu 24 Dec/)).getAllByRole("option");
+    act(() => {
+      planned[0]?.focus();
+    });
+    routes["GET /migration/shelf"] = () => new Promise(() => undefined);
+    send({ type: "song", id: 105, status: "moved" });
+    await waitFor(async () => {
+      expect(names(await board(/^Today/))).toContain("Tune 105, Paper Lanterns, moved");
+    });
+    return { routes };
+  }
+
+  test("it slides into place there", async () => {
+    await moveOneOfTomorrow();
+    const arrived = [...document.querySelectorAll(".arrived")];
+    expect(arrived.map((one) => one.getAttribute("aria-label"))).toEqual([
+      "Tune 105, Paper Lanterns, moved",
+    ]);
+  });
+
+  test("the focus follows it", async () => {
+    await moveOneOfTomorrow();
+    const today = within(await board(/^Today/)).getAllByRole("option");
+    expect(today[3]).toHaveFocus();
+    expect(today[3]).toHaveAccessibleName("Tune 105, Paper Lanterns, moved");
+  });
+
+  /** Reads the shelf again, without these songs. */
+  async function without(focused: string, isGone: (song: ShelfSong) => boolean) {
+    const { routes } = server();
+    open("/");
+    const one = await spine(focused);
+    act(() => {
+      one.focus();
+    });
+    const shelf = aShelfOnDayTwo();
+    routes["GET /migration/shelf"] = {
+      ...shelf,
+      boards: shelf.boards
+        .map((day) => ({ ...day, songs: day.songs.filter((song) => !isGone(song)) }))
+        .filter((day) => day.songs.length > 0),
+    };
+    send({ type: "state", state: "running", reason: null });
+    await waitFor(() => {
+      expect(one).not.toBeInTheDocument();
+    });
+  }
+
+  test("if the song is gone, the focus goes to the nearest one of its board", async () => {
+    await without("Tune 110, Paper Lanterns, waiting", ({ id }) => id === 110);
+    expect(await spine("Tune 111, Paper Lanterns, waiting")).toHaveFocus();
+  });
+
+  test("and to the last one if there is none after it", async () => {
+    await without("Tune 188, Paper Lanterns, waiting", ({ id }) => id >= 187 && id <= 188);
+    expect(await spine("Tune 186, Paper Lanterns, waiting")).toHaveFocus();
+  });
+
+  test("without that board it goes to the heading", async () => {
+    await without("Tune 110, Paper Lanterns, waiting", ({ id }) => id >= 105 && id <= 188);
+    expect(await heading()).toHaveFocus();
+  });
+
+  test("a focus that is somewhere else stays there", async () => {
+    const { routes } = server();
+    open("/");
+    await boards();
+    const pause = screen.getByRole("button", { name: "Pause" });
+    const one = await spine("Tune 110, Paper Lanterns, waiting");
+    act(() => {
+      one.focus();
+      pause.focus();
+    });
+    routes["GET /migration/shelf"] = () => new Promise(() => undefined);
+    send({ type: "song", id: 110, status: "moved" });
+    await waitFor(() => {
+      expect(one).not.toBeInTheDocument();
+    });
+    expect(pause).toHaveFocus();
+  });
+});
+
 describe("as a list", () => {
   test("Show as a list gives a table with the same songs", async () => {
     server({ "GET /migration/shelf": withSong(103, { reason: "The video was removed." }) });

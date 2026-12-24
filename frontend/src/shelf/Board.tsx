@@ -18,6 +18,8 @@ import { Spine } from "./Spine";
 export interface BoardProps extends Day {
   /** How many seconds a full board holds. */
   scale: number;
+  /** The songs that have just moved. The same set every time. */
+  arrivals: ReadonlySet<number>;
 }
 
 interface Props extends BoardProps {
@@ -26,7 +28,7 @@ interface Props extends BoardProps {
 }
 
 /** The songs of one day. One stop of the Tab key; the arrow keys go from spine to spine. */
-export const Board = memo(function Board({ board, name, size, scale, onLeave }: Props) {
+export const Board = memo(function Board({ board, name, size, scale, arrivals, onLeave }: Props) {
   const navigate = useNavigate();
   const { songs } = board;
   // Songs by their ID, because the order can change when the shelf is read again.
@@ -109,6 +111,7 @@ export const Board = memo(function Board({ board, name, size, scale, onLeave }: 
             key={song.id}
             song={song}
             scale={scale}
+            arrivals={arrivals}
             isOpen={song === open}
             isStop={song === stop}
           />

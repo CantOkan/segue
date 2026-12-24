@@ -5,7 +5,13 @@ import { BoardList } from "./BoardList";
 import { DrawnSpine } from "./Spine";
 
 /** A board whose spines are too narrow to tap: all of it is one button that opens its list. */
-export const PhoneBoard = memo(function PhoneBoard({ board, name, size, scale }: BoardProps) {
+export const PhoneBoard = memo(function PhoneBoard({
+  board,
+  name,
+  size,
+  scale,
+  arrivals,
+}: BoardProps) {
   const [isOpen, setIsOpen] = useState(false);
   return (
     <li className={`board ${board.kind} ${size}`}>
@@ -23,7 +29,7 @@ export const PhoneBoard = memo(function PhoneBoard({ board, name, size, scale }:
           <span className="counts">{boardCounts(board.songs).join(", ")}</span>
           <span className="spines" style={numbersOf(board.songs)}>
             {board.songs.map((song) => (
-              <DrawnSpine key={song.id} song={song} scale={scale} />
+              <DrawnSpine key={song.id} song={song} scale={scale} arrivals={arrivals} />
             ))}
           </span>
         </button>

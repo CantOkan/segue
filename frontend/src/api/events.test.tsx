@@ -3,6 +3,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, test } from "vitest";
 import { FakeEventSource, aMove, aShelf, fakeApi } from "../test/fakeApi";
+import type { Shelf } from "./client";
 import { useEvents } from "./events";
 import { newQueryClient, queries } from "./queries";
 
@@ -76,6 +77,60 @@ test.each([
     expect(asked.map((one) => one.route)).toEqual(["GET /migration/shelf"]);
   });
   expect(result.current.shelf).toBeDefined(); // it stays while the new one is on its way
+});
+
+describe("a song that was planned for a later day", () => {
+  /** What the page shows until the shelf has been read again. */
+  async function listenTo(shelf: Shelf) {
+    const started = start({ "GET /migration/shelf": shelf });
+    await waitFor(() => {
+      expect(started.result.current.shelf).toBeDefined();
+    });
+    started.routes["GET /migration/shelf"] = () => new Promise(() => undefined);
+    const boards = () =>
+      started.result.current.shelf?.boards.map((board) =>
+        board.songs.map((song) => `${song.id} ${song.status}`),
+      );
+    return { ...started, boards };
+  }
+
+  test.each(["moved", "review", "failed"] as const)(
+    "is at once on today’s board, before those that wait there: %s",
+    async (status) => {
+      const { boards } = await listenTo(
+        aShelf(["moved", "waiting"], ["waiting", "waiting"], ["waiting"]),
+      );
+      send({ type: "song", id: 3, status });
+      await waitFor(() => {
+        expect(boards()).toEqual([
+          ["1 moved", `3 ${status}`, "2 waiting"],
+          ["4 waiting"],
+          ["5 waiting"],
+        ]);
+      });
+    },
+  );
+
+  test("takes its board along if it was the last one there", async () => {
+    const { boards, result } = await listenTo(
+      aShelf(["moved", "review"], ["waiting"], ["waiting"]),
+    );
+    send({ type: "song", id: 3, status: "moved" });
+    await waitFor(() => {
+      expect(boards()).toEqual([["1 moved", "2 review", "3 moved"], ["4 waiting"]]);
+    });
+    expect(result.current.shelf?.moved).toBe(2);
+  });
+
+  test("stays where it is if it still waits, or if there is no board of today", async () => {
+    const shelf = aShelf([], ["skipped", "waiting"]);
+    const { boards } = await listenTo({ ...shelf, boards: shelf.boards.slice(1) });
+    send({ type: "song", id: 1, status: "waiting" });
+    send({ type: "song", id: 2, status: "moved" });
+    await waitFor(() => {
+      expect(boards()).toEqual([["1 waiting", "2 moved"]]);
+    });
+  });
 });
 
 test("an unknown song and an unknown event change nothing", async () => {
