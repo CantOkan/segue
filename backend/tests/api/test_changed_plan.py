@@ -164,6 +164,37 @@ async def test_going_back_after_a_restart_during_the_creation(rig: AppRig) -> No
     assert on_youtube(rig) == [("Mix", []), ("Mix", videos(MIX))]
 
 
+async def test_the_order_stays_when_other_songs_come_first(rig: AppRig) -> None:
+    """Back at the new playlist, its next songs are ones that follow those of the test."""
+    rig.playlist("Mix", tunes(7))
+    rig.playlist("Gym", ["Tune 7", "Tune 6"])
+    rig.youtube.add_playlist("Mix")
+    await rig.ready_to_choose()
+    await run_the_test(rig)
+    await rig.post("/migration/test/answer", {"appeared": True})
+    await rig.choose("Gym", "Mix", first=["Gym"], Mix="append")
+    await rig.choose("Gym", "Mix", first=["Gym"])
+    await to_the_end(rig)
+    assert on_youtube(rig) == [
+        ("Mix", []),
+        ("Mix", videos(tunes(7))),
+        ("Gym", videos(["Tune 7", "Tune 6"])),
+    ]
+
+
+async def test_a_made_playlist_with_a_changed_description_is_not_an_existing_one(
+    rig: AppRig,
+) -> None:
+    rig.playlist("Mix", tunes(6))
+    await rig.tested()
+    await rig.post("/migration/test/answer", {"appeared": True})
+    rig.youtube_playlist("Mix").description = "My own words"
+    await rig.restart()  # so that the playlists are read again
+    assert [one["same_name"] for one in (await rig.get("/library"))["lists"]] == [False, False]
+    lists = [{"id": rig.list_id("Mix"), "mode": "append"}]
+    await rig.refusal("/plan", {"lists": lists, "first": []}, 422)
+
+
 async def test_what_the_user_added_by_hand_is_not_added_again(rig: AppRig) -> None:
     """After the test, the user puts one of the songs into the new playlist."""
     rig.playlist("Mix", tunes(7))
@@ -307,6 +338,81 @@ async def test_failures_count_again_when_the_list_is_ticked_again(rig: AppRig) -
     await rig.post("/failures/retry", {"track_ids": []})
     await to_the_end(rig)
     assert on_youtube(rig) == [("Mix", videos(tunes(6)))]
+
+
+async def test_a_retry_leaves_failures_of_an_unticked_list_alone(rig: AppRig) -> None:
+    """The song failed in both lists. What was sent for the unticked one may have landed."""
+    rig.playlist("Mix", tunes(6))
+    rig.playlist("Gym", tunes(6))
+    rig.youtube.fail_next_call("playlistItems.insert", 400, "somethingOdd", times=2)
+    await rig.tested()
+    await rig.post("/migration/test/answer", {"appeared": True})
+    gym = rig.list_id("Gym")
+
+    def in_gym() -> list[tuple[str, bool]]:
+        return [
+            (one.state, one.attempts > 0)
+            for one in rig.writes("Tune 1", "entry")
+            if one.list_id == gym
+        ]
+
+    assert in_gym() == [("failed", True)]
+    await rig.choose("Mix")
+    assert await rig.post("/failures/retry", {"track_ids": []}) == {"songs": 1}
+    assert in_gym() == [("failed", True)]
+    await rig.choose("Mix", "Gym")
+    await rig.post("/failures/retry", {"track_ids": []})
+    await to_the_end(rig)
+    assert on_youtube(rig) == [("Mix", videos(tunes(6))), ("Gym", videos(tunes(6)))]
+
+
+async def test_a_retry_while_a_song_goes_to_the_old_playlist(rig: AppRig) -> None:
+    """YouTube had lost sight of the playlist. The song that still landed there counts for that
+    one, and not for the new one."""
+    titles = tunes(8)
+    rig.playlist("Mix", titles)
+    await rig.tested()
+    await rig.post("/migration/test/answer", {"appeared": True})
+    (old,) = rig.youtube.playlists.values()
+    rig.youtube.playlists.clear()
+    await rig.post("/migration/start")
+    await rig.until_state("finished")
+    rig.youtube.playlists[old.id] = old
+    rig.video("Another", "other-video")
+    rig.at_next(ITEMS, lambda: rig.post("/failures/retry", {"track_ids": []}), "POST")
+    await rig.post(f"/review/{rig.track_id('Tune 6')}", {"link": "https://youtu.be/other-video"})
+    await until(lambda: rig.migration().state != "finished")
+    await rig.until_state("finished")
+    before, after = on_youtube(rig)
+    assert sorted(before[1]) == sorted([*videos(titles[:5]), "other-video"])
+    assert after == ("Mix", [*videos(titles[:5]), "other-video", *videos(titles[6:])])
+    assert (await rig.get("/migration"))["report"]["missing"] == 0
+    assert await rig.get("/failures") == []
+
+
+async def test_a_retry_while_the_old_playlist_is_read(rig: AppRig) -> None:
+    """The same with an existing playlist: nothing more is sent to it after the retry."""
+    titles = tunes(8)
+    rig.playlist("Mix", titles)
+    old = rig.youtube.add_playlist("Mix")
+    await rig.ready_to_choose()
+    await rig.choose("Mix", Mix="append")
+    await run_the_test(rig)
+    await rig.post("/migration/test/answer", {"appeared": True})
+    rig.youtube.playlists.clear()
+    await rig.post("/migration/start")
+    await rig.until_state("finished")
+    rig.youtube.playlists[old.id] = old
+    rig.video("Another", "other-video")
+    rig.at_next(ITEMS, lambda: rig.post("/failures/retry", {"track_ids": []}), "GET")
+    await rig.post(f"/review/{rig.track_id('Tune 6')}", {"link": "https://youtu.be/other-video"})
+    await until(lambda: rig.migration().state != "finished")
+    await rig.until_state("finished")
+    assert on_youtube(rig) == [
+        ("Mix", videos(titles[:5])),
+        ("Mix", [*videos(titles[:5]), "other-video", *videos(titles[6:])]),
+    ]
+    assert await rig.get("/failures") == []
 
 
 async def test_a_retry_while_the_lost_playlist_is_still_being_used(rig: AppRig) -> None:

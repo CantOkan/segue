@@ -88,6 +88,7 @@ async def test_the_test_finds_the_wrong_account(rig: AppRig) -> None:
     assert len(rig.youtube.likes) == 5
     assert len(old.items) == 5
     searches = rig.calls(SEARCH)
+    rig.change_migration(test_passed=True, test_goal=5)  # whatever a test left behind
 
     first = use_second_channel(rig)
     before = {id: list(one.items) for id, one in first.items()}
@@ -98,6 +99,7 @@ async def test_the_test_finds_the_wrong_account(rig: AppRig) -> None:
         "choosing",
         False,
     )
+    assert rig.migration().test_goal is None
     lists = (await rig.get("/library"))["lists"]
     assert [(one["name"], one["mode"], one["same_name"]) for one in lists] == [
         ("Liked Songs", "new", False),
