@@ -10,34 +10,49 @@ import { queries } from "./queries";
 export function useEvents(): void {
   const client = useQueryClient();
   useEffect(() => {
+    const { askAgain, stop } = newAsker(client);
     const source = new EventSource("/api/migration/events");
     source.onmessage = ({ data }: MessageEvent<string>) => {
-      apply(client, JSON.parse(data) as MoveEvent);
+      apply(client, askAgain, JSON.parse(data) as MoveEvent);
     };
     return () => {
       source.close();
+      stop();
     };
   }, [client]);
 }
 
-function apply(client: QueryClient, event: MoveEvent): void {
+type AskAgain = (queryKey: QueryKey) => void;
+
+function apply(client: QueryClient, askAgain: AskAgain, event: MoveEvent): void {
   if (event.type === "state") {
     for (const { queryKey } of [queries.move, queries.shelf, queries.connections]) {
-      void askAgain(client, queryKey);
+      askAgain(queryKey);
     }
   } else if (event.type === "song") {
     client.setQueryData(queries.shelf.queryKey, (shelf) =>
       shelf === undefined ? undefined : withStatus(shelf, event.id, event.status),
     );
-    if (client.isFetching(queries.shelf) > 0) void askAgain(client, queries.shelf.queryKey);
+    if (client.isFetching(queries.shelf) > 0) askAgain(queries.shelf.queryKey);
   }
 }
 
-/** An answer that is on its way can be older than the event, so it is given up first:
- * `invalidateQueries` alone waits for it if it is the first one. */
-async function askAgain(client: QueryClient, queryKey: QueryKey): Promise<void> {
-  await client.cancelQueries({ queryKey });
-  await client.invalidateQueries({ queryKey });
+/** An answer that is on its way can be older than an event. It may still arrive, so that events
+ * that keep coming cannot hold up the page, and then one more question covers them all. */
+function newAsker(client: QueryClient): { askAgain: AskAgain; stop: () => void } {
+  const waiting = new Set<QueryKey>();
+  const askAgain = (queryKey: QueryKey) => {
+    if (client.isFetching({ queryKey }) > 0) {
+      waiting.add(queryKey);
+    } else {
+      waiting.delete(queryKey);
+      void client.invalidateQueries({ queryKey });
+    }
+  };
+  const stop = client.getQueryCache().subscribe(() => {
+    waiting.forEach(askAgain);
+  });
+  return { askAgain, stop };
 }
 
 type Status = Shelf["boards"][number]["songs"][number]["status"];

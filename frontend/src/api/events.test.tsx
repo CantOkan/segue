@@ -1,7 +1,7 @@
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import { FakeEventSource, aMove, aShelf, fakeApi } from "../test/fakeApi";
 import { useEvents } from "./events";
 import { newQueryClient, queries } from "./queries";
@@ -132,6 +132,67 @@ test("a state that changes during the first load of the move is not missed", asy
   answer(aMove({ state: "checking", test_passed: true }));
   await waitFor(() => {
     expect(result.current.move?.state).toBe("finished");
+  });
+});
+
+const SONGS = 20;
+const shelfWith = (moved: number) =>
+  aShelf(Array.from({ length: SONGS }, (_, index) => (index < moved ? "moved" : "waiting")));
+
+describe("a burst of events during one slow load ends in one more load", () => {
+  const slowly = () => {
+    const answers: ((shelf: unknown) => void)[] = [];
+    return { answers, load: () => new Promise((resolve) => answers.push(resolve)) };
+  };
+
+  test.each([
+    ["the first load", true],
+    ["a later load", false],
+  ])("songs during %s", async (_, isFirst) => {
+    const { answers, load } = slowly();
+    const { result, routes, asked, client } = isFirst
+      ? start({ "GET /migration/shelf": load })
+      : await listen();
+    routes["GET /migration/shelf"] = load;
+    if (!isFirst) void client.invalidateQueries(queries.shelf);
+    await waitFor(() => {
+      expect(answers).toHaveLength(1);
+    });
+    for (let id = 1; id <= SONGS; id++) {
+      send({ type: "song", id, status: "moved" });
+      await act(() => new Promise((resolve) => setTimeout(resolve, 1)));
+    }
+    expect(answers).toHaveLength(1); // the running load may end
+    answers[0]?.(shelfWith(3)); // from before most of the events
+    await waitFor(() => {
+      expect(answers).toHaveLength(2);
+    });
+    expect(result.current.shelf?.moved).toBe(3);
+    answers[1]?.(shelfWith(SONGS));
+    await waitFor(() => {
+      expect(result.current.shelf?.moved).toBe(SONGS);
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(asked.filter((one) => one.route === "GET /migration/shelf")).toHaveLength(2);
+  });
+
+  test("states during the first load", async () => {
+    const { answers, load } = slowly();
+    const { result, asked } = start({ "GET /migration": load });
+    for (let count = 1; count <= 20; count++) {
+      send({ type: "state", state: count % 2 ? "checking" : "running", reason: null });
+      await act(() => new Promise((resolve) => setTimeout(resolve, 1)));
+    }
+    answers[0]?.(aMove({ state: "checking", test_passed: true }));
+    await waitFor(() => {
+      expect(answers).toHaveLength(2);
+    });
+    answers[1]?.(aMove({ state: "finished", test_passed: true }));
+    await waitFor(() => {
+      expect(result.current.move?.state).toBe("finished");
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(asked.filter((one) => one.route === "GET /migration")).toHaveLength(2);
   });
 });
 
