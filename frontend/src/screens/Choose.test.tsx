@@ -215,6 +215,33 @@ describe("the lists", () => {
     });
   });
 
+  test.each([
+    ["new", "Make a new playlist"],
+    ["append", "Add missing songs to it"],
+  ] as const)("what was saved stays when YouTube answers later: %s", async (mode, label) => {
+    const saved = (same_name: boolean | null): Library => ({
+      ...aReadLibrary({ ...roadTrip, selected: true, mode, same_name }),
+      chosen: true,
+    });
+    const { routes, lastPlan } = server(saved(null));
+    const { user } = open("/choose");
+    await screen.findByText(/YouTube didn’t say which playlists/);
+    expect(screen.queryAllByRole("radio")).toHaveLength(mode === "append" ? 2 : 0);
+    routes["GET /library"] = saved(true);
+    await user.click(screen.getByRole("button", { name: "Ask again" }));
+    await waitFor(() => {
+      expect(screen.queryByText(/YouTube didn’t say which playlists/)).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole("radio", { name: label })).toBeChecked();
+    await user.click(await box(/^Liked songs/));
+    await waitFor(() => {
+      expect(lastPlan()?.lists).toEqual([
+        { id: 1, mode: "new" },
+        { id: 2, mode },
+      ]);
+    });
+  });
+
   test("asking again does not help while Segue has no access to Google", async () => {
     server(aReadLibrary({ ...roadTrip, same_name: null }), {
       "GET /connections": [spotify, { ...google, status: "expired" }],

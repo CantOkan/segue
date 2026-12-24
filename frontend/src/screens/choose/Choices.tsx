@@ -77,7 +77,7 @@ export function Choices({ library, known, isTested, onReadAgain }: Props) {
             key={one.id}
             list={one}
             isTicked={choice.ticked.has(one.id)}
-            mode={hasSameName(one, choice) ? modeOf(one, choice) : undefined}
+            mode={hasSameName(one) ? modeOf(one, choice) : undefined}
             listSize={limits?.list_size}
             onTick={(isTicked) => {
               const others = ticked.filter((other) => other !== one);

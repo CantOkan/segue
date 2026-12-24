@@ -7,7 +7,7 @@ type Mode = List["mode"];
 /** What is chosen on the page. */
 export interface Choice {
   ticked: ReadonlySet<number>;
-  /** For playlists whose name YouTube has already: what was decided, by ID. */
+  /** What was decided for playlists whose name YouTube has already, by ID. */
   modes: ReadonlyMap<number, Mode>;
   /** The lists whose songs go before all others, in this order. Undefined: the usual order. */
   first: readonly number[] | undefined;
@@ -28,9 +28,7 @@ export function startingChoice(library: Library, known?: ReadonlySet<number>): C
       country: browserCountry(),
     };
   }
-  const decided = movable.filter(
-    (one) => (one.same_name || one.mode === "append") && known?.has(one.id) !== false,
-  );
+  const decided = movable.filter((one) => known?.has(one.id) !== false);
   return {
     ticked: idsOf(movable.filter((one) => one.selected)),
     modes: new Map(decided.map((one) => [one.id, one.mode])),
@@ -43,14 +41,14 @@ export function idsOf(lists: readonly List[]): ReadonlySet<number> {
   return new Set(lists.map((one) => one.id));
 }
 
-/** Whether there is a playlist of this name to add to. If YouTube could not say, an earlier
- * decision still counts. */
-export function hasSameName(list: List, choice: Choice): boolean {
-  return list.same_name ?? choice.modes.has(list.id);
+/** Whether there is a playlist of this name to add to. If YouTube could not say, there is one for
+ * a list that was saved that way. */
+export function hasSameName(list: List): boolean {
+  return list.same_name ?? list.mode === "append";
 }
 
 export function modeOf(list: List, choice: Choice): Mode {
-  return hasSameName(list, choice) ? (choice.modes.get(list.id) ?? "append") : "new";
+  return hasSameName(list) ? (choice.modes.get(list.id) ?? "append") : "new";
 }
 
 export function requestFor(lists: readonly List[], choice: Choice): PlanRequest {
