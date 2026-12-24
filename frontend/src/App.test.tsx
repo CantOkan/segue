@@ -1,6 +1,7 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
-import { expect, test } from "vitest";
-import type { MoveState } from "./api/client";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, test } from "vitest";
+import type { Move, MoveState } from "./api/client";
+import { queries } from "./api/queries";
 import {
   FakeEventSource,
   aLibrary,
@@ -176,6 +177,50 @@ test.each([
     expect(path()).toBe(address);
   },
 );
+
+/** Each state of a move, and the screens that are open to it. The first one is where it leads. */
+const STATES: Record<string, [Partial<Move>, ...string[]]> = {
+  choosing: [{ state: "choosing" }, "/choose", "/setup", "/test"],
+  testing: [{ state: "testing" }, "/test"],
+  "test check": [{ state: "test_check" }, "/test"],
+  "paused test": [{ state: "paused" }, "/test", "/setup"],
+  ready: [{ state: "ready", test_passed: true }, "/start", "/choose"],
+  running: [{ state: "running", test_passed: true }, "/", "/setup"],
+  checking: [{ state: "checking", test_passed: true }, "/", "/setup"],
+  paused: [{ state: "paused", test_passed: true }, "/", "/setup"],
+  finished: [{ state: "finished", test_passed: true }, "/finished"],
+};
+const ALWAYS_OPEN = ["/settings", "/needs-you"];
+
+describe("a state that changes while a screen is open never leaves the page blank", () => {
+  test.each(
+    Object.entries(STATES).flatMap(([before, [, ...screens]]) =>
+      [...screens, ...ALWAYS_OPEN].map((address) => [address, before] as const),
+    ),
+  )("%s, while %s", async (address, before) => {
+    for (const [after, [move, ...screens]] of Object.entries(STATES)) {
+      if (after === before) continue;
+      const { routes } = server("choosing", { "GET /migration": aMove(STATES[before]?.[0]) });
+      const { queries: client } = open(address);
+      await screen.findByRole("heading", { level: 1 });
+      await waitFor(() => {
+        expect(client.getQueryData(queries.move.queryKey)).toBeDefined();
+      });
+      expect(path(), before).toBe(address);
+      routes["GET /migration"] = aMove(move);
+      act(() => {
+        FakeEventSource.send({ type: "state", state: aMove(move).state, reason: null });
+      });
+      const stays = screens.includes(address) || ALWAYS_OPEN.includes(address);
+      await waitFor(() => {
+        expect(path(), after).toBe(stays ? address : screens[0]);
+        expect(screen.getAllByRole("heading", { level: 1 }), after).toHaveLength(1);
+      });
+      cleanup();
+      FakeEventSource.opened = [];
+    }
+  });
+});
 
 test("an unknown address leads to the start", async () => {
   server("running");

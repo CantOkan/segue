@@ -84,7 +84,8 @@ function StartAddress() {
   );
 }
 
-/** When the state changes, in this tab or another one, an open screen may be over. */
+/** When the state changes, in this tab or another one, an open screen may be over. The start address
+ * leads on by itself: two redirects at once would end at an address that shows nothing. */
 function useLeaveWhatNoLongerFits(): void {
   const { pathname } = useLocation();
   const navigate = useNavigate();
@@ -94,7 +95,7 @@ function useLeaveWhatNoLongerFits(): void {
     if (state === undefined || state === before.current) return;
     const isChange = before.current !== undefined;
     before.current = state;
-    if (isChange && ![...FITTING[state], ...ALWAYS_OPEN].includes(pathname)) {
+    if (isChange && !["/", ...FITTING[state], ...ALWAYS_OPEN].includes(pathname)) {
       void navigate("/", { replace: true });
     }
   }, [state, pathname, navigate]);
