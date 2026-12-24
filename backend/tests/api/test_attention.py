@@ -469,6 +469,34 @@ async def test_another_video_for_a_removed_one_is_liked_too(rig: AppRig) -> None
     assert video_id("Tune 1") not in rig.on_youtube("Mix")
 
 
+async def test_retry_when_youtube_cannot_be_asked_about_a_removed_video(rig: AppRig) -> None:
+    """Only the songs with a removed video need that answer. All others are tried again."""
+    rig.likes(tunes(4))
+    await rig.ready_to_choose()
+    rig.youtube.fail_next_call("videos.rate", 404, "videoNotFound")
+    rig.youtube.fail_next_call("videos.rate", 400, "somethingNew")
+    rig.youtube.fail_next_call("videos.rate", 403, "videoRatingDisabled")
+    await rig.post("/migration/test")
+    await rig.until_state("test_check")
+    removed, other, hopeless = (await rig.get("/failures"))[:3]
+    assert [one["title"] for one in (removed, other, hopeless)] == tunes(3)
+
+    rig.youtube.fail_next_call("videos.list", 500, "backendError")
+    assert await rig.post("/failures/retry", {"track_ids": []}) == {"songs": 1}
+    assert await rig.get("/failures") == [removed, hopeless]
+    busy = "YouTube is busy right now. Try again in a little while."
+    for songs in ([], [removed["track_id"]], [removed["track_id"], hopeless["track_id"]]):
+        rig.youtube.fail_next_call("videos.list", 500, "backendError")
+        assert await rig.refusal("/failures/retry", {"track_ids": songs}, 503) == busy
+        assert await rig.get("/failures") == [removed, hopeless]
+    assert await rig.post("/failures/retry", {"track_ids": []}) == {"songs": 1}
+    assert await rig.get("/failures") == [hopeless]
+    await rig.post("/migration/test/answer", {"appeared": False})
+    await rig.post("/migration/test")
+    await rig.until_state("test_check")
+    assert rig.youtube.likes == {video_id(title) for title in ("Tune 1", "Tune 2", "Tune 4")}
+
+
 async def test_retry_leaves_out_what_cannot_work(rig: AppRig) -> None:
     rig.likes(tunes(7))
     rig.playlist("Mix", ["Tune 1"])

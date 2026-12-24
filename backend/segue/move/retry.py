@@ -7,7 +7,7 @@ from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from segue.api.shapes import RetryResult
-from segue.errors import ErrorKind, NotPossible, Unusable
+from segue.errors import ErrorKind, NotPossible, ServiceError, Unusable
 from segue.models import Match, SourceList, Write
 from segue.move.again import (
     lowering_the_test_goal,
@@ -32,14 +32,19 @@ async def retry(
 
     Where likes are turned off only another match helps, so that stays as it is. A song whose
     video was removed is searched for again, unless YouTube has the video after all: the search
-    would find the same one, and the song would be added twice.
+    would find the same one, and the song would be added twice. If YouTube cannot be asked about
+    that, these songs are left out, and its error is raised if there are no others.
     """
     refuse_after_clean_up(sessions)
     with sessions() as session:
         removed = _removed_videos(session, _failing(session, track_ids))
     usable: set[str] = set()
+    problem: ServiceError | None = None
     if removed:
-        usable = {video.id for video in await target.videos(sorted(set(removed.values())))}
+        try:
+            usable = {video.id for video in await target.videos(sorted(set(removed.values())))}
+        except ServiceError as error:
+            problem = error
     with sessions.begin() as session:
         move = locked_move(session)
         failing = _failing(session, track_ids)
@@ -47,6 +52,10 @@ async def retry(
         # Left alone: a song whose video changed or was removed while YouTube was asked.
         now_removed = _removed_videos(session, failing)
         songs = {s for s in failing if now_removed.get(s) == removed.get(s)} - hopeless
+        if problem is not None:
+            songs -= removed.keys()
+            if not songs:
+                raise problem
         if track_ids and hopeless and not songs:
             raise NotPossible(_LIKES_ARE_OFF)
         if songs:
