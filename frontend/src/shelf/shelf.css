@@ -275,8 +275,8 @@
     font: 400 16px/1.32 var(--text);
   }
 
-  .low:has(.open) {
-    content-visibility: visible;
+  .board.low {
+    content-visibility: visible; /* because a song is read outside the box of its board */
   }
 }
 
