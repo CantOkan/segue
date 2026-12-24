@@ -1,7 +1,17 @@
 // The server for tests: answers by "METHOD /path", and remembers what was asked.
 
 import { vi } from "vitest";
-import type { Connection, Library, Move, MoveEvent, Shelf } from "../api/client";
+import type {
+  Connection,
+  DailyLimits,
+  Library,
+  Move,
+  MoveEvent,
+  Plan,
+  PlanRequest,
+  Shelf,
+  SongTest,
+} from "../api/client";
 
 /** What the server answers with 200, a `Response`, or a function that gives one of these. */
 type Routes = Record<string, unknown>;
@@ -104,22 +114,76 @@ export function aLibrary(changes: Partial<Library> = {}): Library {
   };
 }
 
-/** A library with 1,000 likes. */
-export function aReadLibrary(): Library {
-  return aLibrary({
-    lists: [
-      {
-        id: 1,
-        kind: "liked",
-        name: "Liked Songs",
-        songs: 1000,
-        movable: "yes",
-        selected: false,
-        mode: "new",
-        same_name: false,
-      },
-    ],
-  });
+type List = Library["lists"][number];
+
+export const likes: List = {
+  id: 1,
+  kind: "liked",
+  name: "Liked Songs",
+  songs: 1000,
+  movable: "yes",
+  selected: false,
+  mode: "new",
+  same_name: false,
+};
+
+export function aPlaylist(id: number, name: string, changes: Partial<List> = {}): List {
+  return { ...likes, id, kind: "playlist", name, songs: 40, ...changes };
+}
+
+/** A library with 1,000 likes, and these playlists. */
+export function aReadLibrary(...playlists: List[]): Library {
+  return aLibrary({ lists: [likes, ...playlists] });
+}
+
+export const limits: DailyLimits = {
+  searches_per_day: 100,
+  writes_per_day: 196,
+  songs_per_day: 84,
+  searches_left: 100,
+  writes_left: 196,
+  next_reset: "2026-12-25T08:05:00Z",
+  list_size: 5000,
+};
+
+export function aPlan(changes: Partial<Plan> = {}): Plan {
+  return {
+    days: 12,
+    finishes_at: "2027-01-04T08:05:00Z",
+    limited_by: "searches",
+    songs: 1000,
+    likes: 1000,
+    new_playlists: 0,
+    existing_playlists: 0,
+    ...changes,
+  };
+}
+
+/** Plans the way the server does, as if no song were in two lists. */
+export function planner({ lists }: Library): (request: PlanRequest) => Plan {
+  return (request) => {
+    const chosen = request.lists.map(({ id, mode }) => {
+      const list = lists.find((one) => one.id === id);
+      if (list === undefined) throw new Error(`There is no list ${id}`);
+      return { ...list, mode };
+    });
+    const songs = chosen.reduce((sum, one) => sum + one.songs, 0);
+    const playlists = chosen.filter((one) => one.kind === "playlist" && one.songs > 0);
+    return aPlan({
+      days: Math.ceil(songs / 84),
+      songs,
+      likes: chosen.find((one) => one.kind === "liked")?.songs ?? 0,
+      new_playlists: playlists.filter((one) => one.mode === "new").length,
+      existing_playlists: playlists.filter((one) => one.mode === "append").length,
+    });
+  };
+}
+
+/** The first songs of `aShelf`, all of them likes, unless other places are given. */
+export function aSongTest(songs: number, places?: SongTest["places"]): SongTest {
+  const ids = Array.from({ length: songs }, (_, index) => index + 1);
+  const liked = { kind: "liked" as const, name: "Liked Songs", playlist_id: null, songs: ids };
+  return { songs: ids, places: places ?? (songs > 0 ? [liked] : []) };
 }
 
 type Song = Shelf["boards"][number]["songs"][number];

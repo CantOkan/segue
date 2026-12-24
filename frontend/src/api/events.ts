@@ -1,7 +1,7 @@
 import { type QueryClient, type QueryKey, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import type { MoveEvent, Shelf } from "./client";
-import { queries } from "./queries";
+import { SONG_TEST, queries } from "./queries";
 
 /** Keeps what the page shows up to date while the move goes on. Used once, in `App`.
  *
@@ -29,11 +29,13 @@ function apply(client: QueryClient, askAgain: AskAgain, event: MoveEvent): void 
     for (const { queryKey } of [queries.move, queries.shelf, queries.connections]) {
       askAgain(queryKey);
     }
+    askAgain(SONG_TEST);
   } else if (event.type === "song") {
     client.setQueryData(queries.shelf.queryKey, (shelf) =>
       shelf === undefined ? undefined : withStatus(shelf, event.id, event.status),
     );
     if (client.isFetching(queries.shelf) > 0) askAgain(queries.shelf.queryKey);
+    askAgain(SONG_TEST); // another song may take its place; costs nothing outside the test
   }
 }
 

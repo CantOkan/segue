@@ -6,13 +6,17 @@ type Shapes = components["schemas"];
 export type Connection = Shapes["ConnectionInfo"];
 export type Service = Connection["service"];
 export type Keys = Shapes["SignInStart"];
+export type ByHandItem = Shapes["ByHandEntry"];
 export type DailyLimits = Shapes["DailyLimits"];
 export type Library = Shapes["LibraryInfo"];
 export type Move = Shapes["MoveInfo"];
 export type MoveState = Move["state"];
 export type MoveEvent = Shapes["StateEvent"] | Shapes["SongEvent"] | Shapes["AllowanceEvent"];
 export type Plan = Shapes["Plan"];
+export type PlanRequest = Shapes["PlanRequest"];
 export type Shelf = Shapes["Shelf"];
+export type ShelfSong = Shapes["ShelfSong"];
+export type SongTest = Shapes["SongTest"];
 
 const NOT_RUNNING = "Segue isn’t running. Start it again, then reload this page.";
 const UNREADABLE = "Segue gave an answer this page can’t read. Reload the page and try again.";
@@ -58,9 +62,21 @@ export const api = {
     request<Shapes["SignInAddress"]>("POST", `/connect/${service}`, keys),
   library: () => request<Library>("GET", "/library"),
   readLibrary: () => request<Shapes["ReadingStarted"]>("POST", "/library/read"),
+  byHand: () => request<ByHandItem[]>("GET", "/by-hand"),
+  limits: () => request<DailyLimits>("GET", "/limits"),
+  /** Saves the choice as well. */
+  plan: (choice: PlanRequest) => request<Plan>("POST", "/plan", choice),
   move: () => request<Move>("GET", "/migration"),
   shelf: () => request<Shelf>("GET", "/migration/shelf"),
+  songTest: () => request<SongTest>("GET", "/migration/test"),
+  startTest: () => request<Move>("POST", "/migration/test"),
+  answerTest: (appeared: boolean) => request<Move>("POST", "/migration/test/answer", { appeared }),
+  start: () => request<Move>("POST", "/migration/start"),
+  resume: () => request<Move>("POST", "/migration/resume"),
 };
+
+/** Where the browser downloads the library from. */
+export const exportAddress = (format: "json" | "csv") => `/api/library/export?format=${format}`;
 
 /** The address that a person's own app at Spotify or Google has to send them back to. */
 export function redirectAddress(service: Service): string {

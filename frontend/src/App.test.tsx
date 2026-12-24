@@ -5,10 +5,13 @@ import {
   FakeEventSource,
   aLibrary,
   aMove,
+  aPlan,
   aReadLibrary,
   aShelf,
+  aSongTest,
   fakeApi,
   google,
+  limits,
   noGoogle,
   noSpotify,
   refuse,
@@ -24,6 +27,10 @@ function server(state: MoveState, more: Record<string, unknown> = {}) {
     "GET /connections": [spotify, google],
     "GET /library": aReadLibrary(),
     "GET /migration/shelf": shelf,
+    "GET /migration/test": aSongTest(5),
+    "GET /limits": limits,
+    "GET /by-hand": [],
+    "POST /plan": aPlan(),
     ...more,
   });
 }
@@ -119,7 +126,6 @@ test.each([
   ["/setup", "running"], // to sign in again
   ["/setup", "checking"],
   ["/setup", "paused"],
-  ["/test", "paused"], // a test can be paused too
 ] satisfies [string, MoveState][])("%s stays open while %s", async (address, state) => {
   const { asked } = server(state);
   open(address);
@@ -128,6 +134,13 @@ test.each([
     expect(asked.map((one) => one.route)).toContain("GET /migration");
   });
   expect(path()).toBe(address);
+});
+
+test("a paused test is not the shelf yet", async () => {
+  server("paused", { "GET /migration": aMove({ state: "paused", test_passed: false }) });
+  open("/");
+  expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent("The test is paused");
+  expect(path()).toBe("/test");
 });
 
 test.each([

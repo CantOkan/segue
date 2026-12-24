@@ -4,8 +4,11 @@ import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router"
 import type { MoveState } from "./api/client";
 import { useEvents } from "./api/events";
 import { queries } from "./api/queries";
+import { Choose } from "./screens/Choose";
 import { Privacy } from "./screens/Privacy";
 import { Setup } from "./screens/Setup";
+import { Start } from "./screens/Start";
+import { Test } from "./screens/Test";
 import { Notice } from "./ui/Notice";
 import { LastPage, Page } from "./ui/Page";
 
@@ -29,11 +32,11 @@ export function App() {
   return (
     <LastPage value={lastPage}>
       <Routes>
-        <Route path="/" element={<Start />} />
+        <Route path="/" element={<StartAddress />} />
         <Route path="/setup" element={<Setup />} />
-        <Route path="/choose" element={<Page title="Choose what to move" />} />
-        <Route path="/test" element={<Page title="Test with 5 songs" />} />
-        <Route path="/start" element={<Page title="Before you start" />} />
+        <Route path="/choose" element={<Choose />} />
+        <Route path="/test" element={<Test />} />
+        <Route path="/start" element={<Start />} />
         <Route path="/finished" element={<Page title="Finished" />} />
         <Route path="/needs-you" element={<Page title="Needs you" />} />
         <Route path="/by-hand" element={<Page title="Move by hand" />} />
@@ -46,7 +49,7 @@ export function App() {
 }
 
 /** The start address: the shelf while the move is on, otherwise the way to the right screen. */
-function Start() {
+function StartAddress() {
   const move = useQuery(queries.move);
   const isChoosing = move.data?.state === "choosing";
   const connections = useQuery({ ...queries.connections, enabled: isChoosing });
@@ -66,7 +69,8 @@ function Start() {
     );
   }
   if (move.data === undefined) return null;
-  const [screen] = FITTING[move.data.state];
+  const isTestPaused = move.data.state === "paused" && !move.data.test_passed;
+  const screen = isTestPaused ? "/test" : FITTING[move.data.state][0];
   if (screen === "/") return <Page title="Shelf" />;
   if (!isChoosing) return <Navigate to={screen} replace />;
   if (connected === undefined) return null;

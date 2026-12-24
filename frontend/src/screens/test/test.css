@@ -1,0 +1,53 @@
+.songs > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0 28px;
+  overflow-wrap: anywhere;
+}
+
+/* With what became of each song */
+.songs > li:has(.state) {
+  grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) minmax(0, 4fr);
+}
+
+.songs bdi {
+  justify-self: start;
+}
+
+.songs .title {
+  font-weight: 600;
+}
+
+.songs .reason {
+  grid-column: 1 / -1;
+  font-size: 16px;
+}
+
+.songs + p {
+  margin-top: 20px;
+}
+
+.steps.part {
+  margin-top: 44px;
+  padding-top: 20px;
+}
+
+.steps + .decide {
+  margin-top: 32px;
+}
+
+@media (max-width: 640px) {
+  .songs > li,
+  .songs > li:has(.state) {
+    grid-template-columns: minmax(0, 1fr) fit-content(45%);
+  }
+
+  .songs bdi {
+    grid-column: 1;
+  }
+
+  .songs .state {
+    grid-area: 1 / 2 / span 2;
+    text-align: right;
+  }
+}

@@ -2,6 +2,7 @@ import { type ReactNode, type RefObject, createContext, useContext, useEffect, u
 import { useLocation } from "react-router";
 import { Footer } from "./Footer";
 import { Header } from "./Header";
+import { useKeepFocus } from "./useKeepFocus";
 
 /** The address whose heading was shown last. `App` holds it, because each screen has its own `Page`. */
 export const LastPage = createContext<RefObject<string | undefined>>({ current: undefined });
@@ -30,6 +31,11 @@ export function Page({ title, lead, children }: Props) {
     lastPageRef.current = pathname;
   }, [pathname, lastPageRef]);
 
+  // What was clicked is gone, because the page now shows the next thing.
+  const keepFocus = useKeepFocus(() => {
+    heading.current?.focus();
+  });
+
   return (
     <div className="page">
       <a
@@ -43,7 +49,7 @@ export function Page({ title, lead, children }: Props) {
         Skip to the content
       </a>
       <Header />
-      <main>
+      <main {...keepFocus}>
         <h1 id="content" tabIndex={-1} ref={heading}>
           {title}
         </h1>

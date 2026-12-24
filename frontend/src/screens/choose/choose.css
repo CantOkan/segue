@@ -1,0 +1,148 @@
+main:has(.estimate) + footer {
+  margin-top: 48px;
+}
+
+/* The focus never goes behind the estimate. */
+html:has(.estimate) {
+  scroll-padding-bottom: 150px;
+}
+
+.problem {
+  margin-top: 28px;
+}
+
+.problem .button {
+  margin-top: 16px;
+}
+
+.progress {
+  margin-top: 28px;
+}
+
+/* The whole row is the label. */
+.lists > li {
+  padding: 0;
+}
+
+.lists .row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  column-gap: 14px;
+  padding: 14px 0;
+  cursor: pointer;
+}
+
+/* Names written from right to left start on the left, too: that is where the eye looks. */
+.lists bdi {
+  justify-self: start;
+  overflow-wrap: anywhere;
+}
+
+.lists .off {
+  color: color-mix(in srgb, var(--ink) 78%, var(--background));
+}
+
+.lists .off .row {
+  cursor: default;
+}
+
+/* What there is to say or to decide about one list stands below its name. */
+.lists .more {
+  margin: -8px 0 14px 42px;
+  font-size: 16px;
+}
+
+.lists .more label {
+  display: inline-flex;
+  gap: 8px;
+  margin: 6px 22px 0 0;
+  cursor: pointer;
+}
+
+.about-library {
+  margin-top: 20px;
+}
+
+.about-library .button {
+  margin-top: 2px;
+}
+
+.first-songs label {
+  display: flex;
+  gap: 14px;
+  width: fit-content;
+  margin-top: 12px;
+  cursor: pointer;
+}
+
+.first-songs ul {
+  margin: 0 0 0 35px;
+  padding: 0;
+  list-style: none;
+}
+
+.first-songs li label {
+  margin-top: 8px;
+}
+
+.first-songs bdi {
+  overflow-wrap: anywhere;
+}
+
+.estimate {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 28px;
+  margin-top: 52px;
+  padding: 18px max(0px, 100% - 860px) 22px 0; /* the button ends where the lists end */
+  border-top: 4px solid var(--ink);
+  background: var(--background);
+}
+
+/* As high as the text that comes, so that nothing jumps. A short one stands next to the button. */
+.estimate > div {
+  display: grid;
+  align-content: center;
+  flex: 1 1 380px;
+  max-width: 60ch;
+  min-height: 102px;
+}
+
+.estimate strong,
+.estimate span {
+  display: block;
+}
+
+.estimate strong {
+  font-size: 21px;
+  font-weight: 680;
+  line-height: 1.25;
+}
+
+@media (max-width: 640px) {
+  .estimate > div {
+    align-content: end;
+  }
+}
+
+/* The bar leaves two thirds of a small phone to the lists. "Before you start" says why, too. */
+@media (max-width: 640px) and (max-height: 760px) {
+  .estimate .why {
+    display: none;
+  }
+
+  .estimate > div {
+    min-height: 51px;
+  }
+}
+
+/* A window this low, or a page this enlarged, has no room for it. */
+@media (max-height: 480px) {
+  .estimate {
+    position: static;
+  }
+}

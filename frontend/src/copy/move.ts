@@ -1,0 +1,112 @@
+// What a move or its test adds, how long it takes, and why it stands still.
+
+import type { ByHandItem, DailyLimits, Move, Plan, SongTest } from "../api/client";
+import { albumsAndPodcasts, consent, length, lengthByWrites } from "./limits";
+import { count, list } from "./words";
+
+/** "995 likes, 10 new playlists, 2 existing ones." */
+export function additions(
+  plan: Pick<Plan, "likes" | "new_playlists" | "existing_playlists">,
+): string {
+  const existing = plan.new_playlists > 0 ? "existing one" : "existing playlist";
+  const parts = [
+    plan.likes > 0 && count(plan.likes, "like"),
+    plan.new_playlists > 0 && count(plan.new_playlists, "new playlist"),
+    plan.existing_playlists > 0 && count(plan.existing_playlists, existing),
+  ].filter((part) => part !== false);
+  return parts.length === 0 ? "" : `${parts.join(", ")}.`;
+}
+
+export function lengthOf(plan: Pick<Plan, "days" | "limited_by">, limits: DailyLimits): string {
+  return plan.limited_by === "searches"
+    ? length(plan.days, limits.searches_per_day, limits.songs_per_day)
+    : lengthByWrites(plan.days, limits.writes_per_day);
+}
+
+/** What the button of the 5-song test does. A single playlist is called by its name. */
+export function testConsent({ places }: Pick<SongTest, "places">): string {
+  const [place, ...others] = places;
+  if (place?.kind === "playlist" && others.length === 0) {
+    const songs = count(place.songs.length, "song");
+    const action = isNew(place)
+      ? `Create “${place.name}” with ${songs}`
+      : `Add ${songs} to “${place.name}”`;
+    return `${action} on YouTube`;
+  }
+  const playlists = places.filter((one) => one.kind === "playlist");
+  const fresh = playlists.filter(isNew).length;
+  return consent(
+    {
+      likes: places.find((one) => one.kind === "liked")?.songs.length ?? 0,
+      new_playlists: fresh,
+      existing_playlists: playlists.length - fresh,
+    },
+    "YouTube",
+  );
+}
+
+/** Which playlists the songs of the test go to, unless the button says it already. */
+export function testPlaylists({ places }: Pick<SongTest, "places">): string | undefined {
+  const playlists = places.filter((one) => one.kind === "playlist");
+  if (playlists.length === 0 || places.length === 1) return undefined;
+  const names = (some: typeof playlists) => list(some.map((one) => `“${one.name}”`));
+  const [fresh, there] = [playlists.filter(isNew), playlists.filter((one) => !isNew(one))];
+  const actions = [
+    fresh.length > 0 && `creates ${names(fresh)}`,
+    there.length > 0 && `adds to ${names(there)}`,
+  ].filter((action) => action !== false);
+  return playlists.length < places.length
+    ? `Some of these songs are in your playlists too, so Segue also ${list(actions)}.`
+    : `Segue ${list(actions)}.`;
+}
+
+function isNew(place: SongTest["places"][number]): boolean {
+  return place.playlist_id === null;
+}
+
+/** What Segue cannot do itself. Nothing, if there is nothing of that kind. */
+export function byHand(items: Pick<ByHandItem, "kind">[]): string | undefined {
+  const [albums = 0, podcasts = 0, artists = 0] = (["album", "podcast", "artist"] as const).map(
+    (kind) => items.filter((item) => item.kind === kind).length,
+  );
+  const amounts = [
+    albums > 0 && count(albums, "album"),
+    podcasts > 0 && count(podcasts, "podcast"),
+    artists > 0 && count(artists, "artist"),
+  ].filter((amount) => amount !== false);
+  if (amounts.length === 0) return undefined;
+  const why = albums + podcasts > 0 ? albumsAndPodcasts : ARTISTS_ONLY;
+  return `${why} It has ${list(amounts)}.`;
+}
+
+const ARTISTS_ONLY =
+  "Segue doesn’t follow artists for you. You’ll get a list with links so you can follow them yourself.";
+
+/** `isSignedIn`: to Google, which can be the case again since the pause. */
+export function pauseReason(reason: Move["pause_reason"], isSignedIn: boolean): string {
+  if (!isSignedIn) return "Access to Google has ended.";
+  switch (reason) {
+    case null:
+      return "You paused it.";
+    case "signed_out":
+      return "You’re signed in to Google again.";
+    case "no_channel":
+      return "This Google account has no YouTube channel. Create one on YouTube, then resume.";
+    default:
+      return "YouTube didn’t respond several times in a row. Wait a few minutes, then resume.";
+  }
+}
+
+/** The first sentence, and everything after it. */
+export function firstSentence(text: string): [string, string] {
+  const end = text.indexOf(". ");
+  return end === -1 ? [text, ""] : [text.slice(0, end + 1), text.slice(end + 2)];
+}
+
+const ordinals = new Intl.PluralRules("en", { type: "ordinal" });
+const ENDINGS: Partial<Record<Intl.LDMLPluralRule, string>> = { one: "st", two: "nd", few: "rd" };
+
+/** "1st", "2nd" */
+export function position(n: number): string {
+  return `${n}${ENDINGS[ordinals.select(n)] ?? "th"}`;
+}

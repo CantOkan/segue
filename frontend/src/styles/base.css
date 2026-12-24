@@ -131,6 +131,35 @@ a:hover {
   border-top: 4px solid var(--ink);
 }
 
+/* A list of rows, under a line of the same kind */
+.rows {
+  max-width: 860px;
+  padding: 0;
+  border-top: 4px solid var(--ink);
+  list-style: none;
+}
+
+.rows > li {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--ink-22);
+}
+
+/* Spotify asks for this much free space around its logo: half of its height. */
+.spotify img {
+  display: block;
+  margin: 52px 0 12px;
+}
+
+/* What there is to do on a page, after everything that has to be read first */
+.decide {
+  max-width: 860px;
+  margin-top: 18px;
+}
+
+.decide > .button {
+  margin: 14px 22px 0 0;
+}
+
 /* Never split over two lines */
 .whole {
   white-space: nowrap;
@@ -146,12 +175,12 @@ a:hover {
 .button {
   display: inline-block;
   min-height: 46px;
-  padding: 0 20px;
+  padding: 10px 20px; /* the name of an account can make the text long enough for two lines */
   border: 1.5px solid var(--ink);
   border-radius: 3px;
   background: none;
   color: var(--ink);
-  font: 600 17px/43px var(--text);
+  font: 600 17px/23px var(--text);
   text-decoration: none;
   cursor: pointer;
 }
@@ -162,8 +191,15 @@ a:hover {
   color: var(--on-petrol);
 }
 
+.button:disabled {
+  border-color: transparent;
+  background: var(--ink-22);
+  color: var(--ink);
+  cursor: default;
+}
+
 .button.text {
-  padding: 0;
+  padding: 10px 0;
   border-width: 1.5px 0;
   border-color: transparent;
   font-weight: 500;
@@ -175,6 +211,25 @@ a:hover {
   text-decoration-thickness: 2px;
 }
 
+input[type="checkbox"],
+input[type="radio"] {
+  flex: none;
+  width: 21px;
+  height: 21px;
+  margin: 2px 0;
+  accent-color: var(--petrol);
+}
+
+fieldset {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+
+legend {
+  padding: 0;
+}
+
 .field {
   max-width: 640px;
 }
@@ -182,6 +237,10 @@ a:hover {
 .field label {
   display: block;
   font-weight: 600;
+}
+
+.field h2 label {
+  font-weight: inherit;
 }
 
 .with-button {
@@ -198,6 +257,20 @@ a:hover {
   border: 1.5px solid var(--ink);
   border-radius: 3px;
   background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.field select {
+  display: block;
+  width: 100%;
+  max-width: 380px;
+  height: 46px;
+  margin-top: 4px;
+  padding: 0 12px;
+  border: 1.5px solid var(--ink);
+  border-radius: 3px;
+  background: var(--background);
   color: inherit;
   font: inherit;
 }
