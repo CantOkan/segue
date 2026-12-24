@@ -116,7 +116,7 @@ class FakeSpotify(FakeOAuth):
     def add_album(self, album_id: str | None, name: str, *artists: str) -> None:
         self.albums.append({"id": album_id, "name": name, "artists": list(artists)})
 
-    def add_show(self, show_id: str | None, name: str, publisher: str = "") -> None:
+    def add_show(self, show_id: str | None, name: str | None, publisher: str = "") -> None:
         self.shows.append({"id": show_id, "name": name, "publisher": publisher})
 
     def add_followed_artist(self, artist_id: str | None, name: str) -> None:

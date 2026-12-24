@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { useLocation } from "react-router";
+import { Link, useLocation } from "react-router";
 import { queries } from "../api/queries";
+import { byHandTitle } from "../copy/byHand";
 import { lateApproval } from "../copy/limits";
 import { needsYouLead, needsYouTitle } from "../copy/needsYou";
 import { Notice } from "../ui/Notice";
@@ -21,6 +22,7 @@ export function NeedsYou() {
   const move = useQuery(queries.move);
   const review = useQuery(queries.review);
   const failures = useQuery(queries.failures);
+  const byHand = useQuery(queries.byHand); // only for a link, so the page does not wait for it
   const toReview = useSteadyOrder(review.data ?? []);
   const failed = useSteadyOrder(failures.data ?? []);
 
@@ -130,6 +132,11 @@ export function NeedsYou() {
             {...props}
           />
         </section>
+      )}
+      {byHand.data?.some((item) => !item.done) && (
+        <p className="also">
+          <Link to="/by-hand">{byHandTitle(byHand.data)}</Link>
+        </p>
       )}
     </Page>
   );

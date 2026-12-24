@@ -196,14 +196,16 @@ def _save_entries(
     return len(new)
 
 
-def _search_link(item: ByHand) -> str | None:
-    if item.kind == "album":
-        words = f"{item.name} {item.detail}".strip()
-    elif item.kind in ("artist", "podcast"):
-        words = item.name
-    else:
+def search_link(*words: str) -> str:
+    """A search on YouTube Music, for the user to open."""
+    return _SEARCH + quote(" ".join(filter(None, words)), safe="")
+
+
+def _link_for(item: ByHand) -> str | None:
+    if item.is_problem or not item.is_named:
         return None
-    return _SEARCH + quote(words, safe="")
+    # The detail of an album is its artist. That of the others says where they were.
+    return search_link(item.name, item.detail if item.kind == "album" else "")
 
 
 def _save_by_hand(session: Session, item: ByHand) -> None:
@@ -212,7 +214,7 @@ def _save_by_hand(session: Session, item: ByHand) -> None:
         row = ByHandItem(key=item.key, done=False)
         session.add(row)
     row.kind, row.name, row.detail = item.kind, item.name, item.detail  # type: ignore[assignment]
-    row.url = _search_link(item)
+    row.url = _link_for(item)
 
 
 # ---- export ----------------------------------------------------------------------------------

@@ -232,16 +232,20 @@ class Spotify(Source):
             thing = row.get(field) if isinstance(row, dict) else None
             added_at = _moment(row.get("added_at")) if isinstance(row, dict) else None
             if isinstance(thing, dict) and thing.get("type") == "episode":
-                title = _text(thing.get("name")) or "An episode"
+                name = _text(thing.get("name"))
+                title = name or "An episode"
                 episode_id = _text(thing.get("id")) or title
                 key = _key("episode", list_id, episode_id, nth("episode", episode_id))
-                by_hand.append(ByHand("episode", title, f"Podcast episode in {list_name}", key))
+                detail = f"Podcast episode in {list_name}"
+                by_hand.append(ByHand("episode", title, detail, key, is_named=bool(name)))
                 episodes += 1
             elif isinstance(thing, dict) and thing.get("is_local") is True:
-                title = _text(thing.get("name")) or "A local file"
+                name = _text(thing.get("name"))
+                title = name or "A local file"
                 artists = _names(thing.get("artists"))
                 key = _key("local", list_id, title, artists, nth("local", title, *artists))
-                by_hand.append(ByHand("song", title, f"Local file in {list_name}", key))
+                detail = f"Local file in {list_name}"
+                by_hand.append(ByHand("song", title, detail, key, is_named=bool(name)))
                 local += 1
             elif isinstance(thing, dict) and _text(thing.get("id")) and _text(thing.get("name")):
                 album = thing.get("album")
@@ -259,9 +263,8 @@ class Spotify(Source):
             else:
                 gone += 1
                 key = _key("song", list_id, "gone", gone)
-                by_hand.append(
-                    ByHand("song", "A song that is no longer on Spotify", f"In {list_name}", key)
-                )
+                title = "A song that is no longer on Spotify"
+                by_hand.append(ByHand("song", title, f"In {list_name}", key, is_named=False))
         if progress is not None:
             if gone:
                 progress(
@@ -495,7 +498,8 @@ def _unreadable(
     label = name or f"A {noun} that could not be read"
     counts[(kind, label)] = counts.get((kind, label), 0) + 1
     detail = f"Spotify gave no ID for this {noun}"
-    return ByHand(kind, label, detail, _key(kind, "no-id", label, counts[(kind, label)]))
+    key = _key(kind, "no-id", label, counts[(kind, label)])
+    return ByHand(kind, label, detail, key, is_named=name is not None)
 
 
 def _without_id(name: str | None, counts: dict[tuple[str, ...], int]) -> ByHand:
@@ -520,7 +524,13 @@ def _by_hand_from(
             item = _unreadable(kind, noun, name, counts)
             found.setdefault(item.key, item)
         else:
-            label = _text(thing.get("name")) or f"A {noun}"  # type: ignore[union-attr]
-            item = ByHand(kind, label, detail(thing), _key(kind, thing_id))  # type: ignore[arg-type]
+            name = _text(thing.get("name"))  # type: ignore[union-attr]
+            item = ByHand(
+                kind,
+                name or f"A {noun}",
+                detail(thing),  # type: ignore[arg-type]
+                _key(kind, thing_id),
+                is_named=bool(name),
+            )
             found.setdefault(item.key, item)
     return [*found.values(), *result.notes]

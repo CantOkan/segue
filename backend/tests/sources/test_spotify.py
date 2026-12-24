@@ -118,6 +118,7 @@ async def test_null_item_goes_to_by_hand(rig: Rig, fake_spotify: FakeSpotify) ->
     assert titles(playlist_named(library, "Road trip")) == ["Africa", "Roxanne"]
     [gone] = rig.by_hand(library, "song")
     assert "Road trip" in gone.detail
+    assert not gone.is_named
     assert "1 entry in Road trip is no longer on Spotify" in rig.messages
 
 
@@ -148,6 +149,7 @@ async def test_local_files_and_episodes_go_to_by_hand(rig: Rig, fake_spotify: Fa
     [talk] = rig.by_hand(library, "episode")
     assert (local.name, talk.name) == ("My demo", "Episode 1")
     assert "Mixed" in local.detail and "Mixed" in talk.detail
+    assert local.is_named and talk.is_named
 
 
 async def test_playlist_ownership(rig: Rig, fake_spotify: FakeSpotify) -> None:
@@ -503,6 +505,7 @@ async def test_an_album_without_an_id_is_still_listed(rig: Rig, fake_spotify: Fa
     fake_spotify.add_album(None, "Mystery")
     fake_spotify.add_album(None, "Mystery")
     fake_spotify.add_show(None, "Quiet Show")
+    fake_spotify.add_show(None, None)
     fake_spotify.add_followed_artist(None, "Nameless")
     fake_spotify.playlists.append(
         FakePlaylist(None, "Lost list", "listener-1")  # type: ignore[arg-type]
@@ -511,7 +514,10 @@ async def test_an_album_without_an_id_is_still_listed(rig: Rig, fake_spotify: Fa
     albums = rig.by_hand(library, "album")
     assert [a.name for a in albums] == ["Mystery", "Mystery"]
     assert len({a.key for a in albums}) == 2
-    assert [i.name for i in rig.by_hand(library, "podcast")] == ["Quiet Show"]
+    assert [(i.name, i.is_named) for i in rig.by_hand(library, "podcast")] == [
+        ("Quiet Show", True),
+        ("A podcast that could not be read", False),
+    ]
     assert [i.name for i in rig.by_hand(library, "artist")] == ["Nameless"]
     assert [i.name for i in rig.by_hand(library, "playlist")] == ["Lost list"]
     again = await rig.read()

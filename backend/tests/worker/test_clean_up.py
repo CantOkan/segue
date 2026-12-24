@@ -5,7 +5,7 @@ import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import datetime
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 import httpx
 import pytest
@@ -391,7 +391,9 @@ async def test_songs_that_were_not_moved_go_on_the_by_hand_list(rig: Rig) -> Non
     }
     assert {(kind, done) for kind, _, _, done in by_hand(rig)} == {("song", False)}
     with rig.sessions() as session:
-        assert f"not-moved:sp-Late-{ARTIST}" in set(session.scalars(select(ByHandItem.key)))
+        late = session.scalars(select(ByHandItem).where(ByHandItem.name == "Late")).one()
+    assert late.key == f"not-moved:sp-Late-{ARTIST}"
+    assert late.url == "https://music.youtube.com/search?q=" + quote(f"Late {ARTIST}")
     report = Report(**rig.report())
     assert report.songs_total - report.songs_moved == 6  # as many as are listed
     assert b"on file" not in stored_bytes(rig)

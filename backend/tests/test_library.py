@@ -1,6 +1,7 @@
 import csv
 import io
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -127,6 +128,12 @@ def test_by_hand_links_search_youtube_music(sessions: sessionmaker[Session]) -> 
                 by_hand("album:1"),
                 by_hand("artist:1", "artist", "Sezen Aksu", "Followed artist"),
                 by_hand("playlist:1", "playlist", "Daily Mix", "Made by Spotify"),
+                by_hand("local:1", "song", "Garage Tape", "Local file in Mix"),
+                replace(
+                    by_hand("short:1", "album", "Saved albums: some may be missing"),
+                    is_problem=True,
+                ),
+                replace(by_hand("song:gone", "song", "A song that is gone"), is_named=False),
             )
         ),
     )
@@ -134,7 +141,9 @@ def test_by_hand_links_search_youtube_music(sessions: sessionmaker[Session]) -> 
         urls = {item.key: item.url for item in session.scalars(select(ByHandItem))}
     assert urls["album:1"] == "https://music.youtube.com/search?q=Rumours%20Fleetwood%20Mac"
     assert urls["artist:1"] == "https://music.youtube.com/search?q=Sezen%20Aksu"
-    assert urls["playlist:1"] is None
+    assert urls["playlist:1"] == "https://music.youtube.com/search?q=Daily%20Mix"
+    assert urls["local:1"] == "https://music.youtube.com/search?q=Garage%20Tape"
+    assert (urls["short:1"], urls["song:gone"]) == (None, None)  # nobody can search for these
 
 
 def test_by_hand_done_marks_survive_a_second_read(sessions: sessionmaker[Session]) -> None:

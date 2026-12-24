@@ -69,6 +69,8 @@ export const api = {
   library: () => request<Library>("GET", "/library"),
   readLibrary: () => request<Shapes["ReadingStarted"]>("POST", "/library/read"),
   byHand: () => request<ByHandItem[]>("GET", "/by-hand"),
+  tickOff: (item: number, done: boolean) =>
+    request<ByHandItem>("POST", `/by-hand/${item}`, { done }),
   limits: () => request<DailyLimits>("GET", "/limits"),
   /** Saves the choice as well. */
   plan: (choice: PlanRequest) => request<Plan>("POST", "/plan", choice),

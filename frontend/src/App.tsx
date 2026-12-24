@@ -4,6 +4,7 @@ import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router"
 import type { MoveState } from "./api/client";
 import { useEvents } from "./api/events";
 import { queries } from "./api/queries";
+import { ByHand } from "./screens/ByHand";
 import { Choose } from "./screens/Choose";
 import { Home } from "./screens/Home";
 import { NeedsYou } from "./screens/NeedsYou";
@@ -41,7 +42,7 @@ export function App() {
         <Route path="/start" element={<Start />} />
         <Route path="/finished" element={<Page title="Finished" />} />
         <Route path="/needs-you" element={<NeedsYou />} />
-        <Route path="/by-hand" element={<Page title="Move by hand" />} />
+        <Route path="/by-hand" element={<ByHand />} />
         <Route path="/settings" element={<Page title="Settings" />} />
         <Route path="/privacy" element={<Privacy />} />
         <Route path="*" element={<Navigate to="/" replace />} />

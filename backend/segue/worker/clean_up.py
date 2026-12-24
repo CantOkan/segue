@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from segue.clock import Clock
 from segue.db import erase_deleted
 from segue.errors import ErrorKind
-from segue.library import delete_other_libraries
+from segue.library import delete_other_libraries, search_link
 from segue.models import (
     AllowanceDay,
     ByHandItem,
@@ -217,6 +217,7 @@ def _list_what_was_not_moved(session: Session) -> None:
                 "kind": "song",
                 "name": track.title,
                 "detail": " · ".join(filter(None, [", ".join(track.artists), reason])),
+                "url": search_link(track.title, *track.artists),
             }
         )
     if items:

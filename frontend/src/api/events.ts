@@ -30,7 +30,13 @@ type AskAgain = (queryKey: QueryKey) => void;
 
 function apply(client: QueryClient, askAgain: AskAgain, event: MoveEvent): void {
   if (event.type === "state") {
-    for (const { queryKey } of [queries.move, queries.shelf, queries.connections, ...NEED_USER]) {
+    for (const { queryKey } of [
+      queries.move,
+      queries.shelf,
+      queries.connections,
+      queries.byHand,
+      ...NEED_USER,
+    ]) {
       askAgain(queryKey);
     }
     askAgain(SONG_TEST);

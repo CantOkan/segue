@@ -33,6 +33,7 @@ class ByHand:
     detail: str  # where it was: the artist of an album, the playlist a song was in
     key: str  # stable and unique, so a second read adds nothing twice
     is_problem: bool = False  # something that could not be read, or not in full
+    is_named: bool = True  # otherwise `name` only says what it is, and nobody can search for it
 
 
 @dataclass(frozen=True)
