@@ -13,12 +13,14 @@ from sqlalchemy.orm import Session, sessionmaker
 from segue.errors import NotPossible
 from segue.library import library_is_read
 from segue.models import Connection, Migration, MigrationState
+from segue.planner.order import song_order
 from segue.planner.writes import song_costs, sync_writes
 from segue.signin import Service
 from segue.worker.context import ACTIVE_STATES
 
 CLEANED_UP = "This move is finished and its data was removed."
 PAUSE_FIRST = "Pause the move first."
+_NOTHING_CHOSEN = "There is nothing to move. Choose at least one song first."
 _READ_FIRST = "Read your Spotify library first."
 _NOT_YET: dict[MigrationState, str] = {
     "choosing": "Test with 5 songs first.",
@@ -69,6 +71,7 @@ def refuse_while_active(sessions: sessionmaker[Session]) -> None:
 
 
 def start_test(sessions: sessionmaker[Session]) -> None:
+    """Test again after a "no", too. If all songs were sent already, there is only the question."""
     with sessions.begin() as session:
         move = locked_move(session)
         _allow(move, ("choosing",), "The test can only start while you choose what to move.")
@@ -76,9 +79,8 @@ def start_test(sessions: sessionmaker[Session]) -> None:
         _need_connection(session, "youtube")
         _need_library(session)
         sync_writes(session)  # the user may have read the library again since the last plan
-        if not song_costs(session):
-            raise NotPossible("There is nothing to move. Choose at least one song first.")
-        _change(move, "testing")
+        _need_songs(session)
+        _change(move, "testing" if song_costs(session) else "test_check")
         move.test_goal = None  # a new test counts its five songs from here
 
 
@@ -100,6 +102,7 @@ def start(sessions: sessionmaker[Session], now: datetime) -> None:
             raise NotPossible(_NOT_YET[move.state])
         _need_connection(session, "youtube")
         if move.state == "ready":
+            _need_songs(session)  # if all of them were sent already, the final check follows
             move.started_at = now
             _change(move, "running")
         else:  # finished
@@ -137,6 +140,11 @@ def _allow(move: Migration, states: Sequence[MigrationState], otherwise: str) ->
 def _change(move: Migration, state: MigrationState) -> None:
     move.state = state
     move.pause_reason = None
+
+
+def _need_songs(session: Session) -> None:
+    if not song_order(session):
+        raise NotPossible(_NOTHING_CHOSEN)
 
 
 def _need_library(session: Session) -> None:

@@ -142,6 +142,68 @@ async def test_a_new_test_forgets_the_goal_of_the_last(rig: AppRig) -> None:
     assert len(rig.sent_likes()) == 5
 
 
+async def test_a_small_library_can_be_tested_again_and_finished(rig: AppRig) -> None:
+    """The user says no, and then sees the songs after all."""
+    rig.likes(tunes(3))
+    rig.playlist("Mix", ["Tune 1", "Tune 3"])
+    await rig.tested()
+    before = len(rig.youtube.requests)
+    for _ in range(2):
+        await rig.post("/migration/test/answer", {"appeared": False})
+        assert (await rig.post("/migration/test"))["state"] == "test_check"
+    await rig.app.state.runner.idle()
+    assert len(rig.youtube.requests) == before  # there was nothing left to send
+    await rig.post("/migration/test/answer", {"appeared": True})
+    await rig.post("/migration/start")
+    await rig.until_state("finished")
+    report = (await rig.get("/migration"))["report"]
+    assert (report["songs_moved"], report["songs_total"], report["missing"]) == (3, 3, 0)
+    assert rig.sent_likes() == videos(tunes(3))
+
+
+async def test_a_second_test_sends_what_is_left(rig: AppRig) -> None:
+    titles = tunes(7)
+    rig.likes(titles)
+    await rig.tested()
+    for sent in (7, 7):
+        await rig.post("/migration/test/answer", {"appeared": False})
+        await rig.post("/migration/test")
+        await rig.until_state("test_check")
+        assert rig.sent_likes() == videos(titles[:sent])
+    await rig.post("/migration/test/answer", {"appeared": True})
+    await rig.post("/migration/start")
+    await rig.until_state("finished")
+    assert rig.sent_likes() == videos(titles)
+
+
+async def test_nothing_starts_without_a_song(rig: AppRig) -> None:
+    rig.likes(tunes(6))
+    rig.playlist("Empty", [])
+    await rig.ready_to_choose()
+    nothing = "There is nothing to move. Choose at least one song first."
+    await rig.choose("Empty")
+    assert await rig.refusal("/migration/test") == nothing
+    await rig.choose("likes")
+    await rig.post("/migration/test")
+    await rig.until_state("test_check")
+    await rig.post("/migration/test/answer", {"appeared": False})
+    await rig.choose()
+    assert await rig.refusal("/migration/test") == nothing
+    await rig.choose("likes")
+    await rig.post("/migration/test")
+    await rig.until_state("test_check")
+    await rig.post("/migration/test/answer", {"appeared": True})
+    for names in ((), ("Empty",)):
+        await rig.choose(*names)
+        assert await rig.refusal("/migration/start") == nothing
+        assert await rig.state() == "ready"
+        assert rig.migration().started_at is None
+    await rig.choose("likes")  # all of it is done already
+    assert (await rig.post("/migration/start"))["state"] == "running"
+    await rig.until_state("finished")
+    assert (await rig.get("/migration"))["report"]["songs_moved"] == 6
+
+
 # ---- at the same time
 
 
