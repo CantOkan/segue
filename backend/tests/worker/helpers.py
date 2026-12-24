@@ -54,8 +54,8 @@ def song(title: str, artist: str = ARTIST) -> SourceSong:
 
 
 def tunes(count: int) -> list[str]:
-    """Titles that matching keeps apart: it takes numbers up to 99 for parts of a series."""
-    return [f"{name} {n}" for name in ("Tune", "Echo") for n in range(1, 100)][:count]
+    """Titles that matching keeps apart: it takes numbers up to 999 for parts of a series."""
+    return [f"Tune {n}" for n in range(1, count + 1)]
 
 
 def a_library(

@@ -1,8 +1,11 @@
 import html
 import json
 import re
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 import httpx
 from starlette.requests import Request
@@ -20,6 +23,8 @@ MAX_DESCRIPTION_BYTES = 5_000
 SEARCH_COST = 100  # units on the real YouTube; Segue counts searches on their own
 READ_COST = 1
 WRITE_COST = 50
+DAY_ZONE = ZoneInfo("America/Los_Angeles")  # YouTube's days start at midnight there
+PROJECT_NUMBER = "000000000000"  # the user's Google project, which YouTube names in some errors
 _WORD = re.compile(r"\w+")
 
 
@@ -34,6 +39,48 @@ def youtube_error(status: int, reason: str) -> dict[str, Any]:
             "code": status,
             "message": "The request failed.",
             "errors": [{"reason": reason, "domain": "youtube.api"}],
+        }
+    }
+
+
+def daily_limit_error() -> dict[str, Any]:
+    """The body YouTube sends, with status 429, when the day's searches run out."""
+    message = (
+        "Quota exceeded for quota metric 'Search Queries' and limit 'Search Queries per day' of "
+        f"service 'youtube.googleapis.com' for consumer 'project_number:{PROJECT_NUMBER}'."
+    )
+    return {
+        "error": {
+            "code": 429,
+            "message": message,
+            "errors": [{"message": message, "domain": "global", "reason": "rateLimitExceeded"}],
+            "status": "RESOURCE_EXHAUSTED",
+            "details": [
+                {
+                    "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                    "reason": "RATE_LIMIT_EXCEEDED",
+                    "domain": "googleapis.com",
+                    "metadata": {
+                        "quota_metric": "youtube.googleapis.com/search_list",
+                        "quota_limit": "defaultSearchListPerDayPerProject",
+                        "quota_limit_value": "100",
+                        "quota_unit": "1/d/{project}",
+                        "quota_location": "global",
+                        "window_start_time": "1798099200",
+                        "service": "youtube.googleapis.com",
+                        "consumer": f"projects/{PROJECT_NUMBER}",
+                    },
+                },
+                {
+                    "@type": "type.googleapis.com/google.rpc.Help",
+                    "links": [
+                        {
+                            "description": "Request a higher quota limit.",
+                            "url": "https://cloud.google.com/docs/quotas/help/request_increase",
+                        }
+                    ],
+                },
+            ],
         }
     }
 
@@ -90,6 +137,21 @@ class _QueuedError:
     times: int
 
 
+@dataclass
+class _SearchLimit:
+    after: int
+    refusals: Sequence[bool]
+    day: date | None = None
+    asked: int = 0  # searches on that day
+
+    def refuses_next(self, today: date) -> bool:
+        if today != self.day:
+            self.day, self.asked = today, 0
+        place = self.asked - self.after
+        self.asked += 1
+        return place >= 0 and (place >= len(self.refusals) or self.refusals[place])
+
+
 class FakeYouTube(FakeOAuth):
     """Google's sign-in endpoints plus a small YouTube Data API in memory.
 
@@ -109,11 +171,14 @@ class FakeYouTube(FakeOAuth):
     `fail_next_call("playlistItems.insert", 500, "backendError")` queues an error for the next
     call of one endpoint. Endpoints: search.list, videos.list, videos.getRating, videos.rate,
     playlists.list, playlists.insert, playlistItems.list, playlistItems.insert.
+
+    `limit_searches` makes the searches of each day run out the way they really do.
     """
 
     requires_offline_consent = True
 
-    def __init__(self, redirect_uri: str) -> None:
+    def __init__(self, redirect_uri: str, clock: Callable[[], datetime]) -> None:
+        self._clock = clock
         self.channel: dict[str, str] | None = {"id": "UC-test-channel", "title": "Test Channel"}
         self.api_enabled = True
         self.videos: dict[str, FakeVideo] = {}
@@ -127,6 +192,7 @@ class FakeYouTube(FakeOAuth):
         self.write_units = 0
         self._queued: list[_QueuedError] = []
         self._canned: list[_CannedAnswer] = []
+        self._search_limit: _SearchLimit | None = None
         self._lose_answer = False
         self._crash: tuple[int, Literal["before", "after"]] | None = None
         self._crash_after = False
@@ -174,6 +240,15 @@ class FakeYouTube(FakeOAuth):
         (0, 1, ...) that returns the JSON body.
         """
         self._canned.append(_CannedAnswer(endpoint, status, content, headers or {}, times))
+
+    def limit_searches(self, after: int, refusals: Sequence[bool] = ()) -> None:
+        """Let the searches of every day run out bit by bit.
+
+        On each day the first `after` searches get through. Then `refusals` tells for one search
+        after the other whether it is refused, and after that all are, until midnight in
+        California. A refused search is counted in `searches`, as the real YouTube seems to do.
+        """
+        self._search_limit = _SearchLimit(after, refusals)
 
     def lose_next_answer(self) -> None:
         """Apply the next write that is accepted, then fail the call with a read timeout.
@@ -314,6 +389,9 @@ class FakeYouTube(FakeOAuth):
     async def search(self, request: Request) -> Response:
         if (refused := self._begin(request, "search.list", "search")) is not None:
             return refused
+        today = self._clock().astimezone(DAY_ZONE).date()
+        if self._search_limit is not None and self._search_limit.refuses_next(today):
+            return JSONResponse(daily_limit_error(), 429)
         if isinstance(self._parts(request, {"snippet"}), Response):
             return _refuse(400, "badRequest", "part is missing or wrong.")
         query = request.query_params

@@ -39,6 +39,8 @@ Charge = Literal["search", "read", "write"]
 
 _ID = re.compile(r"[A-Za-z0-9_-]{11}")
 _REASON = re.compile(r"[A-Za-z]{1,60}")
+_ERROR_INFO = "type.googleapis.com/google.rpc.ErrorInfo"
+_PER_DAY = "1/d/"  # how the unit of a daily limit starts
 _DURATION = re.compile(r"P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?")
 _LINK_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"}
 _LINK_PATHS = ("shorts", "live", "embed")
@@ -47,6 +49,7 @@ _SHORT_HOST = "youtu.be"
 _BUSY = "YouTube is busy right now. Try again in a little while."
 _UNKNOWN = "YouTube answered in a way this app does not understand."
 _ALLOWANCE = "YouTube says today's allowance is used up. It starts again at {reset} UTC."
+_SEARCH_LIMIT = "YouTube refused the search, because today's searches are running out."
 _BY_REASON: dict[str, tuple[ErrorKind, str]] = {
     "authError": ("signed_out", "Sign in to YouTube again."),
     "accessNotConfigured": (
@@ -108,15 +111,30 @@ def _seconds(duration: Any) -> float | None:
     return float(((days * 24 + hours) * 60 + minutes) * 60 + seconds)
 
 
-def _reason(response: httpx.Response) -> str | None:
-    """YouTube's reason code, if it is a plain word."""
+def _error(response: httpx.Response) -> dict[str, Any]:
+    """The error in a refusal, or nothing if it holds none."""
     try:
         body = response.json()
     except ValueError:
-        return None
-    errors = _objects(_object(_object(body).get("error")).get("errors"))
+        return {}
+    return _object(_object(body).get("error"))
+
+
+def _reason(response: httpx.Response) -> str | None:
+    """YouTube's reason code, if it is a plain word."""
+    errors = _objects(_error(response).get("errors"))
     reason = errors[0].get("reason") if errors else None
     return reason if isinstance(reason, str) and _REASON.fullmatch(reason) else None
+
+
+def _is_daily_limit(response: httpx.Response) -> bool:
+    """Whether the details name a daily limit. The reason code is the same as for a short one."""
+    for detail in _objects(_error(response).get("details")):
+        if detail.get("@type") == _ERROR_INFO:
+            unit = _text(_object(detail.get("metadata")).get("quota_unit"))
+            if unit is not None and unit.startswith(_PER_DAY):
+                return True
+    return False
 
 
 class YouTube(Target):
@@ -398,7 +416,12 @@ class YouTube(Target):
         status = response.status_code
         reason = _reason(response)
         log.warning("YouTube answered %s %s", status, reason or "")
-        if reason in ("quotaExceeded", "dailyLimitExceeded"):
+        is_quota = reason in ("quotaExceeded", "dailyLimitExceeded")
+        is_daily_limit = _is_daily_limit(response)
+        if is_daily_limit and charge == "search" and not is_quota:
+            # Some searches still get through after this, so the worker decides when it is over.
+            return ServiceError("busy", _SEARCH_LIMIT, daily_limit=True)
+        if is_quota or is_daily_limit:
             self._allowance.mark_spent("searches" if charge == "search" else "units")
             reset = self._allowance.next_reset().strftime("%Y-%m-%d %H:%M")
             return ServiceError("allowance", _ALLOWANCE.format(reset=reset))

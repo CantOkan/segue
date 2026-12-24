@@ -16,10 +16,11 @@ from segue.matching.choose import MAX_CANDIDATES, Decision, accept_from_other_se
 from segue.matching.clean import artist_search_query, search_query
 from segue.matching.score import Scored, Song, Video
 from segue.models import Candidate, Match, Track
-from segue.worker.context import Context
+from segue.worker.context import Context, PassEnded
 from segue.worker.status import song_statuses
 
 SEARCH_GAP = 1.0  # seconds; YouTube refused some searches in quick succession
+DAILY_LIMIT_DELAYS = (60, 120, 240, 480)  # seconds, after a refusal because of the daily limit
 _CHUNK = 500
 
 
@@ -106,7 +107,7 @@ class Searcher:
             song, number = step
             query = artist_search_query(song) if number == 1 else search_query(song)
             try:
-                videos = await self._context.retry_while_busy(partial(self._search, query))
+                videos = await self._ask(query)
             except ServiceError as error:
                 self._save_failure(track_id, error.kind)
                 return error.kind
@@ -124,6 +125,24 @@ class Searcher:
             return _songs(session, [track_id])[track_id], min(done + 1, 2)
 
     # ---- asking
+
+    async def _ask(self, query: str) -> list[Video]:
+        """Search, and try again as long as it makes sense. Ends the pass if the day is over.
+
+        YouTube does not stop at once when the day's searches run out: for a while some still
+        get through between refusals. Only refusals after every one of the waits are the end.
+        """
+        context = self._context
+        for delay in (0, *DAILY_LIMIT_DELAYS):
+            await context.wait(delay)
+            try:
+                return await context.retry_while_busy(partial(self._search, query))
+            except ServiceError as error:
+                if not error.daily_limit:
+                    raise
+        context.allowance.mark_spent("searches")
+        context.events.publish({"type": "allowance"})
+        raise PassEnded("allowance", "allowance")
 
     async def _search(self, query: str) -> list[Video]:
         context = self._context

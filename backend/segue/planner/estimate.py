@@ -6,7 +6,10 @@ from typing import Literal
 
 from segue.targets.base import Limits
 
-SECOND_SEARCH_EVERY = 20  # from the trial: every 20th song needs a second search
+# From the trial (docs/trial-results.md): 1 song in 11 needed a second search, and 85 to 98 of a
+# day's 100 searches got through.
+SECOND_SEARCH_EVERY = 10
+SEARCHES_REFUSED_PER_DAY = 8
 
 
 @dataclass(frozen=True)
@@ -55,16 +58,17 @@ def estimate(
     Searches may run ahead of the writes: what is left of a day's searches goes to the next songs.
     A song joins the board of the day its last write is made.
     """
-    if limits.searches_per_day <= 0 or limits.writes_per_day <= 0:
+    searches_a_day = limits.searches_per_day - SEARCHES_REFUSED_PER_DAY
+    if searches_a_day <= 0 or limits.writes_per_day <= 0:
         raise ValueError("a full day allows no searches or no writes, so the move would never end")
-    searches_left, writes_left = max(searches_left, 0), max(writes_left, 0)
+    searches = max(searches_left - SEARCHES_REFUSED_PER_DAY, 0)
+    writes = max(writes_left, 0)
     search_left = _searches_needed(songs)
     write_left = [song.writes for song in songs]
     searching = 0  # the first song that still needs a search
     writing = 0  # the first song that still needs a write
     boards: list[tuple[int, ...]] = []
     ended_by = {"searches": 0, "writes": 0}
-    searches, writes = searches_left, writes_left
     while writing < len(songs):
         board: list[int] = []
         reason: Literal["searches", "writes"] = "writes"
@@ -88,7 +92,7 @@ def estimate(
         boards.append(tuple(board))
         if writing < len(songs):
             ended_by[reason] += 1
-        searches, writes = limits.searches_per_day, limits.writes_per_day
+        searches, writes = searches_a_day, limits.writes_per_day
     limited_by: Literal["searches", "writes"] = (
         "writes" if ended_by["writes"] > ended_by["searches"] else "searches"
     )

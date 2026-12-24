@@ -20,6 +20,7 @@ ActiveState = Literal["testing", "running", "checking"]
 
 ACTIVE_STATES: tuple[MigrationState, ...] = get_args(ActiveState)
 RETRY_DELAYS = (2, 4, 8, 16, 32)  # seconds, after "busy"
+WAIT_STEP = 10  # seconds between two looks for a pause during a long wait
 MAX_EQUAL_FAILURES = 10  # songs in a row that fail with the same kind; then the move pauses
 
 _ENDS_THE_PASS: dict[ErrorKind, StopReason] = {
@@ -99,15 +100,25 @@ class Context:
             self.events.publish({"type": "allowance"})
 
     async def retry_while_busy[T](self, ask: Callable[[], Awaitable[T]]) -> T:
-        """Ask, and as long as the target is busy wait and ask again. `ask` uses `call`."""
+        """Ask, and as long as the target is busy wait and ask again. `ask` uses `call`.
+
+        Not after a refusal because of the daily limit: these waits are much too short for it.
+        """
         for delay in RETRY_DELAYS:
             try:
                 return await ask()
             except ServiceError as error:
-                if error.kind != "busy":
+                if error.kind != "busy" or error.daily_limit:
                     raise
             await self.sleep(delay)
         return await ask()
+
+    async def wait(self, seconds: float) -> None:
+        """A long wait. It ends the pass soon after the user pauses the move."""
+        while seconds > 0:
+            self.check_active()
+            await self.sleep(min(seconds, WAIT_STEP))
+            seconds -= WAIT_STEP
 
     def settle(self, track_ids: Sequence[int]) -> dict[int, SongStatus]:
         """Note the day on which songs were first handled, and tell what became of them."""

@@ -141,10 +141,10 @@ _PART_MARKERS = frozenset({"pt", "part", "vol"})
 
 
 def _number(word: str, *, allow_single_letter: bool) -> int | None:
-    """The part number a word stands for, or None. Years and other long numbers are not parts."""
+    """The part number a word stands for, or None. Years and longer numbers are not parts."""
     if word.isascii() and word.isdigit():
         value = int(word)
-        return value if 1 <= value <= 99 else None
+        return value if 1 <= value <= 999 else None
     if len(word) == 1 and not allow_single_letter:
         return None
     return _ROMAN.get(word)

@@ -364,7 +364,6 @@ def test_part_numbers_elsewhere_in_a_video_title_do_not_differ() -> None:
     song = Song("Night Drive", ("Some Band",), 200)
     for video_title in [
         "Night Drive 148 BPM",
-        "Night Drive 360°",
         "Night Drive (1971)",
         "Night Drive 2022",
         "Night Drive 4K",
@@ -396,7 +395,28 @@ def test_stray_number_does_not_hide_a_different_part(song_title: str, video_titl
 @pytest.mark.parametrize(
     ("song_title", "video_title"),
     [
+        ("Tune 10", "Tune 100"),
+        ("Tune 100", "Tune 10"),
+        ("Tune 100", "Tune 101"),
+        ("Tune", "Tune 100"),
+        ("Tune 100", "Tune"),
+        ("Night Drive", "Night Drive 360°"),  # not another part, but nothing tells them apart
+    ],
+)
+def test_numbers_up_to_999_tell_parts_apart(song_title: str, video_title: str) -> None:
+    song = Song(song_title, ("Some Band",), 90)
+    video = Video("v", video_title, "Some Band - Topic", 90)
+    assert score(song, video).version_differs
+    assert decide(song, [video]).accepted is None
+
+
+@pytest.mark.parametrize(
+    ("song_title", "video_title"),
+    [
         ("Song 3", "Song | 3"),
+        ("Tune 100", "Tune 100 (Official Video)"),
+        ("505", "Some Band - 505"),
+        ("Song", "Song 2022"),
         ("Song, Pt. II", "Song Pt. 2 (Official Video)"),
         ("Song Pt. 2", "Some Band - Song, Part 2 [4K]"),
         ("7 Years", "7 Years (Lyrics)"),

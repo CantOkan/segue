@@ -1,11 +1,13 @@
-from collections.abc import AsyncIterator
+import logging
+from collections.abc import AsyncIterator, Callable
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
 import pytest
 from conftest import StepClock, connect_youtube
 from fakes import Internet
-from fakes.youtube import FakeVideo, FakeYouTube
+from fakes.youtube import PROJECT_NUMBER, FakeVideo, FakeYouTube, daily_limit_error
 from sqlalchemy.orm import Session, sessionmaker
 
 from segue.allowance.ledger import Allowance
@@ -435,6 +437,118 @@ async def test_quota_error_on_a_read_spends_the_units(rig: Rig, fake_youtube: Fa
     assert rig.allowance.searches_left() == 100
 
 
+# ---- the daily limit, as YouTube really reports it -------------------------------------------
+
+
+async def test_the_daily_search_limit_is_busy_and_marked_as_the_daily_limit(
+    rig: Rig, fake_youtube: FakeYouTube, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    fake_youtube.limit_searches(0)
+    error = await failure_of(rig.youtube.search("dreams"))
+    assert (error.kind, error.daily_limit) == ("busy", True)
+    assert rig.allowance.searches_left() == 99  # charged, but not marked as spent
+    assert "429 rateLimitExceeded" in caplog.text
+    assert PROJECT_NUMBER not in caplog.text + str(error) + error.message
+    assert (error.__cause__, error.__context__) == (None, None)
+
+
+@pytest.mark.parametrize(
+    "endpoint,call",
+    [
+        ("playlists.list", lambda youtube: youtube.playlists()),
+        ("videos.rate", lambda youtube: youtube.like("AAAAAAAAAAA")),
+    ],
+)
+async def test_a_daily_limit_on_a_read_or_a_write_spends_the_units(
+    rig: Rig,
+    fake_youtube: FakeYouTube,
+    caplog: pytest.LogCaptureFixture,
+    endpoint: str,
+    call: Callable[[YouTube], Any],
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    fake_youtube.answer_next_call(endpoint, daily_limit_error(), status=429)
+    error = await failure_of(call(rig.youtube))
+    assert (error.kind, error.daily_limit) == ("allowance", False)
+    assert (rig.allowance.writes_left(), rig.allowance.searches_left()) == (0, 100)
+    assert PROJECT_NUMBER not in caplog.text + error.message
+
+
+@pytest.mark.parametrize("status", [403, 429, 503])
+@pytest.mark.parametrize("errors", [[{"reason": "videoNotFound"}], [{"reason": "new"}], [], None])
+async def test_the_details_count_whatever_the_reason_code_says(
+    rig: Rig, fake_youtube: FakeYouTube, status: int, errors: Any
+) -> None:
+    body = daily_limit_error()
+    body["error"]["errors"] = errors
+    fake_youtube.answer_next_call("search.list", body, status=status)
+    error = await failure_of(rig.youtube.search("dreams"))
+    assert (error.kind, error.daily_limit) == ("busy", True)
+
+
+@pytest.mark.parametrize("reason", ["quotaExceeded", "dailyLimitExceeded"])
+async def test_quota_exceeded_with_details_still_ends_the_searches_at_once(
+    rig: Rig, fake_youtube: FakeYouTube, reason: str
+) -> None:
+    body = daily_limit_error()
+    body["error"]["errors"][0]["reason"] = reason
+    fake_youtube.answer_next_call("search.list", body, status=403)
+    error = await failure_of(rig.youtube.search("dreams"))
+    assert (error.kind, error.daily_limit) == ("allowance", False)
+    assert rig.allowance.searches_left() == 0
+
+
+ERROR_INFO = "type.googleapis.com/google.rpc.ErrorInfo"
+DAILY = {"quota_unit": "1/d/{project}"}
+
+
+@pytest.mark.parametrize(
+    "details",
+    [
+        None,
+        {},
+        {"@type": ERROR_INFO, "metadata": DAILY},
+        "1/d/{project}",
+        7,
+        [],
+        [None, 7, "1/d/{project}", [], {}],
+        [{"@type": "type.googleapis.com/google.rpc.Help", "metadata": DAILY}],
+        [{"@type": 7, "metadata": DAILY}],
+        [{"@type": ERROR_INFO}],
+        [{"@type": ERROR_INFO, "metadata": None}],
+        [{"@type": ERROR_INFO, "metadata": "1/d/{project}"}],
+        [{"@type": ERROR_INFO, "metadata": [DAILY]}],
+        [{"@type": ERROR_INFO, "metadata": {"quota_unit": None}}],
+        [{"@type": ERROR_INFO, "metadata": {"quota_unit": ["1/d/{project}"]}}],
+        [{"@type": ERROR_INFO, "metadata": {"quota_unit": "1/min/{project}"}}],
+        [{"@type": ERROR_INFO, "metadata": {"quota_unit": "10/d/{project}"}}],
+    ],
+    ids=lambda details: repr(details)[:60],
+)
+async def test_a_429_that_does_not_name_a_daily_limit_is_only_busy(
+    rig: Rig, fake_youtube: FakeYouTube, details: Any
+) -> None:
+    body = daily_limit_error()
+    body["error"]["details"] = details
+    fake_youtube.answer_next_call("search.list", body, status=429)
+    fake_youtube.answer_next_call("videos.rate", body, status=429)
+    for call in (rig.youtube.search("dreams"), rig.youtube.like("AAAAAAAAAAA")):
+        error = await failure_of(call)
+        assert (error.kind, error.daily_limit) == ("busy", False)
+    assert (rig.allowance.searches_left(), rig.allowance.writes_left()) == (99, 195)
+
+
+async def test_the_daily_limit_can_be_any_of_the_details(
+    rig: Rig, fake_youtube: FakeYouTube
+) -> None:
+    body = daily_limit_error()
+    a_minute = {"@type": ERROR_INFO, "metadata": {"quota_unit": "1/min/{project}"}}
+    body["error"]["details"].insert(0, a_minute)
+    fake_youtube.answer_next_call("search.list", body, status=429)
+    assert (await failure_of(rig.youtube.search("dreams"))).daily_limit
+
+
 # ---- errors ----------------------------------------------------------------------------------
 
 
@@ -704,6 +818,23 @@ async def test_the_fake_has_a_size_limit_and_counts_usage(
     assert len(playlist.items) == 2
     rig.spent(fake_youtube)
     assert (fake_youtube.searches, fake_youtube.read_units, fake_youtube.write_units) == (0, 0, 100)
+
+
+async def test_the_fake_lets_searches_run_out_every_day(
+    rig: Rig, fake_youtube: FakeYouTube
+) -> None:
+    async def statuses(count: int) -> list[int]:
+        query = {"q": "a", "type": "video", "part": "snippet"}
+        answers = [await raw(rig, fake_youtube, "GET", "/search", **query) for _ in range(count)]
+        return [answer.status_code for answer in answers]
+
+    fake_youtube.limit_searches(2, [True, False])
+    assert await statuses(6) == [200, 200, 429, 200, 429, 429]
+    assert fake_youtube.searches == 6
+    rig.clock.now = datetime(2026, 12, 24, 7, 59, tzinfo=UTC)  # a minute before midnight there
+    assert await statuses(1) == [429]
+    rig.clock.now = datetime(2026, 12, 24, 8, 0, tzinfo=UTC)
+    assert await statuses(6) == [200, 200, 429, 200, 429, 429]
 
 
 # ---- links and titles ------------------------------------------------------------------------

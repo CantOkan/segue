@@ -29,7 +29,7 @@ def sizes(result: Estimate) -> list[int]:
 
 @pytest.mark.parametrize(
     "library,days",
-    [((300, 200, 5), 4), ((1000, 0, 0), 11), ((1000, 600, 10), 11), ((1000, 1500, 15), 13)],
+    [((300, 200, 5), 4), ((1000, 0, 0), 12), ((1000, 600, 10), 12), ((1000, 1500, 15), 13)],
 )
 def test_estimate_matches_spec(library: tuple[int, int, int], days: int) -> None:
     assert estimate(lib(*library), YT, 100, 196).days == days
@@ -38,12 +38,12 @@ def test_estimate_matches_spec(library: tuple[int, int, int], days: int) -> None
 @pytest.mark.parametrize(
     "library,boards,limit",
     [
-        ((300, 200, 5), [95, 96, 95, 14], "searches"),
-        ((1000, 0, 0), [96, 95, 95, 95, 96, 95, 95, 95, 96, 95, 47], "searches"),
-        ((1000, 600, 10), [93, 98, 95, 95, 96, 95, 95, 95, 96, 95, 47], "searches"),
+        ((300, 200, 5), [84, 84, 83, 49], "searches"),
+        ((1000, 0, 0), [84, 84, 83, 84, 84, 83, 84, 83, 84, 84, 83, 80], "searches"),
+        ((1000, 600, 10), [84, 84, 83, 84, 84, 83, 84, 83, 84, 84, 83, 80], "searches"),
         ((1000, 1500, 15), [60, 65, 66, 65, 65, 66, 65, 74, 98, 98, 98, 98, 82], "writes"),
-        ((96, 0, 0), [96], "searches"),
-        ((97, 0, 0), [96, 1], "searches"),
+        ((84, 0, 0), [84], "searches"),
+        ((85, 0, 0), [84, 1], "searches"),
     ],
 )
 def test_boards(library: tuple[int, int, int], boards: list[int], limit: str) -> None:
@@ -54,7 +54,14 @@ def test_boards(library: tuple[int, int, int], boards: list[int], limit: str) ->
 
 def test_partly_used_day() -> None:
     result = estimate(lib(250, 0, 0), YT, 40, 196)
-    assert sizes(result) == [39, 95, 95, 21]
+    assert sizes(result) == [29, 84, 84, 53]
+    assert (result.days, result.limited_by) == (4, "searches")
+
+
+def test_a_day_with_fewer_searches_left_than_are_refused_finds_nothing() -> None:
+    for left in (0, 7, 8):
+        assert sizes(estimate(lib(10, 0, 0), YT, left, 196)) == [0, 10]
+    assert sizes(estimate(lib(10, 0, 0), YT, 9, 196)) == [1, 9]
 
 
 def test_boards_hold_track_ids_in_order() -> None:
@@ -70,11 +77,11 @@ def test_empty_library() -> None:
     assert result.boards == ()
 
 
-def test_songs_with_a_match_need_no_search_and_do_not_count_towards_every_20th() -> None:
+def test_songs_with_a_match_need_no_search_and_do_not_count_towards_every_10th() -> None:
     songs = [SongCost(n, n % 2 == 0, 1) for n in range(60)]
-    # 30 songs need a search: 30 + 1 second search = 31 searches
-    assert sizes(estimate(songs, YT, 31, 196)) == [60]
-    assert sizes(estimate(songs, YT, 30, 196)) == [58, 2]
+    # 30 songs need a search: 30 + 3 second searches = 33 searches, and 8 are refused
+    assert sizes(estimate(songs, YT, 41, 196)) == [60]
+    assert sizes(estimate(songs, YT, 40, 196)) == [58, 2]
 
 
 def test_a_day_with_no_searches_left_is_an_empty_board() -> None:
@@ -104,10 +111,12 @@ def test_the_last_song_may_use_the_last_write_of_the_day() -> None:
 
 def test_a_day_that_allows_nothing_is_refused() -> None:
     songs = lib(3, 0, 0)
-    no_searches = Limits(0, 10_000, 200, 50, 1, "UTC", 5_000)
     no_writes = Limits(100, 200, 200, 50, 1, "UTC", 5_000)
-    with pytest.raises(ValueError):
-        estimate(songs, no_searches, 0, 5)
+    for searches in (0, 7, 8):  # as many as are refused every day
+        with pytest.raises(ValueError):
+            estimate(songs, Limits(searches, 10_000, 200, 50, 1, "UTC", 5_000), 100, 5)
+    one_a_day = Limits(9, 10_000, 200, 50, 1, "UTC", 5_000)
+    assert sizes(estimate(songs, one_a_day, 9, 5)) == [1, 1, 1]
     with pytest.raises(ValueError):
         estimate(songs, no_writes, 5, 0)
 

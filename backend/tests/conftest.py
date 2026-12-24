@@ -62,8 +62,8 @@ def fake_spotify(settings: Settings) -> FakeSpotify:
 
 
 @pytest.fixture
-def fake_youtube(settings: Settings) -> FakeYouTube:
-    fake = FakeYouTube(_redirect(settings, "youtube"))
+def fake_youtube(settings: Settings, clock: StepClock) -> FakeYouTube:
+    fake = FakeYouTube(_redirect(settings, "youtube"), clock)
     fake.add_client(GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET)
     return fake
 
