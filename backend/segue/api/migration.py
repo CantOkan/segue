@@ -1,0 +1,126 @@
+"""The move: its state, its shelf, its end, and everything that starts or stops it."""
+
+import asyncio
+from collections.abc import AsyncIterable
+
+from fastapi import APIRouter
+from fastapi.sse import EventSourceResponse
+from pydantic import TypeAdapter
+
+from segue.api.deps import (
+    AllowanceDep,
+    ClockDep,
+    EventsDep,
+    ExistingDep,
+    ForecasterDep,
+    RunnerDep,
+    SessionsDep,
+    SignInsDep,
+    refusals,
+)
+from segue.api.shapes import (
+    AppearedAnswer,
+    FinishResult,
+    MoveEvent,
+    MoveInfo,
+    Shelf,
+    StateEvent,
+)
+from segue.errors import NotPossible
+from segue.move import state
+from segue.move.info import move_info
+from segue.move.shelf import read_shelf
+from segue.worker.clean_up import MoveUnderWay, RestartNeeded, clean_up
+
+IDLE_WITHIN = 20  # seconds that the worker gets for its last step before the clean-up
+_STILL_BUSY = "The worker is still finishing its last step. Try again in a minute."
+
+router = APIRouter(prefix="/api")
+_event: TypeAdapter[MoveEvent] = TypeAdapter(MoveEvent)
+
+
+@router.get("/migration")
+async def migration(sessions: SessionsDep, runner: RunnerDep) -> MoveInfo:
+    return move_info(sessions, runner.waiting_for)
+
+
+@router.get("/migration/shelf")
+def shelf(sessions: SessionsDep, allowance: AllowanceDep, forecaster: ForecasterDep) -> Shelf:
+    return read_shelf(sessions, allowance, forecaster)
+
+
+@router.post("/migration/test", responses=refusals(409))
+async def test(sessions: SessionsDep, runner: RunnerDep) -> MoveInfo:
+    state.start_test(sessions)
+    return _changed(sessions, runner)
+
+
+@router.post("/migration/test/answer", responses=refusals(409, 422))
+async def answer(body: AppearedAnswer, sessions: SessionsDep, runner: RunnerDep) -> MoveInfo:
+    state.answer_test(sessions, body.appeared)
+    return _changed(sessions, runner)
+
+
+@router.post("/migration/start", responses=refusals(409))
+async def start(sessions: SessionsDep, runner: RunnerDep, clock: ClockDep) -> MoveInfo:
+    state.start(sessions, clock())
+    return _changed(sessions, runner)
+
+
+@router.post("/migration/pause", responses=refusals(409))
+async def pause(sessions: SessionsDep, runner: RunnerDep) -> MoveInfo:
+    state.pause(sessions)
+    return _changed(sessions, runner)
+
+
+@router.post("/migration/resume", responses=refusals(409))
+async def resume(sessions: SessionsDep, runner: RunnerDep) -> MoveInfo:
+    state.resume(sessions)
+    return _changed(sessions, runner)
+
+
+def _changed(sessions: SessionsDep, runner: RunnerDep) -> MoveInfo:
+    """Tell the worker and every open page. A pause, too, ends the worker's wait for tomorrow."""
+    runner.announce()
+    runner.wake()
+    return move_info(sessions, runner.waiting_for)
+
+
+@router.get("/migration/events", response_class=EventSourceResponse)
+async def watch(events: EventsDep, sessions: SessionsDep) -> AsyncIterable[MoveEvent]:
+    """The state as it is now, and then everything that changes.
+
+    FastAPI adds a comment line whenever nothing was sent for 15 seconds.
+    """
+    changes = events.subscribe()  # before the state is read, so that no change is missed
+    now = move_info(sessions, None)
+    yield StateEvent(type="state", state=now.state, reason=now.pause_reason)
+    async for change in changes:
+        yield _event.validate_python(change)
+
+
+@router.post("/finish", responses=refusals(409))
+async def finish(
+    sessions: SessionsDep,
+    runner: RunnerDep,
+    sign_ins: SignInsDep,
+    clock: ClockDep,
+    existing: ExistingDep,
+) -> FinishResult:
+    """End the move, take back the access to Google and delete everything from YouTube."""
+    state.refuse_while_active(sessions)
+    try:
+        async with asyncio.timeout(IDLE_WITHIN):  # after a pause it can still be saving
+            await runner.idle()
+    except TimeoutError:
+        raise NotPossible(_STILL_BUSY) from None
+    restart_needed = False
+    try:
+        was_revoked = await clean_up(sessions, sign_ins, clock)
+    except MoveUnderWay:  # started again meanwhile
+        raise NotPossible(state.PAUSE_FIRST) from None
+    except RestartNeeded as done:
+        was_revoked, restart_needed = done.access_revoked, True
+    existing.forget()
+    runner.announce()
+    return FinishResult(google_access_revoked=was_revoked, restart_needed=restart_needed)

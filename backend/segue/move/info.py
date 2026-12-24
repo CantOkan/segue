@@ -1,0 +1,26 @@
+"""How the move stands, in one answer."""
+
+from sqlalchemy.orm import Session, sessionmaker
+
+from segue.api.shapes import FinalReport, MoveInfo
+from segue.models import Connection, Migration
+from segue.worker.context import ACTIVE_STATES, WaitingFor
+
+
+def move_info(sessions: sessionmaker[Session], waiting_for: WaitingFor | None) -> MoveInfo:
+    """`waiting_for` is what the worker says. After a pause it takes a moment to notice."""
+    with sessions() as session:
+        move = session.get_one(Migration, 1)
+        account = session.get(Connection, "youtube")
+    # Before the end, a report only counts what the final check has found so far.
+    is_reported = move.state == "finished" and move.report is not None
+    return MoveInfo(
+        state=move.state,
+        pause_reason=move.pause_reason,
+        waiting_for=waiting_for if move.state in ACTIVE_STATES else None,
+        account_name=account.account_name if account is not None else None,
+        test_passed=move.test_passed,
+        report=FinalReport.model_validate(move.report) if is_reported else None,
+        cleaned_up=move.cleaned_up_at is not None,
+        restart_needed=move.restart_needed,
+    )

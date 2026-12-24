@@ -152,7 +152,7 @@ class YouTube(Target):
         self._signins = signins
         self._allowance = allowance
         self._http = http
-        self._country = country.upper() if country else None
+        self.country = country.upper() if country else None  # the user can change it
         # The IDs a search found whose details could not be read, with the allowance day: the
         # next search for the same query that day reads only the details.
         self._found: tuple[str, date, list[str]] | None = None
@@ -172,8 +172,8 @@ class YouTube(Target):
                 "videoCategoryId": MUSIC_CATEGORY,
                 "maxResults": SEARCH_RESULTS,
             }
-            if self._country:
-                params["regionCode"] = self._country
+            if self.country:
+                params["regionCode"] = self.country
             body = await self._call("GET", "/search", "search", params=params)
             ids = _distinct(
                 video_id
@@ -296,7 +296,7 @@ class YouTube(Target):
             return None
         if snippet.get("liveBroadcastContent") in ("live", "upcoming"):
             return None
-        if self._country and self._blocked_here(_object(details.get("regionRestriction"))):
+        if self.country and self._blocked_here(_object(details.get("regionRestriction"))):
             return None
         description = _text(snippet.get("description")) or ""
         return Video(
@@ -309,9 +309,9 @@ class YouTube(Target):
 
     def _blocked_here(self, rule: dict[str, Any]) -> bool:
         allowed, blocked = rule.get("allowed"), rule.get("blocked")
-        if isinstance(allowed, list) and self._country not in allowed:
+        if isinstance(allowed, list) and self.country not in allowed:
             return True
-        return isinstance(blocked, list) and self._country in blocked
+        return isinstance(blocked, list) and self.country in blocked
 
     async def _video_ids(self, playlist_id: str, only: str | None) -> list[str]:
         params = {"part": "snippet", "playlistId": playlist_id}

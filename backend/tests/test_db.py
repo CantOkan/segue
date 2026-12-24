@@ -7,11 +7,12 @@ from typing import Any
 import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
-from sqlalchemy import Engine, event, text
+from sqlalchemy import Engine, event, select, text, update
 from sqlalchemy.exc import IntegrityError, StatementError
+from sqlalchemy.orm import Session
 
 from segue import db
-from segue.db import erase_deleted, open_database
+from segue.db import erase_deleted, open_database, snapshot
 from segue.models import (
     AllowanceDay,
     Base,
@@ -320,3 +321,18 @@ def test_a_start_that_cannot_finish_a_deletion_leaves_it_to_the_next(
     engine_of(open_database(path)).dispose()
     assert b"secret-1" not in stored_bytes(path)
     assert needs_restart(engine) is False
+
+
+def test_a_snapshot_does_not_change_while_somebody_writes(tmp_path: Path) -> None:
+    sessions = open_database(tmp_path / "segue.db")
+
+    def country(session: Session) -> str | None:
+        return session.scalars(select(Migration.country)).one()
+
+    with snapshot(sessions) as reading:
+        assert country(reading) is None
+        with sessions.begin() as writing:
+            writing.execute(update(Migration).values(country="TR"))
+        assert country(reading) is None
+    with snapshot(sessions) as reading:
+        assert country(reading) == "TR"

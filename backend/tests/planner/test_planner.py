@@ -1,4 +1,5 @@
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -7,7 +8,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from segue.db import open_database
 from segue.models import Entry, Match, Migration, SourceList, Track, Write
-from segue.planner.estimate import Estimate, SongCost, estimate
+from segue.planner.estimate import Estimate, SongCost, estimate, songs_per_day
 from segue.planner.order import song_order
 from segue.planner.writes import song_costs, sync_writes
 from segue.targets.base import Limits
@@ -436,3 +437,13 @@ def test_playlist_creation_goes_to_first_song_with_an_unfinished_entry(
     session.flush()
     costs = song_costs(session)
     assert [(c.track_id, c.writes) for c in costs] == [(t[1], 2), (t[2], 1)]
+
+
+def test_songs_per_day_agrees_with_the_boards() -> None:
+    likes = [SongCost(number, needs_search=True, writes=1) for number in range(1_000)]
+    boards = estimate(likes, YT, YT.searches_per_day, YT.writes_per_day).boards
+    sizes = [len(board) for board in boards[:-1]]  # the last day has what is left
+    assert songs_per_day(YT) == 84 == sizes[0]
+    assert set(sizes) == {83, 84}  # it depends on which songs need a second search
+    fewer = replace(YT, searches_per_day=50)
+    assert songs_per_day(fewer) == len(estimate(likes, fewer, 50, 196).boards[0])

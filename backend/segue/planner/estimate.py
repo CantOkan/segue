@@ -26,6 +26,13 @@ class Estimate:
     limited_by: Literal["searches", "writes"]
 
 
+def songs_per_day(limits: Limits) -> int:
+    """How many new songs a full day finishes when the searches are the limit."""
+    searches = limits.searches_per_day
+    songs = [SongCost(number, needs_search=True, writes=0) for number in range(searches)]
+    return len(estimate(songs, limits, searches, limits.writes_per_day).boards[0])
+
+
 def _searches_needed(songs: Sequence[SongCost]) -> list[int]:
     needed: list[int] = []
     counted = 0

@@ -1,11 +1,12 @@
 import logging
-from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel
 
-from segue.api.deps import SignInsDep
+from segue.api.deps import SessionsDep, SignInsDep, refusals
+from segue.api.shapes import ConnectionInfo, SignInAddress, SignInStart
+from segue.errors import Unusable
+from segue.move.state import refuse_after_clean_up
 from segue.signin import InvalidSignInInput, Service, SignInProblem
 
 router = APIRouter(prefix="/api")
@@ -30,20 +31,21 @@ def hide_callback_queries() -> None:
         access.addFilter(_HideCallbackQuery())
 
 
-class ConnectBody(BaseModel):
-    client_id: str
-    client_secret: str | None = None
-
-
-@router.post("/connect/{service}")
-def connect(service: Service, body: ConnectBody, sign_ins: SignInsDep) -> dict[str, str]:
+@router.post("/connect/{service}", responses=refusals(409, 422))
+def connect(
+    service: Service, body: SignInStart, sign_ins: SignInsDep, sessions: SessionsDep
+) -> SignInAddress:
+    # Otherwise Google would keep a new permission that Segue never stores.
+    refuse_after_clean_up(sessions)
     try:
-        return {"open": sign_ins.begin(service, body.client_id, body.client_secret)}
+        address = sign_ins.begin(service, body.client_id, body.client_secret)
     except InvalidSignInInput as problem:
-        raise HTTPException(422, str(problem)) from None
+        raise Unusable(str(problem)) from None
+    return SignInAddress(open=address)
 
 
-@router.get("/connect/{service}/callback")
+# Opened by Spotify and Google, not by the interface.
+@router.get("/connect/{service}/callback", include_in_schema=False)
 async def callback(
     service: Service,
     sign_ins: SignInsDep,
@@ -60,5 +62,5 @@ async def callback(
 
 
 @router.get("/connections")
-def connections(sign_ins: SignInsDep) -> list[dict[str, Any]]:
-    return sign_ins.connections()
+def connections(sign_ins: SignInsDep) -> list[ConnectionInfo]:
+    return [ConnectionInfo.model_validate(one) for one in sign_ins.connections()]

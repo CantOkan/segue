@@ -78,3 +78,19 @@ async def test_a_subscriber_that_never_read_is_forgotten() -> None:
     del stream
     gc.collect()
     assert events.subscribers == 0
+
+
+async def test_closing_ends_every_subscription() -> None:
+    events = Events()
+    reading, behind, full = events.subscribe(), events.subscribe(), events.subscribe()
+    waiting = asyncio.ensure_future(anext(reading))
+    await asyncio.sleep(0)
+    for n in range(QUEUE_SIZE):
+        events.publish(number(n))
+    assert await waiting == number(0)
+    events.close()
+    assert [event async for event in behind][-1] == number(QUEUE_SIZE - 1)  # what was sent first
+    assert len([event async for event in full]) == QUEUE_SIZE - 1  # no room for one more
+    assert [event async for event in events.subscribe()] == []  # too late
+    await reading.aclose()  # type: ignore[attr-defined]
+    assert events.subscribers == 0

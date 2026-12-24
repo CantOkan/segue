@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -6,17 +7,35 @@ import httpx
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy import select
 
-from segue.api import connect, library
+from segue.allowance.ledger import Allowance
+from segue.api import attention, connect, library, migration, plan
 from segue.api.connect import hide_callback_queries
+from segue.api.shapes import Health
 from segue.clock import Clock, Sleep, utc_now
 from segue.config import Settings
 from segue.crypto import Vault
 from segue.db import open_database
+from segue.errors import NotPossible, NotThere, ServiceError, Unusable
 from segue.guard import Guard
+from segue.models import Migration
+from segue.move.existing import ExistingPlaylists
+from segue.move.forecast import Forecaster
 from segue.reading import LibraryReading
 from segue.signin import SignIns
 from segue.sources.spotify import Spotify
+from segue.targets.youtube import YOUTUBE_LIMITS, YouTube
+from segue.worker.events import Events
+from segue.worker.runner import Runner
+
+# Errors with a message for the user, and the status that carries it.
+_REFUSALS: dict[type[Exception], int] = {
+    NotPossible: 409,
+    NotThere: 404,
+    Unusable: 422,
+    ServiceError: 503,
+}
 
 
 def create_app(
@@ -31,20 +50,35 @@ def create_app(
     sessions = open_database(settings.data_dir / "segue.db")
     own_http = http is None
     client = httpx.AsyncClient(timeout=30) if http is None else http
+    with sessions() as session:
+        country = session.scalars(select(Migration.country)).one()
+
+    sign_ins = SignIns(settings, sessions, vault, client, clock)
+    spotify = Spotify(settings, sign_ins, client, sleep)
+    allowance = Allowance(sessions, YOUTUBE_LIMITS, clock)
+    youtube = YouTube(settings, sign_ins, allowance, client, country)
+    reading = LibraryReading(sessions, spotify)
+    events = Events()
+    runner = Runner(sessions, youtube, allowance, clock, sleep, events, source=spotify)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        worker = asyncio.create_task(runner.run_forever())
         try:
             yield
         finally:
-            await reading.aclose()
-            await sign_ins.aclose()
-            if own_http:
-                await client.aclose()
-            sessions.kw["bind"].dispose()
+            events.close()
+            worker.cancel()
+            try:
+                with contextlib.suppress(asyncio.CancelledError):
+                    await worker
+            finally:
+                await reading.aclose()
+                await sign_ins.aclose()
+                if own_http:
+                    await client.aclose()
+                sessions.kw["bind"].dispose()
 
-    sign_ins = SignIns(settings, sessions, vault, client, clock)
-    reading = LibraryReading(sessions, Spotify(settings, sign_ins, client, sleep))
     app = FastAPI(title="Segue", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.settings = settings
     app.state.sessions = sessions
@@ -54,20 +88,43 @@ def create_app(
     app.state.http = client
     app.state.sign_ins = sign_ins
     app.state.reading = reading
+    app.state.allowance = allowance
+    app.state.youtube = youtube
+    app.state.events = events
+    app.state.runner = runner
+    app.state.existing = ExistingPlaylists(sessions, youtube, clock)
+    app.state.forecaster = Forecaster(youtube.limits, allowance, clock)
     app.add_middleware(Guard, port=settings.port)
-
-    app.include_router(connect.router)
-    app.include_router(library.router)
-
-    @app.exception_handler(RequestValidationError)
-    async def invalid_request(_request: Request, _error: RequestValidationError) -> JSONResponse:
-        # FastAPI's default answer repeats the input it refused, which can be a client secret.
-        return JSONResponse(
-            {"detail": "Something in this request is missing or not valid."}, status_code=422
-        )
-
-    @app.get("/api/health")
-    def health() -> dict[str, bool]:
-        return {"ok": True}
-
+    add_routes(app)
+    app.add_exception_handler(RequestValidationError, _invalid_request)
+    for error in _REFUSALS:
+        app.add_exception_handler(error, _refused)
     return app
+
+
+def add_routes(app: FastAPI) -> None:
+    for router in (
+        connect.router,
+        library.router,
+        plan.router,
+        migration.router,
+        attention.router,
+    ):
+        app.include_router(router)
+    app.add_api_route("/api/health", health)
+
+
+def health() -> Health:
+    return Health(ok=True)
+
+
+async def _invalid_request(_request: Request, _error: Exception) -> JSONResponse:
+    # FastAPI's default answer repeats the input it refused, which can be a client secret.
+    return JSONResponse(
+        {"detail": "Something in this request is missing or not valid."}, status_code=422
+    )
+
+
+async def _refused(_request: Request, error: Exception) -> JSONResponse:
+    status = next(code for kind, code in _REFUSALS.items() if isinstance(error, kind))
+    return JSONResponse({"detail": str(error)}, status_code=status)

@@ -1,0 +1,269 @@
+"""The shapes of everything the API takes and gives.
+
+`python -m segue.schema` prints them, and the interface gets its types from that. Unknown fields
+are refused in both directions.
+"""
+
+from datetime import datetime
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from segue.errors import ErrorKind
+from segue.models import (
+    ByHandKind,
+    ConnectionStatus,
+    ListKind,
+    ListMode,
+    MigrationState,
+    Movable,
+)
+from segue.signin import Service
+from segue.worker.context import WaitingFor
+from segue.worker.status import SongStatus
+
+LimitedBy = Literal["searches", "writes"]
+BoardKind = Literal["past", "today", "planned"]
+
+
+# The ID of a row. SQLite cannot even look for one that does not fit in 64 bits.
+RowId = Annotated[int, Field(ge=1, le=2**53)]
+
+
+class Answer(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Body(BaseModel):
+    """What the interface sends. Strict, so that "false" or 0 is not taken for a decision."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class Problem(Answer):
+    """Every refusal. The sentence is meant for the user."""
+
+    detail: str
+
+
+class Health(Answer):
+    ok: bool
+
+
+# ---- signing in
+
+
+class SignInStart(Body):
+    client_id: str
+    client_secret: str | None = None
+
+
+class SignInAddress(Answer):
+    open: str  # the page of Spotify or Google where the user goes on
+
+
+class ConnectionInfo(Answer):
+    service: Service
+    account_name: str | None
+    status: ConnectionStatus
+
+
+# ---- the library and the plan
+
+
+class LibraryList(Answer):
+    id: int
+    kind: ListKind
+    name: str
+    songs: int
+    movable: Movable  # "yes", or who made it, which is why it cannot be moved
+    selected: bool
+    mode: ListMode
+    same_name: bool | None  # whether "append" is possible; null: YouTube could not be asked
+
+
+class LibraryInfo(Answer):
+    lists: list[LibraryList]
+    reading: str | None  # what the running read does now
+    problem: str | None  # why the last read failed
+
+
+class ReadingStarted(Answer):
+    reading: Literal[True] = True
+
+
+class DailyLimits(Answer):
+    searches_per_day: int
+    writes_per_day: int
+    songs_per_day: int  # new songs, when the searches are the limit
+    searches_left: int
+    writes_left: int
+    next_reset: datetime
+    list_size: int  # how many songs of a list YouTube Music shows
+
+
+class ListChoice(Body):
+    id: int
+    mode: ListMode
+
+
+class PlanRequest(Body):
+    lists: list[ListChoice]  # every other list stays behind
+    first: list[int] = []  # lists whose songs are moved before all others
+    country: Annotated[str, Field(pattern="^[A-Z]{2}$")] | None = None
+
+
+class Plan(Answer):
+    days: int
+    finishes_at: datetime | None  # when the last day starts; null: nothing is left to do
+    limited_by: LimitedBy
+    songs: int
+    likes: int
+    new_playlists: int
+    existing_playlists: int
+
+
+# ---- the move
+
+
+class FinalReport(Answer):
+    songs_moved: int
+    songs_total: int
+    new_from_spotify: int
+    spotify_checked: bool
+    youtube_checked: bool
+    missing: int
+    repeats_refused: int
+    access_revoked: bool | None  # null before the clean-up
+
+
+class MoveInfo(Answer):
+    state: MigrationState
+    pause_reason: ErrorKind | None
+    waiting_for: WaitingFor | None  # why nothing moves now, while the move is on
+    account_name: str | None  # of the YouTube channel
+    test_passed: bool
+    report: FinalReport | None  # only when the move is finished
+    cleaned_up: bool
+    restart_needed: bool  # the next start of the app finishes the clean-up
+
+
+class AppearedAnswer(Body):
+    appeared: bool
+
+
+class ShelfSong(Answer):
+    id: int
+    title: str
+    artist: str
+    duration_s: int
+    status: SongStatus
+    reason: str | None  # why it failed
+
+
+class Board(Answer):
+    starts_at: datetime
+    kind: BoardKind
+    songs: list[ShelfSong]
+
+
+class Shelf(Answer):
+    moved: int
+    total: int
+    finishes_at: datetime | None  # when the last day starts; null: nothing is left to do
+    limited_by: LimitedBy
+    boards: list[Board]
+
+
+class StateEvent(Answer):
+    type: Literal["state"]
+    state: MigrationState
+    reason: ErrorKind | None
+
+
+class SongEvent(Answer):
+    type: Literal["song"]
+    id: int
+    status: SongStatus
+
+
+class AllowanceEvent(Answer):
+    type: Literal["allowance"]
+
+
+MoveEvent = Annotated[StateEvent | SongEvent | AllowanceEvent, Field(discriminator="type")]
+
+
+class FinishResult(Answer):
+    google_access_revoked: bool
+    restart_needed: bool
+
+
+# ---- what needs the user
+
+
+class VideoChoice(Answer):
+    video_id: str
+    title: str
+    channel: str
+    duration_s: int | None
+    score: float
+
+
+class ReviewSong(Answer):
+    track_id: int
+    title: str
+    artists: list[str]
+    duration_s: int
+    candidates: list[VideoChoice]
+
+
+class UseCandidate(Body):
+    video_id: str
+
+
+class UseLink(Body):
+    link: str
+
+
+class SkipSong(Body):
+    skip: Literal[True]
+
+
+class SongDecided(Answer):
+    track_id: int
+    status: SongStatus
+
+
+class FailureReason(Answer):
+    kind: ErrorKind
+    text: str
+
+
+class FailedSong(Answer):
+    track_id: int
+    title: str
+    artists: list[str]
+    reasons: list[FailureReason]
+    candidates: list[VideoChoice]
+
+
+class RetryRequest(Body):
+    track_ids: list[RowId]  # empty: all of them
+
+
+class RetryResult(Answer):
+    songs: int  # how many are tried again
+
+
+class ByHandEntry(Answer):
+    id: int
+    kind: ByHandKind
+    name: str
+    detail: str
+    url: str | None
+    done: bool
+
+
+class ByHandDone(Body):
+    done: bool

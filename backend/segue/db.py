@@ -1,5 +1,7 @@
 import logging
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +57,17 @@ def open_database(path: Path) -> sessionmaker[Session]:
     if must_erase:  # the file was in use, or the app stopped before the clean-up could do it
         erase_deleted(engine)
     return factory
+
+
+@contextmanager
+def snapshot(sessions: sessionmaker[Session]) -> Iterator[Session]:
+    """A session for reading only, in which every query sees the same moment.
+
+    Without it, the worker could save something between two queries of one answer.
+    """
+    with sessions() as session:
+        session.connection().exec_driver_sql("BEGIN")  # the driver starts none for a SELECT
+        yield session
 
 
 def erase_deleted(engine: Engine) -> bool:

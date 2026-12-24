@@ -26,6 +26,18 @@ class ServiceError(Exception):
         self.daily_limit = daily_limit
 
 
+class NotPossible(Exception):
+    """The move is not in a state that allows this. The message is shown to the user."""
+
+
+class Unusable(Exception):
+    """Something in a request cannot be used. The message is shown to the user."""
+
+
+class NotThere(Exception):
+    """The address of a request names something that does not exist. For the user, too."""
+
+
 class ConfigError(Exception):
     """The app is set up wrongly. The message never contains a secret."""
 

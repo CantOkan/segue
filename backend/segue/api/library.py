@@ -1,52 +1,69 @@
 import json
+from collections.abc import Sequence
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException
-from fastapi.responses import JSONResponse, Response
+from fastapi import APIRouter
+from fastapi.responses import Response
 from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
-from segue.api.deps import ReadingDep, SessionsDep
+from segue.api.deps import ExistingDep, ReadingDep, SessionsDep, refusals
+from segue.api.shapes import LibraryInfo, LibraryList, ReadingStarted
+from segue.errors import NotPossible, ServiceError
 from segue.library import export_csv, export_json
 from segue.models import Entry, SourceList
+from segue.move.existing import with_same_name
+from segue.move.state import refuse_after_clean_up
+from segue.targets.base import TargetPlaylist
 
 router = APIRouter(prefix="/api/library")
 
 
-@router.post("/read", status_code=202)
-async def read(reading: ReadingDep) -> JSONResponse:
-    if reading.running:
-        return JSONResponse({"reading": True}, status_code=202)
-    if not reading.can_start():
-        raise HTTPException(409, "The library cannot be read again while a move is under way.")
-    reading.start()
-    return JSONResponse({"reading": True}, status_code=202)
+@router.post("/read", status_code=202, responses=refusals(409))
+async def read(reading: ReadingDep, sessions: SessionsDep) -> ReadingStarted:
+    refuse_after_clean_up(sessions)
+    if not reading.running:
+        if not reading.can_start():
+            raise NotPossible("The library cannot be read again while a move is under way.")
+        reading.start()
+    return ReadingStarted()
 
 
 @router.get("")
-def library(reading: ReadingDep, sessions: SessionsDep) -> dict[str, object]:
+async def library(reading: ReadingDep, sessions: SessionsDep, existing: ExistingDep) -> LibraryInfo:
+    try:
+        playlists = await existing.read()
+    except ServiceError:  # YouTube could not be asked; the lists are shown without its answer
+        playlists = None
     with sessions() as session:
-        counts = {
-            list_id: total
-            for list_id, total in session.execute(
-                select(Entry.list_id, func.count()).group_by(Entry.list_id)
-            )
-        }
-        lists = [
-            {
-                "id": row.id,
-                "kind": row.kind,
-                "name": row.name,
-                "songs": counts.get(row.id, 0),
-                "movable": row.movable,
-                "selected": row.selected,
-                "mode": row.mode,
-            }
-            for row in session.scalars(select(SourceList).order_by(SourceList.id))
-        ]
-    return {"lists": lists, "reading": reading.message, "problem": reading.problem}
+        lists = _lists(session, playlists)
+    return LibraryInfo(lists=lists, reading=reading.message, problem=reading.problem)
 
 
-@router.get("/export")
+def _lists(session: Session, playlists: Sequence[TargetPlaylist] | None) -> list[LibraryList]:
+    songs = {
+        list_id: total
+        for list_id, total in session.execute(
+            select(Entry.list_id, func.count()).group_by(Entry.list_id)
+        )
+    }
+    same_name = with_same_name(session, playlists or [])
+    return [
+        LibraryList(
+            id=row.id,
+            kind=row.kind,
+            name=row.name,
+            songs=songs.get(row.id, 0),
+            movable=row.movable,
+            selected=row.selected,
+            mode=row.mode,
+            same_name=None if playlists is None else bool(same_name.get(row.id)),
+        )
+        for row in session.scalars(select(SourceList).order_by(SourceList.id))
+    ]
+
+
+@router.get("/export", response_class=Response, responses=refusals(422))
 def export(sessions: SessionsDep, format: Literal["json", "csv"]) -> Response:
     if format == "json":
         body = json.dumps(export_json(sessions), ensure_ascii=False, indent=2)

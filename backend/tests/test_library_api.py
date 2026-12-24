@@ -84,6 +84,7 @@ def test_reading_saves_the_library(rig: Rig) -> None:
             "movable": "yes",
             "selected": True,
             "mode": "new",
+            "same_name": None,  # YouTube is not connected
         },
         {
             "id": 2,
@@ -93,6 +94,7 @@ def test_reading_saves_the_library(rig: Rig) -> None:
             "movable": "yes",
             "selected": True,
             "mode": "new",
+            "same_name": None,  # YouTube is not connected
         },
         {
             "id": 3,
@@ -102,6 +104,7 @@ def test_reading_saves_the_library(rig: Rig) -> None:
             "movable": "made_by_spotify",
             "selected": False,
             "mode": "new",
+            "same_name": None,  # YouTube is not connected
         },
     ]
 

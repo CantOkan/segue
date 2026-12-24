@@ -84,7 +84,7 @@ class Migration(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
     state: Mapped[MigrationState] = mapped_column(String, default="choosing")
-    pause_reason: Mapped[str | None] = mapped_column(String)
+    pause_reason: Mapped[ErrorKind | None] = mapped_column(String)
     test_passed: Mapped[bool] = mapped_column(default=False)
     # While the 5-song test is on: how many songs may have been begun, ever, before it ends.
     test_goal: Mapped[int | None] = mapped_column()
