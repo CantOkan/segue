@@ -1,0 +1,33 @@
+import { expect, test, vi } from "vitest";
+import { fakeApi, refuse } from "../test/fakeApi";
+import { ApiError, api } from "./client";
+
+test("a refusal carries the server’s own sentence", async () => {
+  fakeApi({ "POST /library/read": refuse(409, "This move is finished.") });
+  await expect(api.readLibrary()).rejects.toThrow(new ApiError("This move is finished."));
+});
+
+test("no answer at all says that Segue isn’t running", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  await expect(api.move()).rejects.toThrow(
+    new ApiError("Segue isn’t running. Start it again, then reload this page."),
+  );
+});
+
+test.each([
+  ["an error page", new Response("Bad gateway", { status: 502 })],
+  ["an error with another shape", Response.json({ detail: [{ msg: "x" }] }, { status: 422 })],
+  ["something that is not JSON", new Response("<!doctype html>")],
+])("%s gets a sentence of ours", async (_, answer) => {
+  fakeApi({ "GET /migration": answer });
+  await expect(api.move()).rejects.toThrow(
+    new ApiError("Segue gave an answer this page can’t read. Reload the page and try again."),
+  );
+});
+
+test("keys go to the server as JSON", async () => {
+  const { asked } = fakeApi({ "POST /connect/spotify": { open: "https://accounts.example" } });
+  const answer = await api.connect("spotify", { client_id: "abc" });
+  expect(answer.open).toBe("https://accounts.example");
+  expect(asked).toEqual([{ route: "POST /connect/spotify", body: { client_id: "abc" } }]);
+});

@@ -1,0 +1,56 @@
+import { type ReactNode, type RefObject, createContext, useContext, useEffect, useRef } from "react";
+import { useLocation } from "react-router";
+import { Footer } from "./Footer";
+import { Header } from "./Header";
+
+/** The address whose heading was shown last. `App` holds it, because each screen has its own `Page`. */
+export const LastPage = createContext<RefObject<string | undefined>>({ current: undefined });
+
+interface Props {
+  /** The one h1. It says what is going on, not what the page is called. */
+  title: string;
+  lead?: ReactNode;
+  children?: ReactNode;
+}
+
+export function Page({ title, lead, children }: Props) {
+  const { pathname } = useLocation();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const lastPageRef = useContext(LastPage);
+
+  useEffect(() => {
+    document.title = `${title} – Segue`;
+  }, [title]);
+
+  // Tells people who cannot see it that this is another page. Not on the first one: the browser
+  // reads that out itself.
+  useEffect(() => {
+    const last = lastPageRef.current;
+    if (last !== undefined && last !== pathname) heading.current?.focus();
+    lastPageRef.current = pathname;
+  }, [pathname, lastPageRef]);
+
+  return (
+    <div className="page">
+      <a
+        className="skip"
+        href="#content"
+        onClick={(event) => {
+          event.preventDefault(); // the address stays as it is
+          heading.current?.focus();
+        }}
+      >
+        Skip to the content
+      </a>
+      <Header />
+      <main>
+        <h1 id="content" tabIndex={-1} ref={heading}>
+          {title}
+        </h1>
+        {lead !== undefined && <p className="lead">{lead}</p>}
+        {children}
+      </main>
+      <Footer />
+    </div>
+  );
+}

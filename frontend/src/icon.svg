@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <style>
+    .plank { fill: #17263a }
+    @media (prefers-color-scheme: dark) { .plank { fill: #e3eced } }
+  </style>
+  <path fill="#17707b" d="M1 3h4v9H1zM10 3h5v9h-5z" />
+  <path fill="#f0b429" d="M6 1h3v9H6z" />
+  <path class="plank" d="M0 13h16v2H0z" />
+</svg>

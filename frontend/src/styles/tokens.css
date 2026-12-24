@@ -1,0 +1,29 @@
+:root {
+  color-scheme: light;
+  --background: #e6edee;
+  --ink: #17263a;
+  --petrol: #0b5a64;
+  --on-petrol: #fff;
+  --waiting: #667a84;
+  --marigold: #f0b429;
+  --plum: #8a1c4a;
+
+  --ink-22: color-mix(in srgb, var(--ink) 22%, transparent);
+
+  /* Titles in Japanese, Korean, Chinese and Arabic use the fonts of the computer. */
+  --text: "Sofia Sans Variable", system-ui, sans-serif;
+  --condensed: "Sofia Sans Condensed Variable", system-ui, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --background: #10242c;
+    --ink: #e3eced;
+    --petrol: #5cc0c7;
+    --on-petrol: #10242c;
+    --waiting: #647d87;
+    --marigold: #f5c04a;
+    --plum: #f08bb0;
+  }
+}

@@ -1,0 +1,96 @@
+.part h2 + *,
+.connected form {
+  margin-top: 6px;
+}
+
+.steps {
+  margin-top: 24px;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+/* The number stands where a list has its checkbox. */
+.steps li {
+  position: relative;
+  padding-left: 42px;
+  counter-increment: step;
+}
+
+.steps li + li {
+  margin-top: 26px;
+}
+
+.steps li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  font-weight: 680;
+}
+
+.steps .copy-line {
+  margin-top: 8px;
+}
+
+form .field {
+  margin-top: 14px;
+}
+
+.steps .notice,
+.steps .button.main,
+.actions {
+  margin-top: 16px;
+}
+
+/* Two connected services are the two rows of one list. */
+.connected {
+  padding: 0;
+  border-bottom: 1px solid var(--ink-22);
+}
+
+.connected + .connected {
+  margin-top: 0;
+  border-top: 0;
+}
+
+.connected .line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  min-height: 54px;
+}
+
+.connected form {
+  padding-bottom: 20px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px 22px;
+}
+
+.actions .notice {
+  flex-basis: 100%;
+}
+
+main > .notice {
+  margin-top: 28px;
+}
+
+.next {
+  margin-top: 28px;
+}
+
+.next .notice {
+  margin-bottom: 16px;
+}
+
+@media (max-width: 640px) {
+  .connected .line {
+    display: block;
+    padding-top: 12px;
+  }
+}
