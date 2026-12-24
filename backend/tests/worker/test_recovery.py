@@ -279,6 +279,66 @@ async def test_recovery_that_stays_busy_raises_and_leaves_the_rows(rig: Rig) -> 
     all_there_once(rig)
 
 
+@pytest.mark.parametrize("answer", [(503, "backendError"), (404, "playlistNotFound")])
+async def test_one_playlist_that_stays_unreadable_does_not_hold_up_recovery(
+    rig: Rig, answer: tuple[int, str]
+) -> None:
+    write = await crash_at(rig, 3, "after", "entry")
+    rig.fake.fail_next_call("playlistItems.list", *answer, times=6)
+    rig.sleeps.clear()
+    assert await recover(context(rig)) == set()
+    assert rig.sleeps == [2, 4, 8, 16, 32]
+    assert get(rig, write.id).state == "waiting"
+    assert await rig.runner.run_once() == "done"
+    all_there_once(rig)
+
+
+async def test_an_unreadable_playlist_fails_only_its_own_songs_after_a_crash(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await crash_at(rig, 3, "after", "entry")
+    mix = next(p.id for p in rig.fake.playlists.values() if p.title == "Mix")
+    for method in ("count_in_playlist", "playlist_video_ids", "add_to_playlist"):
+        monkeypatch.setattr(rig.youtube, method, never_found(getattr(rig.youtube, method), mix))
+    assert await rig.runner.run_once() == "done"
+    assert rig.fake.like_order == LIKES
+    assert [i.video_id for p in rig.fake.playlists.values() for i in p.items if p.id != mix] == [
+        "v-Zero",
+        "v-Three",
+        "v-Four",
+    ]
+    assert {w.error_kind for w in rig.writes() if w.state == "failed"} == {"busy"}
+
+
+def never_found(original: Callable[..., Awaitable[Any]], playlist_id: str) -> Any:
+    """YouTube goes on listing this playlist but does not find it."""
+
+    async def answer(asked: str, *args: Any) -> Any:
+        if asked == playlist_id:
+            raise ServiceError("playlist_gone", "")
+        return await original(asked, *args)
+
+    return answer
+
+
+async def test_an_outage_during_the_lookup_of_an_entry_leaves_the_rows(rig: Rig) -> None:
+    write = await crash_at(rig, 3, "after", "entry")
+    rig.fake.fail_next_call("playlistItems.list", 503, "backendError", times=6)
+    rig.fake.fail_next_call("playlists.list", 503, "backendError")
+    with pytest.raises(ServiceError) as raised:
+        await recover(context(rig))
+    assert raised.value.kind == "busy"
+    assert get(rig, write.id).state == "sending"
+
+
+async def test_an_odd_answer_is_not_an_outage(rig: Rig) -> None:
+    write = await crash_at(rig, 3, "after", "entry")
+    rig.fake.fail_next_call("playlistItems.list", 503, "backendError", times=6)
+    rig.fake.answer_next_call("playlists.list", {"error": "odd"}, status=400)
+    assert await recover(context(rig)) == set()
+    assert get(rig, write.id).state == "waiting"
+
+
 async def test_recovery_does_not_run_while_paused(rig: Rig) -> None:
     write = await crash_at(rig, 1, "after", "playlist")
     rig.set_state("paused")

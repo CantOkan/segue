@@ -92,7 +92,8 @@ async def recover(context: Context) -> set[int]:
     count finished entries, so they must be right before anything is sent. Whatever ends the
     pass (the allowance, a signed-out account, a pause) comes out as `PassEnded` and leaves the
     rest as it is. A target that stays busy raises its `ServiceError`. Any other failure of a
-    lookup puts the write back to `waiting`: the normal flow fails it with the right reason.
+    lookup, also a single playlist that stays busy, puts the write back to `waiting`: the normal
+    flow looks for it again, and fails it with the right reason.
 
     Returns the lists whose playlist was found here, so that the worker knows it is new.
     """
@@ -135,7 +136,7 @@ async def _settle(context: Context, write_id: int) -> int | None:
             )
         )
     except ServiceError as error:
-        if error.kind == "busy":
+        if error.kind == "busy" and (not is_entry or await _is_outage(context)):
             raise
         landed = None  # the normal flow fails the write with the right reason
     if landed is None:
@@ -162,6 +163,15 @@ async def _settle(context: Context, write_id: int) -> int | None:
             update(SourceList).where(SourceList.id == list_id).values(target_id=landed.playlist_id)
         )
     return list_id
+
+
+async def _is_outage(context: Context) -> bool:
+    """Whether the target is busy with everything, and not only with one playlist."""
+    try:
+        await context.call(context.target.playlists)
+    except ServiceError as error:
+        return error.kind == "busy"
+    return False
 
 
 def _back_to_waiting(

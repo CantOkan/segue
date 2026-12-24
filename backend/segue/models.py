@@ -95,6 +95,8 @@ class Migration(Base):
     report: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     # When everything from YouTube was deleted. Nothing can be moved or signed in after it.
     cleaned_up_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    # What was deleted can still be read in the file. The next start of the app changes that.
+    restart_needed: Mapped[bool] = mapped_column(default=False)
 
 
 class Track(Base):

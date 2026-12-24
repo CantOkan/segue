@@ -289,14 +289,34 @@ def test_a_database_that_somebody_writes_to_is_not_erased_now(engine: Engine) ->
         assert erase_deleted(engine) is False
 
 
-@pytest.mark.parametrize("was_cleaned_up", [True, False])
-def test_the_next_start_finishes_a_deletion(
-    path: Path, engine: Engine, was_cleaned_up: bool
-) -> None:
-    if was_cleaned_up:
-        with engine.begin() as connection:
-            connection.execute(text("UPDATE migrations SET cleaned_up_at = '2026-12-24 12:00:00'"))
+def needs_restart(engine: Engine, now: bool | None = None) -> bool:
+    with engine.begin() as connection:
+        if now is not None:
+            connection.execute(text("UPDATE migrations SET restart_needed = :now"), {"now": now})
+        return bool(connection.execute(text("SELECT restart_needed FROM migrations")).scalar_one())
+
+
+@pytest.mark.parametrize("is_needed", [True, False])
+def test_the_next_start_finishes_a_deletion(path: Path, engine: Engine, is_needed: bool) -> None:
+    assert needs_restart(engine) is False
+    needs_restart(engine, is_needed)
     engine.dispose()  # as when the app stops before the file was written anew
     assert b"secret-1" in stored_bytes(path)
     engine_of(open_database(path)).dispose()
-    assert (b"secret-1" in stored_bytes(path)) is not was_cleaned_up
+    assert (b"secret-1" in stored_bytes(path)) is not is_needed
+    assert needs_restart(engine) is False
+
+
+def test_a_start_that_cannot_finish_a_deletion_leaves_it_to_the_next(
+    path: Path, engine: Engine
+) -> None:
+    needs_restart(engine, True)
+    with engine.connect() as reader:
+        reader.exec_driver_sql("BEGIN")
+        reader.exec_driver_sql("SELECT count(*) FROM tracks").one()
+        engine_of(open_database(path)).dispose()
+        assert b"secret-1" in stored_bytes(path)
+    assert needs_restart(engine) is True
+    engine_of(open_database(path)).dispose()
+    assert b"secret-1" not in stored_bytes(path)
+    assert needs_restart(engine) is False

@@ -16,6 +16,7 @@ from conftest import (
     SPOTIFY_CLIENT_ID,
     StepClock,
     connect_spotify,
+    connect_youtube,
 )
 from fakes import Internet
 from fakes.spotify import FakeSpotify
@@ -535,6 +536,8 @@ async def test_a_playlist_that_is_gone_fails_all_its_songs(rig: Rig) -> None:
     assert await check(rig) == Report(1, 3, 0, False, True, 2, 0)
     assert ends(rig, "Two", "entry") == [("failed", "playlist_gone")]
     assert ends(rig, "One", "entry") == [("failed", "playlist_gone")] * 2 + [("done", None)]
+    assert await check(rig) == Report(1, 3, 0, False, True, 2, 0)
+    assert asked_for(rig)[-1] == {"v-One", "v-Three"}  # a deleted playlist does not come back
 
 
 async def test_a_refused_repeat_goes_with_its_playlist(rig: Rig) -> None:
@@ -602,14 +605,16 @@ async def test_a_removed_video_is_missing_although_it_is_still_listed(
     before = len(rig.fake.requests)
     assert await check(rig) == Report(1, 3, 0, False, True, 2, 0)
     # The videos come first: a pause after the likes would leave the wrong reason.
-    assert [r.path for r in rig.fake.requests[before:]] == [VIDEOS, RATINGS, ITEMS]
-    assert asked_for(rig)[-1] == {"v-One", "v-Two"}
+    assert [r.path for r in rig.fake.requests[before:]] == [VIDEOS, VIDEOS, RATINGS, ITEMS]
+    assert asked_for(rig)[-2:] == [{"v-One", "v-Two"}, {"v-One"}]
+    assert asked_for(rig, RATINGS)[-1] == {"v-Two"}
     for title in ("One", "Uno"):
         assert [(w.state, w.error_kind) for w in rig.writes(title)] == [
             ("failed", "video_removed")
         ] * 2
     assert rig.status("Two") == "moved"
     assert await check(rig) == Report(1, 3, 0, False, True, 2, 0)
+    assert asked_for(rig, RATINGS)[-1] == {"v-Two"}
 
 
 async def test_a_false_alarm_is_taken_back(rig: Rig) -> None:
@@ -645,6 +650,71 @@ async def test_a_removed_video_does_not_count_as_found_again(rig: Rig) -> None:
     del rig.fake.videos["v-One"]
     assert await check(rig) == Report(0, 1, 0, False, True, 1, 0)
     assert ends(rig, "One", "like") == [("failed", "video_removed")]
+
+
+async def test_an_incomplete_answer_about_videos_costs_no_song(rig: Rig) -> None:
+    titles = tunes(40)
+    await moved(rig, titles)
+    before = len(asked_for(rig))
+    rig.fake.answer_next_call("videos.list", {"items": []})
+    assert await check(rig) == Report(40, 40, 0, False, True, 0, 0)
+    assert [len(ids) for ids in asked_for(rig)[before:]] == [40, 40]
+
+
+async def test_a_video_is_not_removed_while_nobody_can_confirm_it(rig: Rig) -> None:
+    await moved(rig, ["One"])
+    rig.fake.answer_next_call("videos.list", {"items": []})
+    rig.fake.answer_next_call("videos.list", {"error": "odd"}, status=400)
+    with pytest.raises(ServiceError):
+        await check(rig)
+    assert ends(rig, "One", "like") == [("done", None)]
+
+
+async def test_a_video_that_came_back_is_compared_again(rig: Rig) -> None:
+    await moved(rig, ["One", "Two"], {"Mix": ["One", "Two"]})
+    for title in ("One", "Two"):
+        rig.fake.videos[f"v-{title}"].privacy = "private"
+    assert await check(rig) == Report(0, 2, 0, False, True, 2, 0)
+    for title in ("One", "Two"):
+        rig.fake.videos[f"v-{title}"].privacy = "public"
+    rig.fake.likes.discard("v-Two")
+    assert await check(rig) == Report(1, 2, 0, False, True, 1, 0)
+    assert ends(rig, "One", "like") + ends(rig, "One", "entry") == [("done", None)] * 2
+    assert ends(rig, "Two", "like") == [("failed", "not_found_at_check")]
+    assert ends(rig, "Two", "entry") == [("done", None)]
+
+
+async def test_a_video_that_came_back_is_not_there_until_it_was_compared(rig: Rig) -> None:
+    await moved(rig, ["One"])
+    video = rig.fake.videos.pop("v-One")
+    await check(rig)
+    rig.fake.videos["v-One"] = video
+    rig.fake.answer_next_call("videos.getRating", {"error": "odd"}, status=400)
+    with pytest.raises(ServiceError):
+        await check(rig)
+    assert ends(rig, "One", "like") == [("failed", "not_found_at_check")]
+    assert await check(rig) == Report(1, 1, 0, False, True, 0, 0)
+
+
+async def test_a_video_that_was_gone_before_it_was_sent_is_not_found_later(rig: Rig) -> None:
+    rig.library(["One"])
+    rig.fake.fail_next_call("videos.rate", 404, "videoNotFound")
+    await rig.runner.run_once()
+    rig.fake.likes.add("v-One")  # by the user
+    rig.set_state("checking")
+    assert await check(rig) == Report(0, 1, 0, False, True, 0, 0)
+    assert ends(rig, "One", "like") == [("failed", "video_removed")]
+
+
+async def test_a_retried_song_without_a_video_is_not_compared(rig: Rig) -> None:
+    await moved(rig, ["One"])
+    del rig.fake.videos["v-One"]
+    await check(rig)
+    with rig.sessions.begin() as session:  # a retry failed before anything was sent
+        session.execute(update(Write).values(video_id=None))
+    before = len(asked_for(rig))
+    assert await check(rig) == Report(0, 1, 0, False, True, 1, 0)
+    assert len(asked_for(rig)) == before
 
 
 async def test_a_song_that_was_retried_is_not_taken_back(
@@ -823,14 +893,53 @@ async def test_what_cannot_be_read_does_not_hide_other_losses(rig: Rig, endpoint
     assert await check(rig) == Report(1, 4, 0, False, True, 3, 0)
 
 
-async def test_a_busy_target_ends_the_check_at_once(rig: Rig) -> None:
-    await moved(rig, playlists={"Mix": ["One"], "More": ["Two"]})
+@pytest.mark.parametrize("endpoint", ["videos.list", "videos.getRating"])
+async def test_a_busy_target_ends_the_check_at_once(rig: Rig, endpoint: str) -> None:
+    await moved(rig, ["One"], {"Mix": ["One"]})
     read = rig.reads_of(ITEMS)
-    rig.fake.fail_next_call("playlistItems.list", 503, "backendError", times=6)
+    rig.fake.fail_next_call(endpoint, 503, "backendError", times=6)
     with pytest.raises(ServiceError) as raised:
         await check(rig)
     assert raised.value.kind == "busy"
-    assert rig.reads_of(ITEMS) == read + 6
+    assert rig.reads_of(ITEMS) == read
+
+
+@pytest.mark.parametrize(
+    "busy,compared",
+    [("A", "BCD"), ("AC", "BD"), ("AB", ""), ("BC", "A"), ("D", "ABC"), ("AbC", "D")],
+)
+async def test_one_busy_playlist_is_not_an_outage_but_two_in_a_row_are(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, busy: str, compared: str
+) -> None:
+    names = "ABCD"
+    await moved(rig, playlists={name: [f"Song {name}"] for name in names})
+    read = rig.youtube.playlist_video_ids
+
+    async def answer(playlist_id: str) -> list[str]:
+        name = rig.fake.playlists[playlist_id].title
+        if name in busy:
+            raise ServiceError("busy", "")
+        if name.lower() in busy:
+            raise ServiceError("unknown", "")
+        return await read(playlist_id)
+
+    monkeypatch.setattr(rig.youtube, "playlist_video_ids", answer)
+    for name in names:
+        playlist(rig, name).items.clear()
+    with pytest.raises(ServiceError) as raised:
+        await check(rig)
+    assert raised.value.kind == "busy"  # so the check has not finished
+    assert "".join(n for n in names if rig.status(f"Song {n}") == "failed") == compared
+
+
+async def test_a_playlist_that_is_listed_but_never_found_hides_no_other_loss(rig: Rig) -> None:
+    await moved(rig, playlists={"Mix": ["One"], "More": ["Two"]})
+    remove(rig, "More", "Two")
+    rig.fake.fail_next_call("playlistItems.list", 404, "playlistNotFound", times=6)
+    with pytest.raises(ServiceError) as raised:
+        await check(rig)
+    assert raised.value.kind == "busy"
+    assert [rig.status(t) for t in ("One", "Two")] == ["moved", "failed"]
 
 
 async def test_a_comparison_that_never_finished_is_not_called_checked(rig: Rig) -> None:
@@ -936,9 +1045,9 @@ def seen_at(rig: Rig, title: str, when: datetime) -> None:
         )
 
 
-def asked_for(rig: Rig) -> list[set[str]]:
-    """The videos of each request for details."""
-    return [set(r.query["id"].split(",")) for r in rig.fake.requests_to(VIDEOS)]
+def asked_for(rig: Rig, path: str = VIDEOS) -> list[set[str]]:
+    """The videos of each request for details, or for ratings."""
+    return [set(r.query["id"].split(",")) for r in rig.fake.requests_to(path)]
 
 
 async def test_matches_older_than_29_days_are_refreshed(rig: Rig) -> None:
@@ -1254,6 +1363,79 @@ async def test_nothing_is_deleted_if_the_move_goes_on_meanwhile(
     assert Report(**rig.report()) == Report(1, 1, 0, False, False, 0, 0, True)
 
 
+async def test_an_old_answer_of_google_is_not_in_a_later_report(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig.library(["One"])
+    await to_the_end(rig)
+    revoke = rig.sign_ins.revoke
+
+    async def go_on(service: Any) -> bool:
+        confirmed = await revoke(service)
+        rig.set_state("running")
+        return confirmed
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rig.sign_ins, "revoke", go_on)
+        with pytest.raises(MoveUnderWay):
+            await clean_up(rig.sessions, rig.sign_ins, rig.clock)
+    assert rig.report()["access_revoked"] is True
+    await connect_youtube(rig.sign_ins, rig.internet)
+    await to_the_end(rig)
+    assert Report(**rig.report()) == Report(1, 1, 0, False, True, 0, 0)
+    rig.internet.break_host("oauth2.googleapis.com")
+    assert await clean_up(rig.sessions, rig.sign_ins, rig.clock) is False
+
+
+@pytest.mark.parametrize(
+    "failures,text",
+    [
+        (["like video_removed"], "The video was removed."),
+        (
+            ["like video_removed", "Mix video_removed", "More video_removed"],
+            "The video was removed. The song is not in “Mix” or “More”.",
+        ),
+        (["Mix busy", "Mix busy"], "YouTube did not respond. The song is not in “Mix”."),
+        (
+            ["like rating_disabled", "Mix busy", "More unknown"],
+            "Likes are turned off for this video. YouTube did not respond. "
+            "YouTube answered in a way Segue does not understand. "
+            "The song is not in “Mix” or “More”.",
+        ),
+        (
+            ["like not_found_at_check", "Mix not_found_at_check"],
+            "The song was missing on YouTube at the final check. The song is not in “Mix”.",
+        ),
+        (
+            ["Mix playlist_gone", "More playlist_full", "Mix playlist_gone"],
+            "The YouTube playlist “Mix” no longer exists. The YouTube playlist “More” is full.",
+        ),
+    ],
+)
+async def test_a_reason_is_given_once(rig: Rig, failures: list[str], text: str) -> None:
+    rig.library(["One"], {"Mix": ["One", "One"], "More": ["One"]})
+    await rig.runner.run_once()
+    with rig.sessions.begin() as session:
+        for failure in failures:
+            place, kind = failure.split()
+            query = (
+                select(Write)
+                .join(SourceList, SourceList.id == Write.list_id)
+                .where(
+                    Write.state == "done", Write.kind == ("like" if place == "like" else "entry")
+                )
+                .order_by(Write.id)
+            )
+            if place != "like":
+                query = query.where(SourceList.name == place)
+            write = session.scalars(query).first()
+            assert write is not None
+            write.state, write.error_kind = "failed", kind
+    rig.set_state("paused")
+    await clean_up(rig.sessions, rig.sign_ins, rig.clock)
+    assert [detail for _, _, detail, _ in by_hand(rig)] == [f"{ARTIST} · {text}"]
+
+
 async def test_songs_that_were_not_moved_go_on_the_by_hand_list(rig: Rig) -> None:
     likes = ["Moved", "Unsure", "Refused", "Skipped", "Never found"]
     playlists = {"Mix": ["Moved", "Full"], "More": ["Full"], "Old": ["Left out"]}
@@ -1361,16 +1543,20 @@ async def test_a_file_in_use_is_reported_and_finished_at_the_next_start(
 ) -> None:
     rig.library(["One"])
     await to_the_end(rig)
-    monkeypatch.setattr(finish, "erase_deleted", lambda _: False)
-    with pytest.raises(RestartNeeded) as raised:
-        await clean_up(rig.sessions, rig.sign_ins, rig.clock)
+    with monkeypatch.context() as patch:
+        patch.setattr(finish, "erase_deleted", lambda _: False)
+        with pytest.raises(RestartNeeded) as raised:
+            await clean_up(rig.sessions, rig.sign_ins, rig.clock)
     assert raised.value.access_revoked is True
     assert rows(rig, Connection, Match, Write) == [0] * 3
     assert cleaned_up_at(rig) == rig.clock()
-    assert await clean_up(rig.sessions, rig.sign_ins, rig.clock) is True
+    with pytest.raises(RestartNeeded) as raised:
+        await clean_up(rig.sessions, rig.sign_ins, rig.clock)
+    assert raised.value.access_revoked is True
     assert b"v-One" in stored_bytes(rig)
     rig.restart()
     assert b"v-One" not in stored_bytes(rig)
+    assert await clean_up(rig.sessions, rig.sign_ins, rig.clock) is True
 
 
 @pytest.mark.parametrize("state", ["testing", "running", "checking"])

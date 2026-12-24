@@ -5,7 +5,7 @@ from typing import Any
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Engine, create_engine, event
+from sqlalchemy import Engine, create_engine, event, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -51,8 +51,8 @@ def open_database(path: Path) -> sessionmaker[Session]:
         migration = session.get(Migration, 1)
         if migration is None:
             session.add(Migration(id=1, state="choosing", test_passed=False))
-        must_erase = migration is not None and migration.cleaned_up_at is not None
-    if must_erase:  # the app may have stopped before the clean-up could do it
+        must_erase = migration is not None and migration.restart_needed
+    if must_erase:  # the file was in use, or the app stopped before the clean-up could do it
         erase_deleted(engine)
     return factory
 
@@ -61,7 +61,7 @@ def erase_deleted(engine: Engine) -> bool:
     """Write the file anew, because deleted rows can still be read in it.
 
     False if that is not possible now, for example because somebody is reading the database.
-    After a clean-up, `open_database` tries again at the next start.
+    `Migration.restart_needed` stays set then, and `open_database` tries again at the next start.
     """
     try:
         with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
@@ -70,6 +70,7 @@ def erase_deleted(engine: Engine) -> bool:
             connection.exec_driver_sql("VACUUM")
             for _ in range(_CHECKPOINT_TRIES):  # each waits as long as `busy_timeout` says
                 if connection.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)").one()[0] == 0:
+                    connection.execute(update(Migration).values(restart_needed=False))
                     return True
     except OperationalError:  # locked by somebody who writes, or no space left on the disk
         pass

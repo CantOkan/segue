@@ -6,7 +6,7 @@ After the check the user cancels Spotify, so a song that is not on YouTube must 
 import asyncio
 import logging
 from collections import Counter
-from collections.abc import Awaitable, Callable, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Sequence, Set
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 from functools import partial
@@ -69,10 +69,20 @@ _COMPARED: ColumnElement[bool] = or_(
     Write.state.in_(_FINISHED),
     and_(Write.state == "failed", Write.error_kind == "not_found_at_check"),
 )
+# On YouTube once, until its video was gone. It is compared again if the video comes back.
+_REMOVED: ColumnElement[bool] = and_(
+    Write.state == "failed",
+    Write.error_kind == "video_removed",
+    Write.done_on.is_not(None),
+    Write.video_id.is_not(None),  # none after a retry that failed before anything was sent
+)
 # A repeat in a playlist that YouTube refused, so that it added no copy.
 _WAS_REFUSED: ColumnElement[bool] = and_(
     Write.state == "already_there", Write.error_kind.is_not(None)
 )
+
+# Failures whose sentence names the playlist itself.
+_ABOUT_A_PLAYLIST: tuple[ErrorKind, ...] = ("playlist_full", "playlist_gone")
 
 # Why a song was not moved, for those that never failed.
 _NOT_MOVED: dict[SongStatus, str] = {
@@ -102,7 +112,8 @@ class MoveUnderWay(Exception):
 class RestartNeeded(Exception):
     """The clean-up is done, but the database file was in use and still holds deleted data.
 
-    Nothing has to be called again: the next start of the app finishes it.
+    Nothing has to be called again: the next start of the app finishes it. Until then
+    `Migration.restart_needed` is set.
     """
 
     def __init__(self, access_revoked: bool) -> None:
@@ -166,7 +177,6 @@ def _report(
         youtube_checked=youtube_checked,
         missing=session.scalars(missing).one(),
         repeats_refused=session.scalars(refused).one(),
-        access_revoked=earlier.get("access_revoked"),
     )
 
 
@@ -284,31 +294,47 @@ async def _check_youtube(context: Context) -> None:
     """Look for everything that was moved, and mark what is not there any more as failed.
 
     An answer that cannot be used must not hide what the others tell, so its error only comes
-    out at the end. A busy target and whatever ends the pass stop the check at once.
+    out at the end. Whatever ends the pass stops the check at once, and so does a busy target.
+    One playlist can stay busy on its own, but two in a row are an outage.
     """
-    likes, entries = _what_was_sent(context)
-    checks = [
-        # First, because YouTube goes on listing a video that was removed.
-        *(partial(_check_videos, context, some) for some in _by_video([*likes, *entries])),
-        *(partial(_check_likes, context, some) for some in _by_video(likes)),
-        *(
-            partial(_check_playlist, context, list(some))
-            for _, some in groupby(entries, key=lambda entry: entry.list_id)
-        ),
+    # The videos first, because YouTube goes on listing one that was removed.
+    likes, entries = _what_was_sent(context, or_(_COMPARED, _REMOVED))
+    videos = [partial(_check_videos, context, some) for some in _by_video([*likes, *entries])]
+    errors = await _run_all(videos, max_busy=1)
+    likes, entries = _what_was_sent(context, _COMPARED)  # not those whose video is gone
+    liked = [partial(_check_likes, context, some) for some in _by_video(likes)]
+    errors += await _run_all(liked, max_busy=1)
+    playlists = [
+        partial(_check_playlist, context, list(some))
+        for _, some in groupby(entries, key=lambda entry: entry.list_id)
     ]
-    first_error: ServiceError | None = None
+    errors += await _run_all(playlists, max_busy=2)
+    if errors:
+        raise errors[0]
+
+
+async def _run_all(
+    checks: Sequence[Callable[[], Awaitable[None]]], *, max_busy: int
+) -> list[ServiceError]:
+    """Returns the errors of these checks. Raises once so many in a row found the target busy."""
+    errors: list[ServiceError] = []
+    busy = 0
     for check in checks:
         try:
             await check()
         except ServiceError as error:
-            if error.kind == "busy":
+            busy = busy + 1 if error.kind == "busy" else 0
+            if busy == max_busy:
                 raise
-            first_error = first_error or error
-    if first_error is not None:
-        raise first_error
+            errors.append(error)
+        else:
+            busy = 0
+    return errors
 
 
-def _what_was_sent(context: Context) -> tuple[list[_Sent], list[_Sent]]:
+def _what_was_sent(
+    context: Context, wanted: ColumnElement[bool]
+) -> tuple[list[_Sent], list[_Sent]]:
     """Likes, and entries by list and position."""
     columns = Write.kind, Write.id, Write.video_id, Write.list_id, SourceList.target_id
     with context.sessions() as session:
@@ -316,7 +342,7 @@ def _what_was_sent(context: Context) -> tuple[list[_Sent], list[_Sent]]:
             select(*columns, _WAS_REFUSED)
             .join(SourceList, SourceList.id == Write.list_id)
             .outerjoin(Entry, Entry.id == Write.entry_id)
-            .where(_CHOSEN, Write.kind.in_(("like", "entry")), _COMPARED)
+            .where(_CHOSEN, Write.kind.in_(("like", "entry")), wanted)
             .order_by(Write.list_id, Entry.position)
         ).all()
     found: dict[WriteKind, list[_Sent]] = {"like": [], "entry": []}
@@ -337,21 +363,27 @@ def _by_video(writes: Sequence[_Sent]) -> Iterator[dict[str, list[int]]]:
 
 
 async def _check_videos(context: Context, writes: dict[str, list[int]]) -> None:
-    usable = await _ask(context, lambda: context.target.videos(list(writes)))
-    there = {video.id for video in usable}
-    gone = [write_id for video, ids in writes.items() if video not in there for write_id in ids]
-    _save_check(context, missing=gone, kind="video_removed")
+    """An answer can be incomplete, so a video is only gone if two answers say so."""
+    gone = set(writes)
+    for _ in range(2):
+        if gone:
+            asked = sorted(gone)
+            usable = await _ask(context, partial(context.target.videos, asked))
+            gone.difference_update(video.id for video in usable)
+    _mark_missing(context, _writes_of(writes, gone), "video_removed")
+    # For the checks that follow, a video that came back is one like any other.
+    back = _writes_of(writes, writes.keys() - gone)
+    _change(context, back, _REMOVED, "failed", "not_found_at_check")
 
 
 async def _check_likes(context: Context, writes: dict[str, list[int]]) -> None:
     liked = await _ask(context, lambda: context.target.liked_among(list(writes)))
-    _save_check(
-        context,
-        there=[write_id for video, ids in writes.items() if video in liked for write_id in ids],
-        missing=[
-            write_id for video, ids in writes.items() if video not in liked for write_id in ids
-        ],
-    )
+    _mark_missing(context, _writes_of(writes, writes.keys() - liked), "not_found_at_check")
+    _take_back(context, _writes_of(writes, writes.keys() & liked))
+
+
+def _writes_of(writes: dict[str, list[int]], videos: Set[str]) -> list[int]:
+    return [write_id for video in sorted(videos) for write_id in writes[video]]
 
 
 async def _check_playlist(context: Context, entries: Sequence[_Sent]) -> None:
@@ -364,8 +396,7 @@ async def _check_playlist(context: Context, entries: Sequence[_Sent]) -> None:
     except ServiceError as error:
         if error.kind != "playlist_gone":
             raise
-        everything = [entry.write_id for entry in entries]
-        _save_check(context, missing=everything, kind="playlist_gone")
+        _mark_missing(context, [entry.write_id for entry in entries], "playlist_gone")
         return
     copies = Counter(contents)
     left = Counter(contents)
@@ -378,7 +409,8 @@ async def _check_playlist(context: Context, entries: Sequence[_Sent]) -> None:
         there.append(entry.write_id)
         if not entry.was_refused:
             left[entry.video_id] -= 1
-    _save_check(context, there=there, missing=missing)
+    _mark_missing(context, missing, "not_found_at_check")
+    _take_back(context, there)
 
 
 async def _contents(context: Context, playlist_id: str | None) -> list[str]:
@@ -394,35 +426,32 @@ async def _ask[T](
     return await context.retry_while_busy(lambda: context.call(request, playlist_id=playlist_id))
 
 
-def _save_check(
-    context: Context,
-    *,
-    there: Sequence[int] = (),
-    missing: Sequence[int],
-    kind: ErrorKind = "not_found_at_check",
-) -> None:
-    """Mark the missing ones as failed, and take back false alarms about those that are there.
+def _mark_missing(context: Context, write_ids: Sequence[int], kind: ErrorKind) -> None:
+    """They keep their video and the day they were done on."""
+    _change(context, write_ids, _COMPARED, "failed", kind)
 
-    Only what is still as it was compared: the user may have changed something meanwhile. Failed
-    writes keep their video and the day they were done on.
-    """
+
+def _take_back(context: Context, write_ids: Sequence[int]) -> None:
+    """These are there after all, if an earlier check did not find them."""
+    _change(context, write_ids, and_(_COMPARED, Write.state == "failed"), "done", None)
+
+
+def _change(
+    context: Context,
+    write_ids: Sequence[int],
+    still: ColumnElement[bool],
+    state: WriteState,
+    error: ErrorKind | None,
+) -> None:
+    """Change those that are still like that: the user may have changed something meanwhile."""
     songs: set[int | None] = set()
     with context.sessions.begin() as session:
-        for chunk in batched(missing, _CHUNK):
+        for chunk in batched(write_ids, _CHUNK):
             songs.update(
                 session.scalars(
                     update(Write)
-                    .where(Write.id.in_(chunk), _COMPARED, Write.error_kind.is_distinct_from(kind))
-                    .values(state="failed", error_kind=kind)
-                    .returning(Write.track_id)
-                )
-            )
-        for chunk in batched(there, _CHUNK):
-            songs.update(
-                session.scalars(
-                    update(Write)
-                    .where(Write.id.in_(chunk), _COMPARED, Write.state == "failed")
-                    .values(state="done", error_kind=None)
+                    .where(Write.id.in_(chunk), still)
+                    .values(state=state, error_kind=error)
                     .returning(Write.track_id)
                 )
             )
@@ -513,23 +542,20 @@ async def clean_up(sessions: sessionmaker[Session], signins: SignIns, clock: Clo
     """End the move, sign out and delete everything that came from YouTube.
 
     Returns whether Google confirmed that access was revoked; the local data goes either way.
-    After a clean-up it only returns that again. Raises `MoveUnderWay` while the worker may run,
-    and `RestartNeeded` if everything is deleted but the file could not be written anew. After a
+    Raises `MoveUnderWay` while the worker may run, and `RestartNeeded` if everything is deleted
+    but the file could not be written anew. After a clean-up it only tells the same again. After a
     pause the worker can still be busy with its last request, so wait for `Runner.idle()` first.
     """
     with sessions.begin() as session:
         migration = _end_move(session, clock())
         is_over = migration.cleaned_up_at is not None
         is_connected = session.get(Connection, "youtube") is not None
-    if is_over:
-        return _was_revoked(sessions)
-    signins.forget_started()
-    if is_connected:
-        _save_answer(sessions, await signins.revoke("youtube"))
-    is_erased = await asyncio.to_thread(_delete_stored_data, sessions, clock())
-    if not is_erased:
-        raise RestartNeeded(_was_revoked(sessions))
-    return _was_revoked(sessions)
+    if not is_over:
+        signins.forget_started()
+        if is_connected:
+            _save_answer(sessions, await signins.revoke("youtube"))
+        await asyncio.to_thread(_delete_stored_data, sessions, clock())
+    return _outcome(sessions)
 
 
 def _end_move(session: Session, now: datetime) -> Migration:
@@ -544,8 +570,10 @@ def _end_move(session: Session, now: datetime) -> Migration:
     migration = session.get_one(Migration, 1)
     if migration.state != "finished" or migration.report is None:
         sync_writes(session)  # without its writes, a song would count as moved
+        # Google can have answered already, before the user went on with the move once more.
+        answer = (migration.report or {}).get("access_revoked")
         report = _report(session, spotify_checked=False, youtube_checked=False)
-        migration.report = asdict(report)
+        migration.report = asdict(replace(report, access_revoked=answer))
         migration.finished_at = now
         migration.state = "finished"
     return migration
@@ -558,14 +586,18 @@ def _save_answer(sessions: sessionmaker[Session], was_revoked: bool) -> None:
         migration.report = {**(migration.report or {}), "access_revoked": was_revoked}
 
 
-def _was_revoked(sessions: sessionmaker[Session]) -> bool:
+def _outcome(sessions: sessionmaker[Session]) -> bool:
+    """What a clean-up that deleted everything returns, or raises."""
     with sessions() as session:
-        report = session.scalars(select(Migration.report)).one() or {}
-    return report.get("access_revoked") is True
+        migration = session.get_one(Migration, 1)
+        was_revoked = (migration.report or {}).get("access_revoked") is True
+        restart_needed = migration.restart_needed
+    if restart_needed:
+        raise RestartNeeded(was_revoked)
+    return was_revoked
 
 
-def _delete_stored_data(sessions: sessionmaker[Session], now: datetime) -> bool:
-    """Returns whether nothing of it can be read in the file any more."""
+def _delete_stored_data(sessions: sessionmaker[Session], now: datetime) -> None:
     with sessions.begin() as session:
         # Once more: the user can have gone on with the move while Google was asked.
         migration = _end_move(session, now)
@@ -575,7 +607,8 @@ def _delete_stored_data(sessions: sessionmaker[Session], now: datetime) -> bool:
                 session.execute(delete(table))
             session.execute(update(SourceList).values(target_id=None))
             migration.cleaned_up_at = now
-    return erase_deleted(sessions.kw["bind"])
+            migration.restart_needed = True  # until `erase_deleted` is done
+    erase_deleted(sessions.kw["bind"])
 
 
 def _list_what_was_not_moved(session: Session) -> None:
@@ -588,7 +621,7 @@ def _list_what_was_not_moved(session: Session) -> None:
         status = statuses.get(track.id, "moved")  # or only in lists that were not chosen
         if status == "moved":
             continue
-        reason = _NOT_MOVED.get(status) or " ".join(failures[track.id])
+        reason = _NOT_MOVED.get(status) or _why(failures[track.id])
         items.append(
             {
                 "key": f"not-moved:{track.spotify_id}",
@@ -601,8 +634,22 @@ def _list_what_was_not_moved(session: Session) -> None:
         session.execute(insert(ByHandItem), items)
 
 
-def _failures(session: Session) -> dict[int, list[str]]:
-    """Why songs failed, one sentence for each reason. The playlists have Spotify's names."""
+def _why(failures: Sequence[tuple[ErrorKind, str | None]]) -> str:
+    """Each reason once, and then the playlists that the song is not in because of them."""
+    sentences: list[str] = []
+    playlists: list[str] = []
+    for kind, playlist in failures:
+        names_it = kind in _ABOUT_A_PLAYLIST
+        sentences.append(failure_text(kind, playlist if names_it else None))
+        if playlist is not None and not names_it:
+            playlists.append(f"“{playlist}”")
+    if playlists:
+        sentences.append(f"The song is not in {' or '.join(dict.fromkeys(playlists))}.")
+    return " ".join(dict.fromkeys(sentences))
+
+
+def _failures(session: Session) -> dict[int, list[tuple[ErrorKind, str | None]]]:
+    """Why songs failed, and in which playlist (its name on Spotify), if it was one."""
     of_matches = session.execute(
         select(Match.track_id, Match.error_kind).where(Match.state == "failed")
     )
@@ -612,11 +659,11 @@ def _failures(session: Session) -> dict[int, list[str]]:
         .where(Write.state == "failed")  # in any list, as `song_statuses` sees it
         .order_by(Write.id)
     )
-    found: dict[int, dict[str, None]] = {}  # each sentence once, in this order
+    found: dict[int, list[tuple[ErrorKind, str | None]]] = {}
     for track_id, error in of_matches:
-        found[track_id] = {failure_text(error or "unknown", None): None}
+        found[track_id] = [(error or "unknown", None)]
     for song, error, playlist, kind in of_writes:
         if song is not None:
-            sentence = failure_text(error or "unknown", playlist if kind == "entry" else None)
-            found.setdefault(song, {})[sentence] = None
-    return {track_id: list(sentences) for track_id, sentences in found.items()}
+            failure = (error or "unknown", playlist if kind == "entry" else None)
+            found.setdefault(song, []).append(failure)
+    return found
