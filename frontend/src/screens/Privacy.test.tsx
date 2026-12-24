@@ -10,7 +10,15 @@ test("Privacy says what is stored, how to delete it, and links Google’s own pa
     "Your data stays on this computer",
   );
   const text = screen.getByRole("main").textContent;
-  for (const word of ["YouTube API Services", "encrypted", "Remove access and data", "30 days"]) {
+  for (const word of [
+    "client IDs",
+    "client secret",
+    "encrypted",
+    "APP_SECRET_KEY",
+    "YouTube API Services",
+    "Remove access and data",
+    "30 days",
+  ]) {
     expect(text).toContain(word);
   }
   const addresses = screen.getAllByRole("link").map((link) => link.getAttribute("href"));

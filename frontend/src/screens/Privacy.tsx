@@ -12,12 +12,14 @@ export function Privacy() {
         <p>
           Your Spotify library: liked songs, playlists, albums, podcasts and the artists you follow.
           Which YouTube video belongs to which song, and what was added to your account. The names
-          of your two accounts, and your <span className="whole">sign-ins</span>, which are
-          encrypted.
+          of your two accounts, your <span className="whole">sign-ins</span>, and the client IDs
+          and the client secret of the apps you registered.
         </p>
         <p>
-          All of it is in Segue’s data folder. Anyone who can open that folder can read your list of
-          songs.
+          All of it is in Segue’s data folder. The <span className="whole">sign-ins</span> and the
+          client secret are encrypted, but the key for that is in the same folder, unless you set
+          APP_SECRET_KEY. So anyone who can open the folder can read your list of songs, and could
+          also use your <span className="whole">sign-ins</span> and your client secret.
         </p>
       </section>
       <section className="part">
@@ -35,8 +37,9 @@ export function Privacy() {
         <h2>How to delete it</h2>
         <p>
           When your move is over, choose “Remove access and data”. That ends Segue’s access and
-          deletes the <span className="whole">sign-ins</span> and everything that came from YouTube.
-          Don’t leave it for later: YouTube only allows its data to be kept for 30 days.
+          deletes the <span className="whole">sign-ins</span>, the client IDs, the client secret and
+          everything that came from YouTube. Don’t leave it for later: YouTube only allows its data
+          to be kept for 30 days.
         </p>
         <p>
           Your list of songs stays, so that you still have it. To delete it too, delete the data
