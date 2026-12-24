@@ -1,0 +1,156 @@
+"""What Jane Doe has on Spotify, for `scenes`. All of it is invented."""
+
+import random
+from collections.abc import Callable, Sequence
+from typing import Any
+
+from app_rig import AppRig
+from fakes.spotify import song
+from fakes.youtube import FakeVideo
+
+
+def _names(text: str, between: str = " ") -> list[str]:
+    return text.split(between)
+
+
+_FIRST = _names(
+    "Blue Paper Northern Silver Quiet Golden Hollow Winter Electric Distant Velvet Crooked "
+    "Midnight Little Burning Salt Glass Slow Open Red Empty Second Wild Lost Copper Morning "
+    "Early Tall Green Sudden"
+)
+_SECOND = _names(
+    "Harbour Lantern Rooms River Signal Sunday Arcade Coast Letters Weather Machine Garden "
+    "Highway Shadow Orchard Parade Engine Island Mirror Avenue Circus Window Ladder Bridge "
+    "Fire Hotel Radio Mountain Ocean Suitcase Station Feather Compass Meadow Tunnel Balcony "
+    "Kitchen Satellite Umbrella Postcard Canyon Lighthouse Telephone Library Carousel Anchor "
+    "Theatre Tower Bicycle Festival"
+)
+_ARTISTS = _names(
+    "Paper Lanterns|The Night Ferries|Ada Merritt|Kuzey Işık|Los Faros|Marlow & Finch|"
+    "Hana Mori|Velvet Tram|Niko Papadakis|Cassette Weather|Ines Duarte|The Slow Parade|"
+    "Olive Harrow|North Pier|Selin Aydın|Tomasz Wilk|Glasshouse Choir|Rue Papillon|"
+    "Eleven Bridges|Maja Lind",
+    between="|",
+)
+_LONG_NAMES = (
+    "Songs for the long drive from Istanbul to Bodrum with the windows open and nobody talking",
+    "Müzik kutusu: babamın plaklarından seçmeler, 1968–1984",
+    "夜のドライブで聴きたい曲",
+    "أغاني الصباح",
+    "Τραγούδια για το καλοκαίρι",
+    "Donaudampfschifffahrtsgesellschaftskapitänsmützenabzeichen",
+    "everything i listened to while pretending to study for my finals (do not judge)",
+)
+
+type Tune = dict[str, Any]
+
+
+def tunes(count: int) -> list[Tune]:
+    """Different songs, the same ones every time."""
+    dice = random.Random(12)
+    titles = [f"{first} {second}" for first in _FIRST for second in _SECOND]
+    dice.shuffle(titles)
+    return [
+        song(
+            f"tune-{number}",
+            titles[number] if number < len(titles) else f"Recording {number}",
+            (dice.choice(_ARTISTS),),
+            duration_ms=dice.randrange(135, 330) * 1000,
+        )
+        for number in range(count)
+    ]
+
+
+def _on_youtube(rig: AppRig, tune: Tune) -> None:
+    title, artist = tune["name"], tune["artists"][0]["name"]
+    minutes, seconds = divmod(tune["duration_ms"] // 1000, 60)
+    rig.youtube.add_video(
+        FakeVideo(
+            tune["id"].ljust(11, "_"),
+            title,
+            channel=f"{artist} - Topic",
+            description=f"Provided to YouTube by Harbour Records\n\n{title} · {artist}\n\n",
+            duration=f"PT{minutes}M{seconds}S",
+        )
+    )
+
+
+def _likes(rig: AppRig, all_tunes: Sequence[Tune]) -> None:
+    for number, tune in enumerate(all_tunes):
+        rig.spotify.add_like(tune)
+        if number != 2:  # the third song goes to review
+            _on_youtube(rig, tune)
+
+
+def _playlists(rig: AppRig, names: Sequence[str], all_tunes: Sequence[Tune]) -> None:
+    """With songs that are mostly liked as well. The first two have one of the oldest likes."""
+    dice = random.Random(5)
+    for number, name in enumerate(names):
+        some = dice.sample(range(10, len(all_tunes)), dice.randrange(12, 90))
+        chosen = [number, *some] if number < 2 else some
+        rig.spotify.add_playlist(f"list-{number}", name, [all_tunes[one] for one in chosen])
+
+
+def _by_others(rig: AppRig, all_tunes: Sequence[Tune]) -> None:
+    for name, owner, count in (
+        ("Discover Weekly", "spotify", 30),
+        ("Release Radar", "spotify", 30),
+        ("Deniz’s wedding", "deniz", 87),
+    ):
+        rig.spotify.add_playlist(name, name, list(all_tunes[-count:]), owner_id=owner)
+
+
+def _by_hand(rig: AppRig) -> None:
+    for number in range(23):
+        rig.spotify.add_album(f"album-{number}", f"Album {number}", _ARTISTS[number % 20])
+    for number in range(4):
+        rig.spotify.add_show(f"show-{number}", f"Podcast {number}")
+    for number in range(31):
+        rig.spotify.add_followed_artist(f"artist-{number}", f"Artist {number}")
+
+
+def typical(rig: AppRig) -> None:
+    """1,000 likes and 12 playlists. One of them is on YouTube already, one is empty."""
+    all_tunes = tunes(1_060)
+    _likes(rig, all_tunes[:1_000])
+    for tune in all_tunes[1_000:]:
+        _on_youtube(rig, tune)
+    names = _names(
+        "Old favourites|Road trip|Sunday morning|Gym 2019|Kitchen|Songs my sister sent|Focus|"
+        "Rainy days|Summer in Lisbon|Party, second half|Piano",
+        between="|",
+    )
+    _playlists(rig, names, all_tunes)
+    rig.spotify.add_playlist("list-empty", "New playlist")
+    _by_others(rig, all_tunes)
+    _by_hand(rig)
+    rig.youtube.add_playlist("Road trip", video_ids=("tune-900___",))
+    rig.youtube.add_playlist("Workout")
+
+
+def likes(rig: AppRig) -> None:
+    """Only likes."""
+    _likes(rig, tunes(1_000))
+
+
+def many(rig: AppRig) -> None:
+    """60 playlists, some with long names, and one list that is too long for YouTube Music."""
+    all_tunes = tunes(5_200)
+    _likes(rig, all_tunes)
+    names = [f"{_FIRST[n % 30]} {_SECOND[n * 7 % 50].lower()} {n}" for n in range(60)]
+    names[2 : 2 + len(_LONG_NAMES)] = _LONG_NAMES
+    _playlists(rig, names, all_tunes)
+    _by_others(rig, all_tunes)
+    _by_hand(rig)
+    for name in (names[1], _LONG_NAMES[0]):
+        rig.youtube.add_playlist(name)
+
+
+def small(rig: AppRig) -> None:
+    """Less than one test."""
+    _likes(rig, tunes(4))
+
+
+LIBRARIES: dict[str, Callable[[AppRig], None]] = {
+    one.__name__: one for one in (typical, likes, many, small)
+}
