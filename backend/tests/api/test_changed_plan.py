@@ -10,13 +10,16 @@ from conftest import StepClock
 from fakes import Internet
 from fakes.spotify import FakeSpotify
 from fakes.youtube import FakeYouTube
+from sqlalchemy import select
 
 from segue.config import Settings
+from segue.models import LeftCopy
 
 pytestmark = pytest.mark.anyio
 
 # Two songs are in the playlist twice; the second time one of them is far from the first.
 MIX = ["Tune 1", "Tune 2", "Tune 1", "Tune 3", "Tune 4", "Tune 5", "Tune 6", "Tune 7", "Tune 2"]
+OTHER = "other-video"  # as long as a real ID
 TESTED = [title for title in MIX if title not in ("Tune 6", "Tune 7")]  # five songs
 
 
@@ -204,6 +207,191 @@ async def test_what_the_user_added_by_hand_is_not_added_again(rig: AppRig) -> No
     made.items.append(type(made.items[0])("by-hand", video_id("Tune 7")))
     await to_the_end(rig)
     assert on_youtube(rig) == [("Mix", videos(tunes(7)))]
+
+
+# ---- a song that has another video since it was added
+
+
+async def choose_another_video(rig: AppRig) -> None:
+    """Run the test, in which only the like of Tune 1 fails, and choose another video for it. The
+    copies in the playlist are fine, so they stay."""
+    rig.youtube.fail_next_call("videos.rate", 403, "videoRatingDisabled")
+    await run_the_test(rig)
+    (failed,) = await rig.get("/failures")
+    assert (failed["title"], len(failed["reasons"])) == ("Tune 1", 1)
+    rig.video("Another", OTHER)
+    await rig.post(f"/review/{failed['track_id']}", {"link": f"https://youtu.be/{OTHER}"})
+    await rig.post("/migration/test/answer", {"appeared": False})
+
+
+async def start_after_a_test(rig: AppRig) -> None:
+    await run_the_test(rig)
+    await rig.post("/migration/test/answer", {"appeared": True})
+    await to_the_end(rig)
+
+
+async def test_going_back_with_another_video(rig: AppRig) -> None:
+    rig.likes(["Tune 1"])
+    rig.playlist("Mix", MIX)  # with Tune 1 twice
+    rig.youtube.add_playlist("Mix")
+    await rig.ready_to_choose()
+    await rig.choose("likes", "Mix")
+    await choose_another_video(rig)
+    await rig.choose("likes", "Mix", Mix="append")
+    await rig.choose("likes", "Mix")
+    await start_after_a_test(rig)
+    assert on_youtube(rig) == [("Mix", []), ("Mix", videos(MIX))]
+    assert rig.youtube.likes == {OTHER}
+
+
+async def test_going_back_to_the_existing_one_with_another_video(rig: AppRig) -> None:
+    titles = tunes(7)
+    rig.likes(["Tune 1"])
+    rig.playlist("Mix", titles)
+    rig.youtube.add_playlist("Mix", video_ids=(video_id("Tune 9"),))
+    await rig.ready_to_choose()
+    await rig.choose("likes", "Mix", Mix="append")
+    await choose_another_video(rig)
+    await rig.choose("likes", "Mix")
+    await run_the_test(rig)
+    assert on_youtube(rig)[1] == ("Mix", [OTHER, *videos(titles[1:5])])
+    await rig.post("/migration/test/answer", {"appeared": False})
+    await rig.choose("likes", "Mix", Mix="append")
+    await start_after_a_test(rig)
+    assert on_youtube(rig) == [
+        ("Mix", videos(["Tune 9", *titles])),
+        ("Mix", [OTHER, *videos(titles[1:5])]),
+    ]
+
+
+async def test_going_back_when_the_existing_one_is_lost_with_another_video(rig: AppRig) -> None:
+    rig.likes(["Tune 1"])
+    rig.playlist("Mix", MIX)
+    there = rig.youtube.add_playlist("Mix")
+    await rig.ready_to_choose()
+    await rig.choose("likes", "Mix")
+    await choose_another_video(rig)
+    await rig.choose("likes", "Mix", Mix="append")
+    await run_the_test(rig)
+    await rig.post("/migration/test/answer", {"appeared": True})
+    del rig.youtube.playlists[there.id]
+    await rig.post("/migration/start")
+    await rig.until_state("finished")
+    await rig.post("/failures/retry", {"track_ids": []})
+    await rig.until_state("finished")
+    assert on_youtube(rig) == [("Mix", videos(MIX))]
+    assert await rig.get("/failures") == []
+
+
+async def test_unticking_in_between_with_another_video(rig: AppRig) -> None:
+    rig.likes(["Tune 1"])
+    rig.playlist("Mix", MIX)
+    rig.youtube.add_playlist("Mix")
+    await rig.ready_to_choose()
+    await rig.choose("likes", "Mix")
+    await choose_another_video(rig)
+    await rig.choose("likes", "Mix", Mix="append")
+    await rig.choose("likes")
+    await rig.restart()
+    await rig.choose("likes", "Mix")
+    await start_after_a_test(rig)
+    assert on_youtube(rig) == [("Mix", []), ("Mix", videos(MIX))]
+
+
+async def test_an_entry_without_an_answer_with_another_video(rig: AppRig) -> None:
+    """It landed and failed, because nobody could look. The list leaves before a retry."""
+    rig.likes(["Tune 1"])
+    rig.playlist("Mix", tunes(7))
+    rig.youtube.add_playlist("Mix")
+    await rig.ready_to_choose()
+    await rig.choose("Mix")
+
+    async def nobody_can_look() -> None:
+        rig.youtube.lose_next_answer()
+        rig.youtube.fail_next_call("playlistItems.list", 500, "backendError", times=6)
+
+    rig.at_next(PLAYLISTS, nobody_can_look, "POST")
+    await run_the_test(rig)
+    landed = on_youtube(rig)[1][1]
+    assert sorted(landed) == videos(tunes(5))
+    assert [one["title"] for one in await rig.get("/failures")] == ["Tune 1"]
+    await rig.post("/migration/test/answer", {"appeared": False})
+    await rig.choose("likes", "Mix", Mix="append")
+    await choose_another_video(rig)
+    await rig.choose("likes", "Mix")
+    await start_after_a_test(rig)
+    assert on_youtube(rig)[1] == ("Mix", [*landed, *videos(["Tune 6", "Tune 7"])])
+
+
+async def test_the_users_own_copy_of_the_first_video(rig: AppRig) -> None:
+    """The entry put that video into another playlist, not into this one."""
+    rig.likes(["Tune 1"])
+    rig.playlist("Mix", tunes(6))
+    rig.youtube.add_playlist("Mix", video_ids=(video_id("Tune 1"),))
+    await rig.ready_to_choose()
+    await rig.choose("likes", "Mix")
+    await choose_another_video(rig)
+    await rig.choose("likes", "Mix", Mix="append")
+    await start_after_a_test(rig)
+    assert on_youtube(rig)[0] == ("Mix", [video_id("Tune 1"), OTHER, *videos(tunes(6)[1:])])
+
+
+def noted(rig: AppRig) -> set[str]:
+    """The playlists for which Segue has a note of what a list put there."""
+    with rig.sessions() as session:
+        return set(session.scalars(select(LeftCopy.playlist_id)))
+
+
+async def test_a_note_goes_with_its_playlist(rig: AppRig) -> None:
+    rig.playlist("Mix", tunes(7))
+    there = rig.youtube.add_playlist("Mix")
+    await rig.ready_to_choose()
+    await rig.choose("Mix")
+    await run_the_test(rig)
+    await rig.post("/migration/test/answer", {"appeared": False})
+    made = rig.source_list("Mix").made_id
+    await rig.choose("Mix", Mix="append")
+    assert noted(rig) == {made}
+    await run_the_test(rig)
+    await rig.post("/migration/test/answer", {"appeared": False})
+    await rig.choose("Mix")
+    assert noted(rig) == {made, there.id}
+    assert made is not None
+    del rig.youtube.playlists[made]
+    await run_the_test(rig)
+    await rig.post("/failures/retry", {"track_ids": []})
+    await rig.until_state("test_check")
+    assert noted(rig) == {there.id}
+    await rig.post("/migration/test/answer", {"appeared": True})
+    await rig.post("/finish")
+    assert noted(rig) == set()
+
+
+@pytest.mark.parametrize("by", ["link", "search"])
+async def test_a_removed_video_does_not_count_when_going_back(rig: AppRig, by: str) -> None:
+    """YouTube goes on listing it in the playlist that the list left."""
+    titles = tunes(7)
+    rig.playlist("Mix", titles)
+    rig.youtube.add_playlist("Mix")
+    await rig.ready_to_choose()
+    await rig.choose("Mix")
+    await run_the_test(rig)
+    await rig.post("/migration/test/answer", {"appeared": False})
+    await rig.choose("Mix", Mix="append")
+    del rig.youtube.videos[video_id("Tune 1")]
+    await run_the_test(rig)
+    (failed,) = await rig.get("/failures")
+    assert (failed["title"], failed["reasons"][0]["kind"]) == ("Tune 1", "video_removed")
+    rig.video("Tune 1", OTHER)
+    if by == "link":
+        await rig.post(f"/review/{failed['track_id']}", {"link": f"https://youtu.be/{OTHER}"})
+    else:
+        await rig.post("/failures/retry", {"track_ids": []})
+    await rig.until_state("test_check")
+    await rig.post("/migration/test/answer", {"appeared": False})
+    await rig.choose("Mix")
+    await start_after_a_test(rig)
+    assert sorted(on_youtube(rig)[1][1]) == sorted([OTHER, *videos(titles)])
 
 
 # ---- unticking and ticking

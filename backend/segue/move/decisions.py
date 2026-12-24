@@ -17,6 +17,7 @@ from segue.move.state import go_on, locked_move, refuse_after_clean_up
 from segue.planner.order import CHOSEN
 from segue.targets.base import Target
 from segue.targets.youtube import video_id_from_link
+from segue.worker.left_copies import forget_removed_videos
 from segue.worker.status import song_status
 
 _DECIDED = "This song doesn't need a decision any more. Reload the page."
@@ -93,7 +94,9 @@ def _use(
         if match.video_id == video_id:
             try_again(session, of_song)
         else:
-            sent_in_vain = Write.video_id.in_(_gone_videos(session, match))
+            gone = _gone_videos(session, match)
+            forget_removed_videos(session, gone)
+            sent_in_vain = Write.video_id.in_(gone)
             start_over(session, and_(of_song, or_(Write.state == "failed", sent_in_vain)))
         match.state = "matched"
         match.video_id = video_id

@@ -6,8 +6,9 @@ from contextlib import contextmanager
 from sqlalchemy import ColumnElement, and_, delete, select, update
 from sqlalchemy.orm import Session
 
-from segue.models import Migration, SourceList, Write
+from segue.models import LeftCopy, Migration, SourceList, Write
 from segue.planner.order import CHOSEN
+from segue.worker.left_copies import remember_copies
 from segue.worker.status import begun_songs
 
 
@@ -31,12 +32,15 @@ def start_over(session: Session, writes: ColumnElement[bool]) -> None:
     )
 
 
-def start_list_over(session: Session, list_id: int) -> None:
+def start_list_over(session: Session, list_id: int, left: str | None) -> None:
     """The songs of this list go to another playlist from now on, so it needs all of them.
 
-    The worker looks what that one holds before it adds anything. `sync_writes` has to follow: it
-    plans the creation of a playlist if the list has none, or drops the one that is not needed.
+    The worker looks what that one holds before it adds anything. `left` is the playlist that they
+    went to so far, for when the list comes back to it. `sync_writes` has to follow: it plans the
+    creation of a playlist if the list has none, or drops the one that is not needed.
     """
+    if left is not None:
+        remember_copies(session, list_id, left)
     start_over(session, and_(Write.list_id == list_id, Write.kind == "entry"))
 
 
@@ -48,13 +52,16 @@ def replace_lost_playlist(session: Session, list_id: int) -> None:
         forget_made_playlists(session, SourceList.id == list_id)
     row.mode, row.target_id = "new", row.made_id
     session.flush()
-    start_list_over(session, list_id)
+    start_list_over(session, list_id, None)
 
 
 def forget_made_playlists(session: Session, lists: ColumnElement[bool]) -> None:
     """These lists get new playlists. `sync_writes` plans their creation, with a new code."""
-    made = select(SourceList.id).where(lists, SourceList.made_id.is_not(None))
+    has_one = and_(lists, SourceList.made_id.is_not(None))
+    made = select(SourceList.id).where(has_one)
     session.execute(delete(Write).where(Write.kind == "playlist", Write.list_id.in_(made)))
+    playlists = select(SourceList.made_id).where(has_one)
+    session.execute(delete(LeftCopy).where(LeftCopy.playlist_id.in_(playlists)))
     session.execute(update(SourceList).where(lists).values(made_id=None))
 
 

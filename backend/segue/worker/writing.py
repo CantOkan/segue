@@ -1,19 +1,18 @@
 """Sending a song's writes: the playlists it needs, its like, its playlist entries."""
 
-from collections import Counter
 from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass
 
-from sqlalchemy import ColumnElement, and_, func, or_, select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from segue.errors import ErrorKind, ServiceError
 from segue.models import Entry, Match, SourceList, Write, WriteKind, WriteState
 from segue.ref_code import reference
 from segue.worker.context import MAX_EQUAL_FAILURES, RETRY_DELAYS, Context, PassEnded
+from segue.worker.left_copies import finish_what_is_there
 from segue.worker.recovery import (
     FINISHED_ENTRY,
-    MAY_HAVE_LANDED,
     claimed_copies,
     find_landed,
     finished_copies,
@@ -28,9 +27,6 @@ MAX_REFUSED_CREATIONS = 3
 MAX_REFUSED_ENTRIES = 10
 # "busy" is mostly an outage. That has to pause the move before it costs a list its other songs.
 MAX_BUSY_SONGS = MAX_EQUAL_FAILURES + 1
-
-# Sent before, and with the video that the song has now. It landed if a copy is found.
-_WAS_SENT: ColumnElement[bool] = and_(Write.attempts > 0, Write.video_id == Match.video_id)
 
 
 class _Outdated(Exception):
@@ -256,55 +252,33 @@ class Writer:
             self._contents[playlist_id] = await self._context.call(
                 lambda: target.playlist_video_ids(playlist_id), playlist_id=playlist_id
             )
-            if not job.appends and self._accept_what_is_there(job.list_id, playlist_id):
+            if self._accept_what_is_there(job, playlist_id):
                 raise _Outdated  # this entry may be among them
         return self._contents[playlist_id]
 
-    def _accept_what_is_there(self, list_id: int, playlist_id: str) -> bool:
-        """Finish all entries of a list that its own playlist holds without Segue knowing it: the
-        list went to another playlist for a while. Returns whether there are any.
+    def _accept_what_is_there(self, job: _Job, playlist_id: str) -> bool:
+        """Finish all entries of the job's list whose copy is in the playlist without Segue knowing
+        it: the list went to another one for a while. Returns whether there are any.
 
         All at once, because the position of an entry follows from those before it.
         """
-        left = Counter(self._contents[playlist_id])
         with self._context.sessions.begin() as session:
             result = session.execute(  # first, for the lock (see _put_back)
                 update(SourceList)
-                .where(SourceList.id == list_id, SourceList.target_id == playlist_id)
+                .where(SourceList.id == job.list_id, SourceList.target_id == playlist_id)
                 .values(target_id=playlist_id)
             )
             if result.rowcount != 1:  # type: ignore[attr-defined]
                 raise _Outdated
-            of_list = Write.list_id == list_id
-            claimed = or_(FINISHED_ENTRY, MAY_HAVE_LANDED)
-            left.subtract(session.scalars(select(Write.video_id).where(of_list, claimed)))
-            waiting = session.execute(
-                select(Write.id, Write.track_id, Match.video_id, _WAS_SENT)
-                .join(Match, Match.track_id == Write.track_id)
-                .join(Entry, Entry.id == Write.entry_id)
-                .where(of_list, Write.state.in_(UNFINISHED), Match.state == "matched")
-                .order_by(Entry.position)
+            songs = finish_what_is_there(
+                session,
+                job.list_id,
+                playlist_id,
+                self._contents[playlist_id],
+                self._context.allowance.today(),
             )
-            found: list[dict[str, object]] = []
-            songs: set[int] = set()
-            for write_id, track_id, video_id, was_sent in waiting:
-                if track_id is None or video_id is None or left[video_id] <= 0:
-                    continue
-                left[video_id] -= 1
-                songs.add(track_id)
-                found.append(
-                    {
-                        "id": write_id,
-                        "state": "done" if was_sent else "already_there",
-                        "video_id": video_id,
-                        "error_kind": None,
-                        "done_on": self._context.allowance.today(),
-                    }
-                )
-            if found:
-                session.execute(update(Write), found)
         self._context.settle(sorted(songs))
-        return bool(found)
+        return bool(songs)
 
     def _remember_created(self, playlist_id: str) -> None:
         """A new playlist holds nothing of its list yet, so there is no need to read it."""

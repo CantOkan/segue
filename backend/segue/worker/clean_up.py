@@ -16,6 +16,7 @@ from segue.models import (
     ByHandItem,
     Candidate,
     Connection,
+    LeftCopy,
     Match,
     Migration,
     SourceList,
@@ -127,7 +128,7 @@ def _delete_stored_data(sessions: sessionmaker[Session], now: datetime) -> None:
         migration = _end_move(session, now)
         if migration.cleaned_up_at is None:  # otherwise another call was faster
             _list_what_was_not_moved(session)
-            for table in (Connection, Candidate, Match, Write, AllowanceDay):
+            for table in (Connection, Candidate, Match, Write, LeftCopy, AllowanceDay):
                 session.execute(delete(table))
             session.execute(update(SourceList).values(target_id=None, made_id=None))
             migration.cleaned_up_at = now

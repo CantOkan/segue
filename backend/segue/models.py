@@ -219,6 +219,18 @@ class Write(Base):
     done_on: Mapped[date | None] = mapped_column(Date)
 
 
+class LeftCopy(Base):
+    """What an entry put into a playlist that its list has left since, for when it comes back."""
+
+    __tablename__ = "left_copies"
+
+    entry_id: Mapped[int] = mapped_column(
+        ForeignKey("entries.id", ondelete="CASCADE"), primary_key=True
+    )
+    playlist_id: Mapped[str] = mapped_column(String, primary_key=True)
+    video_id: Mapped[str] = mapped_column(String)
+
+
 class AllowanceDay(Base):
     __tablename__ = "allowance_days"
 

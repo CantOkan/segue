@@ -20,6 +20,7 @@ from segue.move.state import go_on, locked_move, refuse_after_clean_up
 from segue.planner.order import CHOSEN
 from segue.planner.writes import sync_writes
 from segue.targets.base import Target
+from segue.worker.left_copies import forget_removed_videos
 
 _CHUNK = 500
 _LIKES_ARE_OFF = "Likes are turned off for this video. Choose another match instead."
@@ -63,6 +64,7 @@ async def retry(
             with lowering_the_test_goal(session):
                 _make_missing_playlists_again(session, songs)
                 _search_again(session, gone)
+                forget_removed_videos(session, {removed[song] for song in gone})
                 _try_again(session, songs)
             sync_writes(session)
             go_on(move)

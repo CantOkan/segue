@@ -34,16 +34,17 @@ def save_choice(
         lists = {row.id: row for row in session.scalars(select(SourceList))}
         modes = _wanted(request, lists)
         existing = with_same_name(session, playlists)
-        elsewhere: list[int] = []
+        left: dict[int, str | None] = {}  # by list: the playlist that its songs went to so far
         for row in lists.values():
             row.selected = row.id in modes
+            before = row.target_id
             if row.selected and _set_target(row, modes[row.id], existing.get(row.id, [])):
-                elsewhere.append(row.id)
+                left[row.id] = before
         move.first_lists = request.first
         move.country = request.country
         session.flush()
-        for list_id in elsewhere:  # songs of an earlier test are in the old playlist
-            start_list_over(session, list_id)
+        for list_id, playlist_id in left.items():  # it holds the songs of an earlier test
+            start_list_over(session, list_id, playlist_id)
         sync_writes(session)
         return _plan(session, forecaster)
 
