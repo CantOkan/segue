@@ -12,6 +12,7 @@ from segue.errors import ServiceError
 from segue.matching.score import Video
 from segue.models import Candidate, Match, Write
 from segue.worker.context import Context
+from segue.worker.left_copies import forget_removed_videos
 from segue.worker.status import UNFINISHED
 
 log = logging.getLogger(__name__)
@@ -55,6 +56,7 @@ def _save_refreshed(
             delete(Candidate).where(Candidate.video_id.in_(gone), Candidate.fetched_at < old)
         )
         _search_again(session, and_(is_old, Match.video_id.in_(gone)))
+        forget_removed_videos(session, gone)
     # Also the songs that are moved although their video is gone: its ID tells what was added.
     for chunk in batched(asked, _CHUNK):
         session.execute(

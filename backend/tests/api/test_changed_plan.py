@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator
+from datetime import timedelta
 
 import httpx
 import pytest
@@ -209,6 +210,25 @@ async def test_what_the_user_added_by_hand_is_not_added_again(rig: AppRig) -> No
     assert on_youtube(rig) == [("Mix", videos(tunes(7)))]
 
 
+async def test_the_order_stays_when_the_user_added_a_song_that_comes_later(rig: AppRig) -> None:
+    """Tune 7 is added before Tune 1 is looked at. Its place counts Tune 1 all the same."""
+    rig.likes(tunes(7)[1:])
+    rig.playlist("Gym", ["Tune 1"])
+    rig.playlist("Mix", tunes(7))
+    await rig.ready_to_choose()
+    await rig.choose("Gym")
+    await run_the_test(rig)
+    await rig.post("/migration/test/answer", {"appeared": False})
+    await rig.choose("likes", "Mix")
+    await run_the_test(rig)
+    made = rig.youtube_playlist("Mix")
+    assert [item.video_id for item in made.items] == videos(tunes(6)[1:])
+    made.items.insert(0, type(made.items[0])("by-hand", video_id("Tune 1")))
+    await rig.post("/migration/test/answer", {"appeared": True})
+    await to_the_end(rig)
+    assert on_youtube(rig)[1] == ("Mix", videos(tunes(7)))
+
+
 # ---- a song that has another video since it was added
 
 
@@ -392,6 +412,91 @@ async def test_a_removed_video_does_not_count_when_going_back(rig: AppRig, by: s
     await rig.choose("Mix")
     await start_after_a_test(rig)
     assert sorted(on_youtube(rig)[1][1]) == sorted([OTHER, *videos(titles)])
+
+
+async def test_a_note_for_each_of_two_playlists(rig: AppRig) -> None:
+    """The list was in both before the song got another video. Using one note leaves the other."""
+    titles = tunes(5)
+    rig.likes(["Tune 1"])
+    rig.playlist("Mix", titles)
+    rig.youtube.add_playlist("Mix")
+    await rig.ready_to_choose()
+    await rig.choose("Mix", Mix="append")
+    await run_the_test(rig)
+    await rig.post("/migration/test/answer", {"appeared": False})
+    await rig.choose("likes", "Mix")
+    await choose_another_video(rig)
+    await rig.choose("likes", "Mix", Mix="append")
+    await run_the_test(rig)
+    await rig.post("/migration/test/answer", {"appeared": False})
+    await rig.choose("likes", "Mix")
+    await start_after_a_test(rig)
+    assert on_youtube(rig) == [("Mix", videos(titles)), ("Mix", videos(titles))]
+
+
+@pytest.mark.parametrize("by", ["retry", "link"])
+async def test_a_noted_video_that_was_removed_before_the_start(rig: AppRig, by: str) -> None:
+    """Going back finds it, because YouTube goes on listing it. Then the final check does not."""
+    titles = tunes(6)
+    rig.likes(["Tune 1"])
+    rig.playlist("Mix", titles)
+    rig.youtube.add_playlist("Mix")
+    await rig.ready_to_choose()
+    await rig.choose("likes", "Mix")
+    await choose_another_video(rig)
+    await rig.choose("likes", "Mix", Mix="append")
+    await rig.choose("likes", "Mix")
+    del rig.youtube.videos[video_id("Tune 1")]
+    await run_the_test(rig)
+    await rig.post("/migration/test/answer", {"appeared": True})
+    await rig.post("/migration/start")
+    await rig.until_state("finished")
+    (failed,) = await rig.get("/failures")
+    assert [reason["kind"] for reason in failed["reasons"]] == ["video_removed"]
+    if by == "retry":
+        await rig.post("/failures/retry", {"track_ids": []})
+    else:  # the same video as before
+        await rig.post(f"/review/{failed['track_id']}", {"link": f"https://youtu.be/{OTHER}"})
+    await rig.until_state("finished")
+    assert await rig.get("/failures") == []
+    assert on_youtube(rig)[1] == ("Mix", [OTHER, *videos(titles)])
+    assert (await rig.get("/migration"))["report"]["missing"] == 0
+
+
+async def test_a_noted_video_that_was_removed_long_ago(rig: AppRig) -> None:
+    """After 29 days Segue asks YouTube once more about the videos, and searches again."""
+    titles = tunes(7)
+    rig.playlist("Mix", titles)
+    rig.youtube.add_playlist("Mix")
+    await rig.ready_to_choose()
+    await rig.choose("Mix")
+    await run_the_test(rig)
+    await rig.post("/migration/test/answer", {"appeared": False})
+    await rig.choose("Mix", Mix="append")
+    await rig.choose("Mix")
+    del rig.youtube.videos[video_id("Tune 1")]
+    rig.video("Tune 1", OTHER)
+    rig.clock.now += timedelta(days=30)
+    await start_after_a_test(rig)
+    assert await rig.get("/failures") == []
+    assert sorted(on_youtube(rig)[1][1]) == sorted([OTHER, *videos(titles)])
+
+
+async def test_the_test_with_an_existing_playlist_that_has_the_songs(rig: AppRig) -> None:
+    """Their videos are known from other tests. They must not all count as begun at once."""
+    titles = tunes(15)
+    rig.likes(titles)
+    rig.playlist("Gym", titles)
+    rig.playlist("Mix", titles)
+    rig.youtube.add_playlist("Mix", video_ids=tuple(videos(titles)))
+    await rig.ready_to_choose()
+    for _ in range(3):
+        await rig.choose("Gym")
+        await run_the_test(rig)
+        await rig.post("/migration/test/answer", {"appeared": False})
+    await rig.choose("likes", "Mix", Mix="append")
+    await run_the_test(rig)
+    assert rig.sent_likes() == videos(titles[:5])
 
 
 # ---- unticking and ticking
