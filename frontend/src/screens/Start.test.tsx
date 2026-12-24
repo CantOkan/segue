@@ -42,7 +42,7 @@ function server(more: Record<string, unknown> = {}) {
     "GET /limits": limits,
     "GET /by-hand": [],
     "GET /migration/test": aSongTest(0),
-    "GET /migration/shelf": aShelf(["moved"]),
+    "GET /migration/shelf": aShelf(["moved", "moved", "moved", "moved", "moved", "waiting"]),
     "POST /plan": plan,
     ...more,
   });
@@ -94,7 +94,7 @@ test("start screen shows length, daily writes, open once a day, shared likes, ch
     copy.openOnceADay,
     copy.sharedLikes,
     copy.changesDuringTheMove,
-    copy.noBulkUndo,
+    copy.noBulkUndo(5),
   ]) {
     expect(main).toHaveTextContent(text);
   }
@@ -140,6 +140,34 @@ test("with nothing left to add, only the final check follows", async () => {
   open("/start");
   expect(await consent("Start the final check")).toBeVisible();
   expect(screen.getByRole("main")).not.toHaveTextContent("on Jane Doe");
+});
+
+test("the number of test songs is the real one", async () => {
+  server({ "GET /migration/shelf": aShelf(["moved", "review", "waiting"]) });
+  open("/start");
+  await consent(EVERYTHING);
+  expect(screen.getByRole("main")).toHaveTextContent(
+    "Segue can’t undo this in one go. Check your test song before you continue.",
+  );
+});
+
+test.each([
+  ["nothing is ticked", { ...saved, lists: [{ ...likes, selected: false }] }],
+  ["only an empty playlist is ticked", saved],
+])("if %s, the page says so and leads back to the choice", async (_, library) => {
+  server({
+    "GET /library": library,
+    "GET /migration/shelf": aShelf(),
+    "POST /plan": aPlan({ days: 0, songs: 0, likes: 0 }),
+  });
+  open("/start");
+  expect(await screen.findByRole("link", { name: "Choose what to move" })).toHaveAttribute(
+    "href",
+    "/choose",
+  );
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Nothing is chosen yet");
+  expect(screen.getByRole("main")).not.toHaveTextContent("done");
+  expect(screen.queryByRole("button")).not.toBeInTheDocument();
 });
 
 test("a refusal stands above the button", async () => {

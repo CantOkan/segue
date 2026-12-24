@@ -114,7 +114,11 @@ export const sharedLikes =
 export const changesDuringTheMove =
   "Songs you add on Spotify during the move are picked up at the end.";
 export const lateApproval = "Songs you approve now will appear nearer the top of your likes.";
-export const noBulkUndo =
-  "Segue can’t undo this in one go. Check your 5 test songs before you continue.";
+/** `testSongs`: how many the test has added. */
+export function noBulkUndo(testSongs: number): string {
+  const which = testSongs === 1 ? "your test song" : `your ${number(testSongs)} test songs`;
+  const check = testSongs === 0 ? "" : ` Check ${which} before you continue.`;
+  return `Segue can’t undo this in one go.${check}`;
+}
 export const secondProject =
   "Don’t create a second Google project to get more searches. YouTube’s rules forbid it.";

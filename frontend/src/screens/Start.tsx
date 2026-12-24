@@ -24,13 +24,13 @@ export function Start() {
   const client = useQueryClient();
   const move = useQuery(queries.move);
   const isReady = move.data?.state === "ready";
-  const plan = useQuery({ ...savedPlan, enabled: isReady });
+  const saved = useQuery({ ...savedPlan, enabled: isReady });
   const limits = useQuery({ ...queries.limits, enabled: isReady });
   const connections = useQuery({ ...queries.connections, enabled: isReady });
   const { problem, run } = useAction();
 
   if (move.data && !isReady) return <Navigate to="/" replace />;
-  const error = move.error ?? plan.error ?? limits.error ?? connections.error;
+  const error = move.error ?? saved.error ?? limits.error ?? connections.error;
   if (error) {
     return (
       <Page title="The move can’t start yet">
@@ -39,28 +39,39 @@ export function Start() {
       </Page>
     );
   }
-  if (!move.data || !plan.data || !limits.data || !connections.data) return null;
+  if (!move.data || !saved.data || !limits.data || !connections.data) return null;
+  const { plan, shelf } = saved.data;
+  if (shelf.total === 0) {
+    return (
+      <Page title="Nothing is chosen yet">
+        <div className="decide">
+          <Link className="button main" to="/choose">
+            Choose what to move
+          </Link>
+        </div>
+      </Page>
+    );
+  }
 
-  const hasSongs = plan.data.songs > 0;
+  const hasSongs = plan.songs > 0;
   const hasGoogle = connections.data.some(
     (one) => one.service === "youtube" && one.status === "connected",
   );
-  const { version } = plan.data;
   const start = () => {
     run(
       async () => {
-        client.setQueryData(queries.move.queryKey, await api.start({ version }));
+        client.setQueryData(queries.move.queryKey, await api.start({ version: plan.version }));
       },
-      { askAgain: plan.refetch },
+      { askAgain: saved.refetch },
     );
   };
   return (
     <Page
       title={hasSongs ? "Read this before you start" : "Only the final check is left"}
-      lead={lengthOf(plan.data, limits.data)}
+      lead={lengthOf(plan, limits.data)}
     >
       <ul className="rows facts">
-        {factsAbout(plan.data, limits.data.writes_per_day).map((fact) => (
+        {factsAbout(plan, limits.data.writes_per_day, shelf.moved).map((fact) => (
           <li key={fact}>{fact}</li>
         ))}
       </ul>
@@ -70,7 +81,7 @@ export function Start() {
             {problem !== undefined && <Notice>{problem}</Notice>}
             <Button kind="main" onClick={start}>
               {hasSongs
-                ? consent(plan.data, move.data.account_name ?? "YouTube")
+                ? consent(plan, move.data.account_name ?? "YouTube")
                 : "Start the final check"}
             </Button>
           </>
@@ -85,19 +96,23 @@ export function Start() {
   );
 }
 
-/** The plan for the choice that the server has saved, worked out anew on every visit. */
+/** The choice that the server has saved: what it means, worked out anew on every visit, and the
+ * songs. */
 const savedPlan = {
   queryKey: ["saved-plan"],
   queryFn: async ({ client }: { client: QueryClient }) => {
     await whenSaved(client);
     const library = await api.library();
-    return api.plan(requestFor(library.lists, startingChoice(library)));
+    const plan = await api.plan(requestFor(library.lists, startingChoice(library)));
+    return { plan, shelf: await api.shelf() };
   },
   gcTime: 0, // the numbers on the button are never those of an earlier choice
 };
 
-/** What to know before the start, the most important last: it stands above the button. */
-function factsAbout(plan: Plan, writesPerDay: number): string[] {
+/** What to know before the start, the most important last: it stands above the button.
+ *
+ * `testSongs`: all that Segue has added so far. */
+function factsAbout(plan: Plan, writesPerDay: number, testSongs: number): string[] {
   if (plan.songs === 0) return [FINAL_CHECK];
   const takesDays = plan.days > 1;
   return [
@@ -106,7 +121,7 @@ function factsAbout(plan: Plan, writesPerDay: number): string[] {
     takesDays && openOnceADay,
     changesDuringTheMove,
     plan.likes > 0 && sharedLikes,
-    noBulkUndo,
+    noBulkUndo(testSongs),
   ].filter((fact) => fact !== false);
 }
 

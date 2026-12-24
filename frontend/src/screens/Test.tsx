@@ -138,6 +138,7 @@ export function Test() {
           account={move.data.account_name ?? "the one you signed in with"}
           wereLikes={wereLikes}
           songTest={songTest.data}
+          hasPlaylists={hasPlaylists}
           signedOut={signedOut}
           problem={problem}
           onStart={startTest}

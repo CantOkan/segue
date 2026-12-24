@@ -60,6 +60,14 @@ export function testPlaylists({ places }: Pick<SongTest, "places">): string | un
     : `Segue ${list(actions)}.`;
 }
 
+/** What a test may do that its button cannot say. `hasPlaylists`: whether any are chosen. */
+export function ifUnsure(hasPlaylists: boolean): string {
+  const next = "If Segue isn’t sure about a song, it takes the next one.";
+  return hasPlaylists
+    ? `${next} If that song is in a playlist you chose, Segue creates or fills that playlist too.`
+    : next;
+}
+
 function isNew(place: SongTest["places"][number]): boolean {
   return place.playlist_id === null;
 }

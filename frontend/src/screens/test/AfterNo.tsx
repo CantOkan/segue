@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 import type { Service, SongTest } from "../../api/client";
-import { testConsent } from "../../copy/move";
+import { ifUnsure, testConsent } from "../../copy/move";
 import { Button } from "../../ui/Button";
 import { Notice } from "../../ui/Notice";
 import { OutsideLink } from "../../ui/OutsideLink";
@@ -13,6 +13,8 @@ interface Props {
   wereLikes: boolean;
   /** What the next test adds. */
   songTest: SongTest;
+  /** Whether playlists are chosen at all. */
+  hasPlaylists: boolean;
   /** A service that Segue has no access to. */
   signedOut: Service | undefined;
   problem: string | undefined;
@@ -20,7 +22,15 @@ interface Props {
 }
 
 /** What to check if the songs did not appear, the likeliest cause first. */
-export function AfterNo({ account, wereLikes, songTest, signedOut, problem, onStart }: Props) {
+export function AfterNo({
+  account,
+  wereLikes,
+  songTest,
+  hasPlaylists,
+  signedOut,
+  problem,
+  onStart,
+}: Props) {
   const consent = testConsent(songTest);
   return (
     <>
@@ -48,10 +58,13 @@ export function AfterNo({ account, wereLikes, songTest, signedOut, problem, onSt
         ) : (
           <>
             {songTest.songs.length > 0 && (
-              <p>
-                Testing again takes the next songs in your list. It will{" "}
-                {consent.charAt(0).toLowerCase() + consent.slice(1)}.
-              </p>
+              <>
+                <p>
+                  Testing again takes the next songs in your list. It will{" "}
+                  {consent.charAt(0).toLowerCase() + consent.slice(1)}.
+                </p>
+                <p>{ifUnsure(hasPlaylists)}</p>
+              </>
             )}
             {problem !== undefined && <Notice>{problem}</Notice>}
             <Button kind="main" onClick={onStart}>
@@ -59,6 +72,9 @@ export function AfterNo({ account, wereLikes, songTest, signedOut, problem, onSt
             </Button>
           </>
         )}
+        <Link className="button text" to="/choose">
+          Change what to move
+        </Link>
       </div>
     </>
   );

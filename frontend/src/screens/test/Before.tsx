@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 import type { Service, ShelfSong, SongTest } from "../../api/client";
-import { testConsent, testPlaylists } from "../../copy/move";
+import { ifUnsure, testConsent, testPlaylists } from "../../copy/move";
 import { Button } from "../../ui/Button";
 import { Notice } from "../../ui/Notice";
 import { AccessEnded } from "../setup/SignInAgain";
@@ -24,10 +24,7 @@ export function Before({ songTest, songs, hasPlaylists, signedOut, problem, onSt
     <>
       <TestSongs songs={songs} />
       {playlists !== undefined && <p>{playlists}</p>}
-      <p>
-        If Segue isn’t sure which video is the right one, it takes the next song instead
-        {hasPlaylists && ", and any chosen playlists that song is in"}.
-      </p>
+      <p>{ifUnsure(hasPlaylists)}</p>
       <p>Segue never removes anything from YouTube, but you can do that there yourself.</p>
       <div className="decide">
         {signedOut !== undefined ? (

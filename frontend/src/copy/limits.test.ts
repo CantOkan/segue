@@ -22,7 +22,9 @@ describe("length of the move", () => {
     expect(copy.lengthByWrites(3, 1)).toBe(
       "This will take about 3 days. YouTube allows about 1 like or playlist addition a day, and songs in several playlists need more than one.",
     );
-    expect(copy.dailyWrites(1)).toBe("YouTube also allows about 1 like or playlist addition a day.");
+    expect(copy.dailyWrites(1)).toBe(
+      "YouTube also allows about 1 like or playlist addition a day.",
+    );
   });
 
   test("nothing left", () => {
@@ -83,10 +85,7 @@ describe("waiting", () => {
 describe("the other restrictions", () => {
   test.each([
     [copy.dailyWrites(196), "YouTube also allows about 196 likes and playlist additions a day."],
-    [
-      copy.openOnceADay,
-      "Open Segue once a day. If you miss a day, the move takes a day longer.",
-    ],
+    [copy.openOnceADay, "Open Segue once a day. If you miss a day, the move takes a day longer."],
     [
       copy.albumsAndPodcasts,
       "YouTube doesn’t let apps save albums or podcasts. You’ll get a list with links so you can add them yourself.",
@@ -102,12 +101,20 @@ describe("the other restrictions", () => {
       copy.sharedLikes,
       "Likes are shared with YouTube. These songs will also appear in your YouTube liked videos and can affect your recommendations.",
     ],
-    [copy.changesDuringTheMove, "Songs you add on Spotify during the move are picked up at the end."],
+    [
+      copy.changesDuringTheMove,
+      "Songs you add on Spotify during the move are picked up at the end.",
+    ],
     [copy.lateApproval, "Songs you approve now will appear nearer the top of your likes."],
     [
-      copy.noBulkUndo,
+      copy.noBulkUndo(5),
       "Segue can’t undo this in one go. Check your 5 test songs before you continue.",
     ],
+    [
+      copy.noBulkUndo(1),
+      "Segue can’t undo this in one go. Check your test song before you continue.",
+    ],
+    [copy.noBulkUndo(0), "Segue can’t undo this in one go."],
     [copy.largeList(5000), "YouTube Music may only show the newest 5,000 songs in a list."],
     [
       copy.secondProject,
@@ -120,8 +127,7 @@ describe("the other restrictions", () => {
   test("why not more songs a day", () => {
     expect(copy.whyLimit("searches", { ...LIMITS, songs_per_day: 84 })).toEqual({
       question: "Why 84 a day?",
-      answer:
-        "YouTube lets each person search 100 times a day, and some songs need two searches.",
+      answer: "YouTube lets each person search 100 times a day, and some songs need two searches.",
     });
     expect(copy.whyLimit("writes", { ...LIMITS, songs_per_day: 84 })).toEqual({
       question: "Why not more each day?",
@@ -133,9 +139,7 @@ describe("the other restrictions", () => {
 
 describe("the consent button", () => {
   test("says everything that will happen, and where", () => {
-    expect(
-      copy.consent({ likes: 995, new_playlists: 10, existing_playlists: 2 }, "Jane Doe"),
-    ).toBe(
+    expect(copy.consent({ likes: 995, new_playlists: 10, existing_playlists: 2 }, "Jane Doe")).toBe(
       "Like 995 songs, create 10 playlists and add songs to 2 existing ones on Jane Doe",
     );
   });
@@ -148,10 +152,7 @@ describe("the consent button", () => {
     [5, 0, 2, "Like 5 songs and add songs to 2 existing playlists on Jane Doe"],
   ])("%i likes, %i new and %i existing playlists", (likes, fresh, existing, expected) => {
     expect(
-      copy.consent(
-        { likes, new_playlists: fresh, existing_playlists: existing },
-        "Jane Doe",
-      ),
+      copy.consent({ likes, new_playlists: fresh, existing_playlists: existing }, "Jane Doe"),
     ).toBe(expected);
   });
 });

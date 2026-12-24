@@ -101,9 +101,7 @@ describe("before the test", () => {
     server();
     open("/test");
     expect(
-      await screen.findByText(
-        "If Segue isn’t sure which video is the right one, it takes the next song instead.",
-      ),
+      await screen.findByText("If Segue isn’t sure about a song, it takes the next one."),
     ).toBeVisible();
     expect(screen.getByText(/^Segue never removes anything from YouTube/)).toBeVisible();
   });
@@ -112,7 +110,9 @@ describe("before the test", () => {
     server({}, { "GET /library": aReadLibrary(aPlaylist(2, "Gym", { selected: true })) });
     open("/test");
     expect(
-      await screen.findByText(/takes the next song instead, and any chosen playlists that song is/),
+      await screen.findByText(
+        "If Segue isn’t sure about a song, it takes the next one. If that song is in a playlist you chose, Segue creates or fills that playlist too.",
+      ),
     ).toBeVisible();
   });
 
@@ -319,12 +319,36 @@ describe("the question", () => {
     expect(screen.getByRole("main")).toHaveTextContent(
       "Testing again takes the next songs in your list. It will like 5 songs on YouTube.",
     );
+    expect(
+      screen.getByText("If Segue isn’t sure about a song, it takes the next one."),
+    ).toBeVisible();
+    expect(screen.getByRole("link", { name: "Change what to move" })).toHaveAttribute(
+      "href",
+      "/choose",
+    );
     expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
     routes["POST /migration/test"] = aMove({ account_name, state: "testing" });
     await user.click(again);
     await waitFor(() => {
       expect(title()).toBe("Adding the test songs to YouTube");
     });
+  });
+
+  test("the second test says, too, that it can create a playlist", async () => {
+    const { routes } = server(asked, {
+      "GET /migration/shelf": added,
+      "GET /library": aReadLibrary(aPlaylist(2, "Gym", { selected: true })),
+    });
+    const { user } = open("/test");
+    routes["POST /migration/test/answer"] = () => {
+      routes["GET /migration"] = aMove({ account_name });
+      return aMove({ account_name });
+    };
+    await user.click(await button("No"));
+    await button("Test again");
+    expect(screen.getByRole("main")).toHaveTextContent(
+      "If that song is in a playlist you chose, Segue creates or fills that playlist too.",
+    );
   });
 
   test("the setting for likes is left out if nothing was liked", async () => {
