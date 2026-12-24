@@ -149,12 +149,20 @@ async def test_a_start_needs_a_version_only_before_the_move(rig: AppRig) -> None
     await rig.until_state("finished")
 
 
-async def test_checking_again_goes_on_with_what_spotify_has_by_now(rig: AppRig) -> None:
-    """So it can add something, but only what the user has put into the chosen lists since."""
+@pytest.mark.parametrize(
+    ("chosen", "made"),
+    [(["likes"], []), (["likes", "Mix"], ["Mix", "Later, too"])],
+    ids=["some lists", "every list"],
+)
+async def test_checking_again_moves_what_is_new_on_spotify(
+    rig: AppRig, chosen: list[str], made: list[str]
+) -> None:
+    """Without a version, although it can add something: what the user has put into the chosen
+    lists since and, if every playlist was chosen, new playlists too."""
     rig.likes(tunes(6))
-    rig.playlist("Left behind", ["Other"])
+    rig.playlist("Mix", ["Other"])
     await rig.ready_to_choose()
-    await rig.choose("likes")
+    await rig.choose(*chosen)
     await rig.post("/migration/test")
     await rig.until_state("test_check")
     await rig.post("/migration/test/answer", {"appeared": True})
@@ -162,7 +170,8 @@ async def test_checking_again_goes_on_with_what_spotify_has_by_now(rig: AppRig) 
     await rig.until_state("finished")
     rig.likes(["Later"])
     rig.playlist("Later, too", ["Tune 1"])
-    assert (await rig.post("/migration/start"))["state"] == "checking"
+    response = await rig.client.post("/api/migration/start")
+    assert (response.status_code, response.json()["state"]) == (200, "checking")
     await rig.until_state("finished")
     assert rig.youtube.likes == {video_id(title) for title in [*tunes(6), "Later"]}
-    assert rig.youtube.playlists == {}
+    assert [one.title for one in rig.youtube.playlists.values()] == made
