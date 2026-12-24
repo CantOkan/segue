@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping, Sequence
 
-from sqlalchemy import select
+from sqlalchemy import distinct, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from segue.api.shapes import Plan, PlanRequest
@@ -100,6 +100,10 @@ def _plan(session: Session, forecaster: Forecaster) -> Plan:
         else:
             playlists[list_id] = target_id
     to_make = sum(1 for target_id in playlists.values() if target_id is None)
+    # Before the start nothing but a test has sent anything.
+    added = select(func.count(distinct(Write.track_id))).where(
+        Write.state.in_(("done", "already_there"))
+    )
     forecast = forecaster.forecast(costs)
     return Plan(
         days=forecast.days,
@@ -109,5 +113,6 @@ def _plan(session: Session, forecaster: Forecaster) -> Plan:
         likes=likes,
         new_playlists=to_make,
         existing_playlists=len(playlists) - to_make,
+        test_songs=session.scalars(added).one(),
         version=version_of(session, costs),
     )

@@ -156,6 +156,7 @@ export function aPlan(changes: Partial<Plan> = {}): Plan {
     likes: 1000,
     new_playlists: 0,
     existing_playlists: 0,
+    test_songs: 5,
     version: "plan-1",
     ...changes,
   };

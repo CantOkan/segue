@@ -133,7 +133,8 @@ class Plan(Answer):
     likes: int
     new_playlists: int
     existing_playlists: int
-    version: str  # of all this. The start has to carry it.
+    test_songs: int  # those that the tests have added so far, also if they are not chosen any more
+    version: str  # of what would be added. The start has to carry it.
 
 
 # ---- the move

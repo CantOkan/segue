@@ -648,6 +648,8 @@ export interface components {
             new_playlists: number;
             /** Existing Playlists */
             existing_playlists: number;
+            /** Test Songs */
+            test_songs: number;
             /** Version */
             version: string;
         };

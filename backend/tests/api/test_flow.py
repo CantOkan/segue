@@ -86,6 +86,7 @@ async def test_full_move_over_three_days(rig: AppRig) -> None:
         "likes": 250,
         "new_playlists": 1,
         "existing_playlists": 1,
+        "test_songs": 0,
         "version": ANY,
     }
     assert await rig.state() == "choosing"

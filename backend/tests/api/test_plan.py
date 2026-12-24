@@ -86,6 +86,7 @@ async def test_a_plan_is_saved_and_survives_a_restart(rig: AppRig) -> None:
         "likes": 2,
         "new_playlists": 1,
         "existing_playlists": 0,
+        "test_songs": 0,
         "version": ANY,
     }
     assert rig.app.state.youtube.country == "TR"
@@ -177,6 +178,18 @@ async def test_nothing_chosen_means_nothing_to_do(rig: AppRig) -> None:
     assert (plan["days"], plan["finishes_at"], plan["songs"], plan["likes"]) == (0, None, 0, 0)
     assert "nothing to move" in await rig.refusal("/migration/test")
     assert await rig.state() == "choosing"
+
+
+async def test_the_plan_counts_the_songs_that_the_tests_have_added(rig: AppRig) -> None:
+    rig.likes(tunes(8), videos=False)
+    rig.videos(*[title for title in tunes(8) if title != "Tune 2"])  # that one goes to review
+    rig.playlist("Mix", ["Tune 1", "Other"])
+    await rig.tested()
+    await rig.post("/migration/test/answer", {"appeared": True})
+    assert (await rig.choose("likes", "Mix"))["test_songs"] == 5
+    # They are on YouTube, also if the user moves something else from now on.
+    assert (await rig.choose("Mix"))["test_songs"] == 5
+    assert (await rig.choose())["test_songs"] == 5
 
 
 async def test_a_move_that_starts_during_a_read_that_fails(rig: AppRig) -> None:

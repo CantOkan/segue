@@ -40,8 +40,8 @@ export function Start() {
     );
   }
   if (!move.data || !saved.data || !limits.data || !connections.data) return null;
-  const { plan, shelf } = saved.data;
-  if (shelf.total === 0) {
+  const { plan, isEmpty } = saved.data;
+  if (isEmpty) {
     return (
       <Page title="Nothing is chosen yet">
         <div className="decide">
@@ -71,7 +71,7 @@ export function Start() {
       lead={lengthOf(plan, limits.data)}
     >
       <ul className="rows facts">
-        {factsAbout(plan, limits.data.writes_per_day, shelf.moved).map((fact) => (
+        {factsAbout(plan, limits.data.writes_per_day).map((fact) => (
           <li key={fact}>{fact}</li>
         ))}
       </ul>
@@ -109,23 +109,22 @@ function Consent({ plan, account }: { plan: Plan; account: string }) {
   );
 }
 
-/** The choice that the server has saved: what it means, worked out anew on every visit, and the
- * songs. */
+/** The plan for the choice that the server has saved, worked out anew on every visit, and whether
+ * there is not a single song in it. */
 const savedPlan = {
   queryKey: ["saved-plan"],
   queryFn: async ({ client }: { client: QueryClient }) => {
     await whenSaved(client);
     const library = await api.library();
-    const plan = await api.plan(requestFor(library.lists, startingChoice(library)));
-    return { plan, shelf: await api.shelf() };
+    const choice = startingChoice(library);
+    const isEmpty = library.lists.every((one) => !choice.ticked.has(one.id) || one.songs === 0);
+    return { plan: await api.plan(requestFor(library.lists, choice)), isEmpty };
   },
   gcTime: 0, // the numbers on the button are never those of an earlier choice
 };
 
-/** What to know before the start, the most important last: it stands above the button.
- *
- * `testSongs`: all that Segue has added so far. */
-function factsAbout(plan: Plan, writesPerDay: number, testSongs: number): string[] {
+/** What to know before the start, the most important last: it stands above the button. */
+function factsAbout(plan: Plan, writesPerDay: number): string[] {
   if (plan.songs === 0) return [FINAL_CHECK];
   const takesDays = plan.days > 1;
   return [
@@ -134,7 +133,7 @@ function factsAbout(plan: Plan, writesPerDay: number, testSongs: number): string
     takesDays && openOnceADay,
     changesDuringTheMove,
     plan.likes > 0 && sharedLikes,
-    noBulkUndo(testSongs),
+    noBulkUndo(plan.test_songs),
   ].filter((fact) => fact !== false);
 }
 

@@ -42,7 +42,7 @@ function server(more: Record<string, unknown> = {}) {
     "GET /limits": limits,
     "GET /by-hand": [],
     "GET /migration/test": aSongTest(0),
-    "GET /migration/shelf": aShelf(["moved", "moved", "moved", "moved", "moved", "waiting"]),
+    "GET /migration/shelf": aShelf(["moved"]),
     "POST /plan": plan,
     ...more,
   });
@@ -143,7 +143,7 @@ test("with nothing left to add, only the final check follows", async () => {
 });
 
 test("the number of test songs is the real one", async () => {
-  server({ "GET /migration/shelf": aShelf(["moved", "review", "waiting"]) });
+  server({ "POST /plan": { ...plan, test_songs: 1 } });
   open("/start");
   await consent(EVERYTHING);
   expect(screen.getByRole("main")).toHaveTextContent(
@@ -152,12 +152,11 @@ test("the number of test songs is the real one", async () => {
 });
 
 test.each([
-  ["nothing is ticked", { ...saved, lists: [{ ...likes, selected: false }] }],
-  ["only an empty playlist is ticked", saved],
-])("if %s, the page says so and leads back to the choice", async (_, library) => {
+  ["nothing is ticked", [likes]],
+  ["only an empty playlist is ticked", [likes, aPlaylist(2, "Gym", { selected: true, songs: 0 })]],
+])("if %s, the page says so and leads back to the choice", async (_, lists) => {
   server({
-    "GET /library": library,
-    "GET /migration/shelf": aShelf(),
+    "GET /library": { ...saved, lists },
     "POST /plan": aPlan({ days: 0, songs: 0, likes: 0 }),
   });
   open("/start");
