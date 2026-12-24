@@ -12,21 +12,26 @@ The move gets into its state through the API, as a person would bring it there.
 import argparse
 import asyncio
 import contextlib
+import random
 import sys
 import tempfile
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import patch
 from urllib.parse import urlparse
 
+import fakes.base
 import httpx
 import uvicorn
 
 _HERE = Path(__file__).parent
 sys.path[:0] = [str(_HERE), str(_HERE / "api")]
 
-from app_rig import SEARCH, AppRig  # noqa: E402
+from app_rig import RATE, SEARCH, AppRig, until  # noqa: E402
 from conftest import (  # noqa: E402
     GOOGLE_CLIENT_ID,
     GOOGLE_CLIENT_SECRET,
@@ -75,8 +80,13 @@ class SlowInternet(Internet):
             SPOTIFY_PAGES: httpx.ASGITransport(app=spotify),
             GOOGLE_PAGES: httpx.ASGITransport(app=youtube),
         }
+        self._spotify_host = urlparse(settings.spotify_api_url).hostname
+        self._youtube = youtube
         self.seconds_per_search = 0.0
-        self.searches_until_stop: int | None = None  # after so many, YouTube never answers again
+        self.searches_until_stop: int | None = None  # after so many, YouTube stops to answer
+        self.go_on = asyncio.Event()  # until this is set
+        self.is_spotify_silent = False
+        self.without_likes: set[str] = set()  # videos that cannot be liked
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         if request.url.host == "127.0.0.1" and request.url.port in self._pages:
@@ -84,9 +94,14 @@ class SlowInternet(Internet):
         if request.url.path == SEARCH:
             if self.searches_until_stop is not None:
                 if self.searches_until_stop == 0:
-                    await asyncio.Event().wait()
-                self.searches_until_stop -= 1
+                    await self.go_on.wait()
+                else:
+                    self.searches_until_stop -= 1
             await asyncio.sleep(self.seconds_per_search)
+        if request.url.path == RATE and request.url.params["id"] in self.without_likes:
+            self._youtube.fail_next_call("videos.rate", 403, "videoRatingDisabled")
+        if self.is_spotify_silent and request.url.host == self._spotify_host:
+            await asyncio.Event().wait()
         return await super().handle_async_request(request)
 
 
@@ -98,15 +113,17 @@ async def choosing(rig: AppRig) -> None:
     await rig.ready_to_choose()
 
 
-async def _all_chosen(rig: AppRig) -> None:
-    """What the interface proposes: everything, and into the playlists that are there already."""
+async def _all_chosen(rig: AppRig) -> dict[str, Any]:
+    """What the interface proposes: everything, and into the playlists that are there already.
+    Returns the plan."""
     await rig.ready_to_choose()
     lists = [
         {"id": one["id"], "mode": "append" if one["same_name"] else "new"}
         for one in (await rig.get("/library"))["lists"]
         if one["movable"] == "yes"
     ]
-    await rig.post("/plan", {"lists": lists, "first": [], "country": "TR"})
+    plan = await rig.post("/plan", {"lists": lists, "first": [], "country": "TR"})
+    return plan  # type: ignore[no-any-return]
 
 
 async def testing(rig: AppRig) -> None:
@@ -141,8 +158,106 @@ async def ready(rig: AppRig) -> None:
     await rig.post("/migration/test/answer", {"appeared": True})
 
 
+async def _started(rig: AppRig, days_ago: int) -> None:
+    """The move began on an earlier day, if it is long enough for that."""
+    assert isinstance(rig.internet, SlowInternet)
+    videos = sorted(rig.youtube.videos)
+    rig.internet.without_likes = set(random.Random(1).sample(videos, len(videos) // 90))
+    days = (await _all_chosen(rig))["days"]
+    rig.clock.now = datetime.now(UTC) - timedelta(days=min(days_ago, days - 1))
+    await rig.post("/migration/test")
+    await rig.until_state("test_check")
+    await rig.post("/migration/test/answer", {"appeared": True})
+
+
+async def _day_is_over(rig: AppRig) -> bool:
+    """Until the worker waits for the next day. False if all songs are handled before that."""
+
+    def is_waiting() -> bool:
+        return rig.app.state.runner.waiting_for == "tomorrow"
+
+    await until(lambda: is_waiting() or rig.migration().state == "checking", seconds=300)
+    if is_waiting():
+        await rig.asleep()
+    return is_waiting()
+
+
+async def _next_day(rig: AppRig) -> None:
+    rig.next_day()
+    await until(lambda: rig.app.state.runner.waiting_for is None)
+
+
+async def running(rig: AppRig) -> None:
+    """In the middle of day 3, or of the only day. In the browser it goes on from there."""
+    assert isinstance(rig.internet, SlowInternet)
+    await _started(rig, days_ago=2)
+    is_long = rig.clock.now < datetime.now(UTC) - timedelta(days=1)
+    if not is_long:
+        rig.internet.searches_until_stop = 0
+    await rig.post("/migration/start")
+    if is_long:
+        await _day_is_over(rig)
+        await _next_day(rig)
+        await _day_is_over(rig)
+        rig.internet.searches_until_stop = 45
+        await _next_day(rig)
+    await until(lambda: rig.internet.searches_until_stop == 0, seconds=60)
+    await asyncio.sleep(0.1)  # what that search has found is saved
+    rig.clock.now = datetime.now(UTC)
+
+
+async def waiting(rig: AppRig) -> None:
+    """The songs of day 3 are done."""
+    await _started(rig, days_ago=2)
+    await rig.post("/migration/start")
+    for _ in range(2):
+        await _day_is_over(rig)
+        await _next_day(rig)
+    assert await _day_is_over(rig), "this library is too small for this scene"
+    rig.clock.now = datetime.now(UTC)
+
+
+async def paused(rig: AppRig) -> None:
+    """By the user, in the middle of day 3."""
+    await running(rig)
+    await rig.post("/migration/pause")
+
+
+async def signed_out(rig: AppRig) -> None:
+    """In the middle of day 3, Google ends the access."""
+    await running(rig)
+    assert isinstance(rig.internet, SlowInternet)
+    rig.youtube.revoke_all_refresh_tokens()
+    rig.youtube.access_tokens.clear()
+    rig.internet.go_on.set()
+    await rig.until_state("paused")
+
+
+async def checking(rig: AppRig) -> None:
+    """All songs are handled. Spotify does not answer the final check, so it stays on."""
+    assert isinstance(rig.internet, SlowInternet)
+    await _started(rig, days_ago=30)
+    rig.internet.is_spotify_silent = True
+    await rig.post("/migration/start")
+    while await _day_is_over(rig):
+        await _next_day(rig)
+    rig.clock.now = max(rig.clock.now, datetime.now(UTC))
+
+
 SCENES: dict[str, Callable[[AppRig], Awaitable[None]]] = {
-    one.__name__: one for one in (choosing, testing, paused_test, test_check, ready)
+    one.__name__: one
+    for one in (
+        choosing,
+        testing,
+        paused_test,
+        test_check,
+        ready,
+        running,
+        waiting,
+        paused,
+        signed_out,
+        checking,
+    )
 }
 
 
@@ -171,7 +286,10 @@ async def open_scene(name: str, library: str, data_dir: Path) -> AsyncIterator[A
         LIBRARIES[library](rig)
         await rig.start()
         try:
-            await SCENES[name](rig)
+            # Each answer of the fakes takes 10 ms, which adds up over several days.
+            quick = SimpleNamespace(sleep=lambda _: asyncio.sleep(0))
+            with patch.object(fakes.base, "asyncio", quick):
+                await SCENES[name](rig)
             yield rig
         finally:
             await rig.stop()
@@ -213,6 +331,8 @@ async def main() -> None:
         async with open_scene(chosen.scene, chosen.library, Path(folder)) as rig:
             assert isinstance(rig.internet, SlowInternet)
             rig.internet.seconds_per_search = chosen.seconds
+            if chosen.scene == "running":
+                rig.internet.go_on.set()
             print(f"{chosen.scene}, {chosen.library}: {LOCAL}:{rig.settings.port}", flush=True)
             await _serve(rig)
 

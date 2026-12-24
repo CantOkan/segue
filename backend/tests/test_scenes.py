@@ -1,6 +1,7 @@
 """The scenes for the browser reach the state they are named after."""
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 from scenes import LIBRARIES, SCENES, open_scene
@@ -8,13 +9,39 @@ from scenes import LIBRARIES, SCENES, open_scene
 pytestmark = pytest.mark.anyio
 
 
-@pytest.mark.parametrize("name", SCENES)
+STATES = {"paused_test": "paused", "waiting": "running", "signed_out": "paused"}
+AFTER_THE_TEST = ("ready", "running", "waiting", "paused", "signed_out", "checking")
+
+
+@pytest.mark.parametrize("name", [name for name in SCENES if name != "waiting"])
 async def test_every_scene_is_in_its_state(name: str, tmp_path: Path) -> None:
-    async with open_scene(name, "small", tmp_path) as rig:
+    async with open_scene(name, "few", tmp_path) as rig:
         move = await rig.get("/migration")
-        assert move["state"] == {"paused_test": "paused"}.get(name, name)
+        assert move["state"] == STATES.get(name, name)
         assert move["account_name"] == "Jane Doe"
-        assert move["test_passed"] == (name == "ready")
+        assert move["test_passed"] == (name in AFTER_THE_TEST)
+        assert (move["pause_reason"] == "signed_out") == (name in ("paused_test", "signed_out"))
+
+
+def _what_boards_hold(shelf: dict[str, Any]) -> list[tuple[str, set[str]]]:
+    return [
+        (board["kind"], {song["status"] for song in board["songs"]}) for board in shelf["boards"]
+    ]
+
+
+async def test_the_move_is_in_the_middle_of_the_third_day(tmp_path: Path) -> None:
+    async with open_scene("running", "typical", tmp_path) as rig:
+        boards = _what_boards_hold(await rig.get("/migration/shelf"))
+        assert [kind for kind, _ in boards[:4]] == ["past", "past", "today", "planned"]
+        assert boards[2][1] == {"moved", "review", "failed", "waiting"}
+
+
+async def test_the_songs_of_the_third_day_are_done(tmp_path: Path) -> None:
+    async with open_scene("waiting", "typical", tmp_path) as rig:
+        assert (await rig.get("/migration"))["waiting_for"] == "tomorrow"
+        boards = _what_boards_hold(await rig.get("/migration/shelf"))
+        assert [kind for kind, _ in boards[:4]] == ["past", "past", "today", "planned"]
+        assert "waiting" not in boards[2][1]
 
 
 @pytest.mark.parametrize("library", LIBRARIES)

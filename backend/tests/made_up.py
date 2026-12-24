@@ -42,6 +42,17 @@ _LONG_NAMES = (
     "everything i listened to while pretending to study for my finals (do not judge)",
 )
 
+# Title, artist and seconds. In long libraries they are somewhere on the third day of the move.
+_OTHER_SCRIPTS = (
+    ("夜のドライブ", "森はな", 251),
+    ("أغنية المطر", "ليلى حداد", 318),
+    ("Το τραγούδι της βροχής", "Νίκος Παπαδάκης", 204),
+    ("雨の駅 (Extended Club Mix)", "森はな", 402),
+    ("Gözlerinin rengi", "Selin Aydın", 187),
+    ("A title that is a good deal longer than the spine of any record on this shelf", "Marlow", 23),
+)
+_THIRD_DAY = 215
+
 type Tune = dict[str, Any]
 
 
@@ -61,6 +72,13 @@ def tunes(count: int) -> list[Tune]:
     ]
 
 
+def _in_other_scripts() -> list[Tune]:
+    return [
+        song(f"script-{number}", title, (artist,), duration_ms=seconds * 1000)
+        for number, (title, artist, seconds) in enumerate(_OTHER_SCRIPTS)
+    ]
+
+
 def _on_youtube(rig: AppRig, tune: Tune) -> None:
     title, artist = tune["name"], tune["artists"][0]["name"]
     minutes, seconds = divmod(tune["duration_ms"] // 1000, 60)
@@ -76,10 +94,12 @@ def _on_youtube(rig: AppRig, tune: Tune) -> None:
 
 
 def _likes(rig: AppRig, all_tunes: Sequence[Tune]) -> None:
+    dice = random.Random(46)
     for number, tune in enumerate(all_tunes):
         rig.spotify.add_like(tune)
-        if number != 2:  # the third song goes to review
-            _on_youtube(rig, tune)
+        if number == 2 or (number > 20 and dice.random() < 0.025):
+            continue  # it goes to review
+        _on_youtube(rig, tune)
 
 
 def _playlists(rig: AppRig, names: Sequence[str], all_tunes: Sequence[Tune]) -> None:
@@ -112,6 +132,8 @@ def _by_hand(rig: AppRig) -> None:
 def typical(rig: AppRig) -> None:
     """1,000 likes and 12 playlists. One of them is on YouTube already, one is empty."""
     all_tunes = tunes(1_060)
+    for number, tune in enumerate(_in_other_scripts()):
+        all_tunes[_THIRD_DAY + 7 * number] = tune
     _likes(rig, all_tunes[:1_000])
     for tune in all_tunes[1_000:]:
         _on_youtube(rig, tune)
@@ -146,11 +168,18 @@ def many(rig: AppRig) -> None:
         rig.youtube.add_playlist(name)
 
 
+def few(rig: AppRig) -> None:
+    """Six songs: one more than a test."""
+    for tune in _in_other_scripts():
+        rig.spotify.add_like(tune)
+        _on_youtube(rig, tune)
+
+
 def small(rig: AppRig) -> None:
     """Less than one test."""
     _likes(rig, tunes(4))
 
 
 LIBRARIES: dict[str, Callable[[AppRig], None]] = {
-    one.__name__: one for one in (typical, likes, many, small)
+    one.__name__: one for one in (typical, likes, many, few, small)
 }
