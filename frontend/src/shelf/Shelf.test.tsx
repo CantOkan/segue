@@ -673,6 +673,37 @@ describe("pausing", () => {
     );
     expect(screen.queryByRole("button", { name: "Resume" })).not.toBeInTheDocument();
   });
+
+  test("a paused page that stays open asks for the new days when YouTube’s day begins", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-24T07:58Z"), shouldAdvanceTime: true });
+    const today = { ...limits, next_reset: "2026-12-24T08:05:00Z" };
+    const { asked, routes } = server({ "GET /limits": today }, { state: "paused" });
+    open("/");
+    await boards();
+    const reads = () =>
+      ["GET /migration/shelf", "GET /limits"].map(
+        (route) => asked.filter((one) => one.route === route).length,
+      );
+    const before = reads();
+    const wait = (minutes: number) => act(() => vi.advanceTimersByTimeAsync(minutes * 60_000));
+
+    await wait(6);
+    expect(reads()).toEqual(before);
+
+    const shelf = aShelfOnDayTwo();
+    routes["GET /limits"] = limits;
+    routes["GET /migration/shelf"] = {
+      ...shelf,
+      boards: shelf.boards.map((one, day) => ({
+        ...one,
+        kind: day < 2 ? "past" : day === 2 ? "today" : "planned",
+      })),
+    };
+    await wait(2);
+    expect(await board(/^Today, 84 waiting$/)).toBeInTheDocument();
+    await wait(10);
+    expect(reads()).toEqual(before.map((count) => count + 1));
+  });
 });
 
 test("news that come by themselves are read out, the state at the start is not", async () => {

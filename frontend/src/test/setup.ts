@@ -11,6 +11,12 @@ class NoResizes {
 }
 
 beforeEach(() => {
+  // Always the day before Christmas 2026, 15:00 in Istanbul: the days in `fakeApi.ts` are around it.
+  vi.useFakeTimers({
+    now: new Date("2026-12-24T12:00Z"),
+    toFake: ["Date"],
+    shouldAdvanceTime: true,
+  });
   FakeEventSource.opened = [];
   vi.stubGlobal("EventSource", FakeEventSource);
   vi.stubGlobal("ResizeObserver", NoResizes);
@@ -19,6 +25,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });

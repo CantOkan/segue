@@ -9,6 +9,7 @@ data/
 .venv/
 node_modules/
 dist/
+*.tsbuildinfo
 test-results/
 playwright-report/
 __pycache__/

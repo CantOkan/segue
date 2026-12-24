@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { type Move, api } from "../api/client";
 import { queries } from "../api/queries";
+import { useNextReset } from "../api/useNextReset";
 import { keepPremium, openOnceADay, whyLimit } from "../copy/limits";
 import { BoardList } from "../shelf/BoardList";
 import { Shelf } from "../shelf/Shelf";
@@ -27,6 +28,7 @@ export function Home({ move }: { move: Move }) {
   const { problem, run } = useAction();
   const [view, setView] = useView();
   const today = useToday();
+  useNextReset();
   /** What the server said to the last click. */
   const [answer, setAnswer] = useState<Move>();
 

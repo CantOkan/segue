@@ -290,15 +290,31 @@
 }
 
 /* A move that is long enough for low boards. On a screen that is 800 px high, today's board is still
-   on it on the tenth day: there is less air above, and the logo stands beside the heading, where
-   nothing that is read ever lies over it. */
+   on it on the tenth day: there is less air above, and the logo stands beside the heading. There it
+   takes no room, whatever is under the heading, and nothing that is read ever lies over it. */
 @media (min-width: 901px) {
   .page:has(.board.low) header {
     margin-bottom: 32px;
   }
 
+  main:has(.board.low) {
+    position: relative;
+  }
+
   .source:has(+ .shelf .low) {
-    margin: -95px 0 67px;
+    display: block;
+    position: absolute;
+    top: 6px;
+    right: 0;
+    width: 190px; /* the column beside the shelf */
+  }
+
+  .source:has(+ .shelf .low) img {
+    margin: 0;
+  }
+
+  .shelf:has(.low) {
+    margin-top: 22px;
   }
 
   .shelf:has(.low) .usual {
@@ -322,8 +338,9 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  /* Both at once, so that the open spine never leaves the pointer. */
-  .spines:is(:hover, :focus-within) .spine {
+  /* Both at once, so that the open spine never leaves the pointer. A low board has spines of a few
+     pixels, and there it would leave it. */
+  .board:not(.low) .spines:is(:hover, :focus-within) .spine {
     transition:
       flex-basis 120ms,
       min-width 120ms;
