@@ -14,6 +14,8 @@ const LONGEST = 600;
 const FEWEST_SONGS = 40;
 /** So many planned boards are drawn. The days after them are one line. */
 export const PLANNED_SHOWN = 14;
+/** So many low boards are drawn. The days before them are behind a button. */
+const LOW_SHOWN = 10;
 
 function lengthOf(song: Lasting): number {
   return song.duration_s > 0 ? Math.min(song.duration_s, LONGEST) : USUAL_LENGTH;
@@ -63,9 +65,10 @@ export function nearestTo(middle: number, songs: Lasting[]): number {
   return found === -1 ? songs.length - 1 : found;
 }
 
-/** The days whose boards are drawn, and those after them. */
-export function onShelf(days: Day[]): { shown: Day[]; rest: Day[] } {
+/** The days whose boards are drawn, and those before and after them. */
+export function onShelf(days: Day[]): { before: Day[]; shown: Day[]; after: Day[] } {
+  const low = days.filter(({ size }) => size === "low").length;
   const begun = days.filter(({ board }) => board.kind !== "planned").length;
-  const end = begun + PLANNED_SHOWN;
-  return { shown: days.slice(0, end), rest: days.slice(end) };
+  const [start, end] = [Math.max(0, low - LOW_SHOWN), begun + PLANNED_SHOWN];
+  return { before: days.slice(0, start), shown: days.slice(start, end), after: days.slice(end) };
 }

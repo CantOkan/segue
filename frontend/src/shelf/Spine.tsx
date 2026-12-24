@@ -12,14 +12,22 @@ interface Props {
 }
 
 interface SpineProps extends Props {
-  /** It is wide enough to show its title. */
+  /** It is wide enough to show its title, if it is high enough too. */
   isOpen: boolean;
+  /** Whether it is. */
+  hasTitle: boolean;
   /** The one of its board that the Tab key leads to. */
   isStop: boolean;
 }
 
 /** One song on a board that is a list box: `Board` handles the pointer and the keys. */
-export const Spine = memo(function Spine({ song, isOpen, isStop, ...drawing }: SpineProps) {
+export const Spine = memo(function Spine({
+  song,
+  isOpen,
+  hasTitle,
+  isStop,
+  ...drawing
+}: SpineProps) {
   const { className, style } = useDrawing({ song, ...drawing });
   return (
     <div
@@ -31,7 +39,9 @@ export const Spine = memo(function Spine({ song, isOpen, isStop, ...drawing }: S
       className={isOpen ? `${className} open` : className}
       style={style}
     >
-      {isOpen && <bdi className={isUpright(song.title) ? "upright" : undefined}>{song.title}</bdi>}
+      {isOpen && hasTitle && (
+        <bdi className={isUpright(song.title) ? "upright" : undefined}>{song.title}</bdi>
+      )}
     </div>
   );
 });

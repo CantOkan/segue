@@ -8,14 +8,14 @@ import { type Day, daysOf } from "./days";
 const DAY = 86_400_000;
 const RESET = Date.parse("2026-12-24T08:05Z"); // midnight in California, all year round
 
-/** What the server sends at this moment: two past days, the current one and two to come. */
-function boardsAt(now: number, waitingToday: number): Board[] {
+/** What the server sends at this moment: the past days, the current one and two to come. */
+function boardsAt(now: number, waitingToday: number, pastDays = 2): Board[] {
   const current = RESET + Math.floor((now - RESET) / DAY) * DAY;
   const [songs] = aShelf([
     "moved",
     ...Array.from({ length: waitingToday }, () => "waiting" as const),
   ]).boards;
-  return [-2, -1, 0, 1, 2].map((day) => ({
+  return Array.from({ length: pastDays + 3 }, (_, index) => index - pastDays).map((day) => ({
     starts_at: new Date(current + day * DAY).toISOString(),
     kind: day < 0 ? "past" : day === 0 ? "today" : "planned",
     songs: songs?.songs ?? [],
@@ -141,8 +141,31 @@ test("no board is today’s when the last one was yesterday", () => {
   const boards = boardsAt(Date.now(), 0).slice(0, 3);
   const days = daysOf(boards, null, dayNumber(new Date()));
   expect(days.map((day) => [day.name, day.size])).toEqual([
-    ["date", "usual"],
+    ["date", "low"],
     ["date", "usual"],
     ["date", "usual"],
   ]);
+});
+
+describe("past boards older than the last two are low", () => {
+  const sizes = (moment: string, waitingFor: "tomorrow" | null, waitingToday: number) => {
+    vi.stubEnv("TZ", "Europe/Istanbul");
+    vi.setSystemTime(new Date(moment));
+    const boards = boardsAt(Date.now(), waitingToday, 5);
+    return daysOf(boards, waitingFor, dayNumber(new Date())).map((day) => day.size);
+  };
+
+  test("while the songs of a day move", () => {
+    expect(sizes("2026-12-24T20:00", null, 3)).toEqual([
+      ...["low", "low", "low", "usual", "usual"],
+      ...["tall", "usual", "usual"],
+    ]);
+  });
+
+  test("the morning after, yesterday’s board is one of the last two", () => {
+    expect(sizes("2026-12-25T08:30", "tomorrow", 0)).toEqual([
+      ...["low", "low", "low", "low", "usual", "usual"],
+      ...["tall", "usual"],
+    ]);
+  });
 });

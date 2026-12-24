@@ -116,6 +116,7 @@ export const Board = memo(function Board({ board, name, size, scale, arrivals, o
             scale={scale}
             arrivals={arrivals}
             isOpen={song === open}
+            hasTitle={size !== "low"}
             isStop={song === stop}
           />
         ))}

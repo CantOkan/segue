@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { aShelf } from "../test/fakeApi";
-import { boardCounts, daysAfter, spineLabel, stateName } from "./shelf";
+import { boardCounts, daysAfter, earlierDays, spineLabel, stateName } from "./shelf";
 
 const songsOf = (...statuses: Parameters<typeof aShelf>[0]) =>
   aShelf(statuses).boards[0]?.songs ?? [];
@@ -25,6 +25,12 @@ test("a spine is read out with its title, artist and state", () => {
 
 test("a state on its own begins with a capital letter", () => {
   expect(stateName("review")).toBe("To review");
+});
+
+test("the button for days that are long past", () => {
+  expect(earlierDays(23, false)).toBe("Show 23 earlier days");
+  expect(earlierDays(23, true)).toBe("Hide 23 earlier days");
+  expect(earlierDays(1, false)).toBe("Show 1 earlier day");
 });
 
 test("the days that are not drawn", () => {

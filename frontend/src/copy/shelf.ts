@@ -39,6 +39,11 @@ export function stateName(status: Status): string {
   return WORDS[status].charAt(0).toUpperCase() + WORDS[status].slice(1);
 }
 
+/** For the past days that are not drawn at first. */
+export function earlierDays(days: number, areShown: boolean): string {
+  return `${areShown ? "Hide" : "Show"} ${count(days, "earlier day")}`;
+}
+
 /** Stands for the planned days that are not drawn. */
 export function daysAfter(days: number, last: Date): string {
   const until = days === 1 ? "" : "until ";

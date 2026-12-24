@@ -75,20 +75,34 @@ describe("which boards are drawn", () => {
     );
 
   test("today and 14 planned ones, and the rest is counted", () => {
-    const { shown, rest } = onShelf(long(PLANNED_SHOWN + 21));
+    const { shown, after } = onShelf(long(PLANNED_SHOWN + 21));
     expect(shown).toHaveLength(1 + 14);
-    expect(rest).toHaveLength(21);
+    expect(after).toHaveLength(21);
   });
 
   test("all of them, if there are no more than that", () => {
-    expect(onShelf(long(14)).rest).toEqual([]);
+    expect(onShelf(long(14)).after).toEqual([]);
   });
 
-  test("past boards are never left out", () => {
-    const past = long(30).map((day) => ({
-      ...day,
-      board: { ...day.board, kind: "past" as const },
-    }));
-    expect(onShelf([...past, ...long(20)]).shown).toHaveLength(31 + 15);
+  describe("of the past ones", () => {
+    const past = (count: number, size: Day["size"]) =>
+      long(count - 1).map((day) => ({
+        ...day,
+        size,
+        board: { ...day.board, kind: "past" as const },
+      }));
+    const withLow = (count: number) => [...past(count, "low"), ...past(2, "usual"), ...long(20)];
+
+    test("10 low ones, and all that are not low", () => {
+      const days = withLow(33);
+      const { before, shown } = onShelf(days);
+      expect(before).toEqual(days.slice(0, 23));
+      expect(shown).toHaveLength(10 + 2 + 15);
+    });
+
+    test("all, if there are no more than that", () => {
+      expect(onShelf(withLow(10))).toMatchObject({ before: [] });
+      expect(onShelf(withLow(10)).shown).toHaveLength(10 + 2 + 15);
+    });
   });
 });

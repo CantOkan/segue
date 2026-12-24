@@ -24,17 +24,36 @@
 
 .board {
   --height: 54px;
+  --plank: 4px;
+  /* How far the songs that wait for the user stand out, and the notch of those that failed */
+  --raise: 15px;
+  --notch: 9px;
   align-items: end;
   margin: 8px -8px 0;
   padding: 22px 8px 4px;
   content-visibility: auto;
-  contain-intrinsic-block-size: auto 84px;
+  contain-intrinsic-block-size: auto 58px; /* without the padding */
 }
 
 .board.tall {
   --height: 112px;
   margin-top: 20px;
-  contain-intrinsic-block-size: auto 142px;
+  contain-intrinsic-block-size: auto 116px;
+}
+
+.board.planned {
+  --plank: 2px;
+}
+
+/* Days that are long past: the same boards, seen from further away */
+.board.low {
+  --height: 20px;
+  --plank: 2px;
+  --raise: 5px;
+  --notch: 5px;
+  margin-top: -5px; /* the boxes may overlap, what is drawn does not */
+  padding-top: 11px;
+  contain-intrinsic-block-size: auto 22px;
 }
 
 /* The day and its last count stand on one line. */
@@ -53,6 +72,11 @@
   font-weight: 760;
 }
 
+.shelf .low h2 {
+  margin-bottom: 0;
+  font-size: 16px;
+}
+
 .shelf .tall .from {
   font-size: 19px;
   font-weight: 600;
@@ -66,13 +90,8 @@
 .spines {
   display: flex;
   align-items: flex-end;
-  height: calc(var(--height) + 4px);
-  border-bottom: 4px solid var(--ink);
-}
-
-.planned .spines {
-  height: calc(var(--height) + 2px);
-  border-bottom-width: 2px;
+  height: calc(var(--height) + var(--plank));
+  border-bottom: var(--plank) solid var(--ink);
 }
 
 /* The spines. What is seen of one is its ::before, so that it can stand higher than its place. */
@@ -121,7 +140,7 @@
 }
 
 .spine:is(.review, .failed)::before {
-  transform: translateY(-15px);
+  transform: translateY(calc(-1 * var(--raise)));
 }
 
 .spine.review::before {
@@ -131,7 +150,7 @@
 
 .spine.failed::before {
   background: var(--plum);
-  clip-path: polygon(0 0, 50% 9px, 100% 0, 100% 100%, 0 100%);
+  clip-path: polygon(0 0, 50% var(--notch), 100% 0, 100% 100%, 0 100%);
 }
 
 /* The open one */
@@ -188,7 +207,7 @@
 }
 
 .spine:is(.review, .failed):focus-visible::after {
-  transform: translateY(-15px);
+  transform: translateY(calc(-1 * var(--raise)));
 }
 
 /* Beside a board: its counts, or the song of the open spine. That never changes the height. */
@@ -229,8 +248,66 @@
   -webkit-line-clamp: 2;
 }
 
+/* A low board has room for one line of counts. */
+
+.low .counts span {
+  display: inline;
+}
+
+.low .counts span + span::before {
+  content: ", ";
+}
+
+@media (min-width: 901px) {
+  .low .beside {
+    margin-bottom: 0;
+    font: 400 16px/1 var(--condensed);
+  }
+
+  /* A song needs up to four. It lies over the counts of the two boards above, and is
+     always so high that it hides all of them. */
+  .low .reading {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    min-height: 84px;
+    background: var(--background);
+    font: 400 16px/1.32 var(--text);
+  }
+
+  .low:has(.open) {
+    content-visibility: visible;
+  }
+}
+
+/* Next to the boards, not under their days */
+.days-before {
+  margin: 0 0 8px 128px;
+}
+
 .days-after {
   margin: 30px 0 0 128px;
+}
+
+/* A move that is long enough for low boards. On a screen that is 800 px high, today's board is still
+   on it on the tenth day: there is less air above, and the logo stands beside the heading, where
+   nothing that is read ever lies over it. */
+@media (min-width: 901px) {
+  .page:has(.board.low) header {
+    margin-bottom: 32px;
+  }
+
+  .source:has(+ .shelf .low) {
+    margin: -95px 0 67px;
+  }
+
+  .shelf:has(.low) .usual {
+    margin-top: 2px;
+  }
+
+  .shelf:has(.low) .tall {
+    margin-top: 4px;
+  }
 }
 
 .under-shelf {
@@ -334,8 +411,9 @@
 
   .board,
   .board.tall {
+    --above: 10px; /* between the day and the spines */
     grid-template: auto auto / auto minmax(0, 1fr);
-    gap: 10px 14px;
+    gap: var(--above) 14px;
     align-items: baseline;
     margin: 20px -8px 0;
     padding: 4px 8px;
@@ -343,12 +421,12 @@
   }
 
   .board.tall {
-    contain-intrinsic-block-size: auto 168px;
+    contain-intrinsic-block-size: auto 166px;
   }
 
   /* Room for raised spines, and for the focus around them */
   .board:has(.spine:is(.review, .failed)) {
-    row-gap: 24px;
+    --above: 24px;
   }
 
   .shelf .board h2 {
@@ -391,6 +469,24 @@
     flex: none;
   }
 
+  .board.low {
+    --above: 8px;
+    margin-top: 10px;
+    contain-intrinsic-block-size: auto 56px;
+  }
+
+  .board.low:has(.spine:is(.review, .failed)) {
+    --above: 13px;
+  }
+
+  .shelf > .low:first-child {
+    margin-top: 20px;
+  }
+
+  .days-before {
+    margin: 12px 0 0;
+  }
+
   .days-after {
     margin: 30px 0 0;
   }
@@ -402,11 +498,15 @@
     display: block;
   }
 
+  .board.low {
+    --height: 16px;
+  }
+
   .shelf h2 button {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     align-items: baseline;
-    gap: 10px 14px;
+    gap: var(--above) 14px;
     width: 100%;
     padding: 0;
     border: 0;
@@ -415,10 +515,6 @@
     font: inherit;
     text-align: left;
     cursor: pointer;
-  }
-
-  .board:has(.spine:is(.review, .failed)) h2 button {
-    row-gap: 24px;
   }
 
   /* Like a link, because there is more behind it */

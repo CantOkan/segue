@@ -150,6 +150,67 @@ describe("the boards", () => {
   });
 });
 
+describe("late in a long move", () => {
+  /** 35 past days, today, and one to come. Each has two songs. */
+  function late(): Shelf {
+    const shelf = aShelf(...Array.from({ length: 37 }, () => some(2, "moved")));
+    const today = Date.parse("2026-12-23T08:05Z");
+    return {
+      ...shelf,
+      boards: shelf.boards.map((one, day) => ({
+        ...one,
+        kind: day < 35 ? "past" : day === 35 ? "today" : "planned",
+        starts_at: new Date(today + (day - 35) * 86_400_000).toISOString(),
+      })),
+    };
+  }
+  const days = () => screen.getAllByRole("heading", { level: 2 }).map((one) => one.textContent);
+
+  test.each(["wide", "phone"] as const)(
+    "the oldest days are behind a button that keeps the focus: %s",
+    async (window) => {
+      setWindow(window);
+      server({ "GET /migration/shelf": late() });
+      const { user } = open("/");
+      const button = await screen.findByRole("button", { name: "Show 23 earlier days" });
+      expect(days()).toHaveLength(10 + 2 + 2);
+      expect(days()[0]).toMatch(/^Fri 11 Dec/);
+      await user.click(button);
+      expect(days()).toHaveLength(37);
+      expect(days()[0]).toMatch(/^Wed 18 Nov/);
+      expect(button).toHaveFocus();
+      expect(button).toHaveTextContent("Hide 23 earlier days");
+      await user.click(button);
+      expect(days()).toHaveLength(14);
+      expect(button).toHaveFocus();
+    },
+  );
+
+  test("the keys only lead to boards that are shown", async () => {
+    server({ "GET /migration/shelf": late() });
+    const { user } = open("/");
+    const [oldest, next] = await boards();
+    if (!oldest || !next) throw new Error("There are 14 boards");
+    act(() => {
+      within(next).getAllByRole("option")[0]?.focus();
+    });
+    await user.keyboard("{ArrowUp}{ArrowUp}");
+    expect(within(oldest).getAllByRole("option")[0]).toHaveFocus();
+  });
+
+  test("a low board shows the title beside it, and not on the spine", async () => {
+    server({ "GET /migration/shelf": late() });
+    const { user } = open("/");
+    const [low] = await boards();
+    const [one] = within(low ?? document.body).getAllByRole("option");
+    if (!one) throw new Error("There are 2 songs");
+    await user.hover(one);
+    expect(one).toBeEmptyDOMElement();
+    expect(one).toHaveClass("open");
+    expect(screen.getByText(/^Tune \d+$/)).toBeVisible();
+  });
+});
+
 describe("with the keyboard", () => {
   test("each board is one tab stop and arrow keys move between spines", async () => {
     server();

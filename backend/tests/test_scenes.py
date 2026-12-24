@@ -9,8 +9,13 @@ from scenes import LIBRARIES, SCENES, open_scene
 pytestmark = pytest.mark.anyio
 
 
-STATES = {"paused_test": "paused", "waiting": "running", "signed_out": "paused"}
-AFTER_THE_TEST = ("ready", "running", "waiting", "paused", "signed_out", "checking")
+STATES = {
+    "paused_test": "paused",
+    "tenth_day": "running",
+    "waiting": "running",
+    "signed_out": "paused",
+}
+AFTER_THE_TEST = ("ready", "running", "tenth_day", "waiting", "paused", "signed_out", "checking")
 
 
 @pytest.mark.parametrize("name", [name for name in SCENES if name != "waiting"])

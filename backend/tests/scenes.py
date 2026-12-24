@@ -158,16 +158,18 @@ async def ready(rig: AppRig) -> None:
     await rig.post("/migration/test/answer", {"appeared": True})
 
 
-async def _started(rig: AppRig, days_ago: int) -> None:
-    """The move began on an earlier day, if it is long enough for that."""
+async def _started(rig: AppRig, days_ago: int) -> int:
+    """The move began on an earlier day, if it is long enough for that. Returns how
+    many days ago that was."""
     assert isinstance(rig.internet, SlowInternet)
     videos = sorted(rig.youtube.videos)
     rig.internet.without_likes = set(random.Random(1).sample(videos, len(videos) // 90))
-    days = (await _all_chosen(rig))["days"]
-    rig.clock.now = datetime.now(UTC) - timedelta(days=min(days_ago, days - 1))
+    days_ago = min(days_ago, (await _all_chosen(rig))["days"] - 1)
+    rig.clock.now = datetime.now(UTC) - timedelta(days=days_ago)
     await rig.post("/migration/test")
     await rig.until_state("test_check")
     await rig.post("/migration/test/answer", {"appeared": True})
+    return days_ago
 
 
 async def _day_is_over(rig: AppRig) -> bool:
@@ -187,23 +189,30 @@ async def _next_day(rig: AppRig) -> None:
     await until(lambda: rig.app.state.runner.waiting_for is None)
 
 
-async def running(rig: AppRig) -> None:
-    """In the middle of day 3, or of the only day. In the browser it goes on from there."""
+async def _in_the_middle_of_day(rig: AppRig, day: int) -> None:
+    """Or of the last day, if there are not so many. In the browser it goes on from there."""
     assert isinstance(rig.internet, SlowInternet)
-    await _started(rig, days_ago=2)
-    is_long = rig.clock.now < datetime.now(UTC) - timedelta(days=1)
-    if not is_long:
+    past_days = await _started(rig, days_ago=day - 1)
+    if past_days == 0:
         rig.internet.searches_until_stop = 0
     await rig.post("/migration/start")
-    if is_long:
+    for left in reversed(range(past_days)):
         await _day_is_over(rig)
-        await _next_day(rig)
-        await _day_is_over(rig)
-        rig.internet.searches_until_stop = 45
+        if left == 0:
+            rig.internet.searches_until_stop = 45
         await _next_day(rig)
     await until(lambda: rig.internet.searches_until_stop == 0, seconds=60)
     await asyncio.sleep(0.1)  # what that search has found is saved
     rig.clock.now = datetime.now(UTC)
+
+
+async def running(rig: AppRig) -> None:
+    await _in_the_middle_of_day(rig, 3)
+
+
+async def tenth_day(rig: AppRig) -> None:
+    """With enough past days for low boards."""
+    await _in_the_middle_of_day(rig, 10)
 
 
 async def waiting(rig: AppRig) -> None:
@@ -253,6 +262,7 @@ SCENES: dict[str, Callable[[AppRig], Awaitable[None]]] = {
         test_check,
         ready,
         running,
+        tenth_day,
         waiting,
         paused,
         signed_out,
@@ -331,7 +341,7 @@ async def main() -> None:
         async with open_scene(chosen.scene, chosen.library, Path(folder)) as rig:
             assert isinstance(rig.internet, SlowInternet)
             rig.internet.seconds_per_search = chosen.seconds
-            if chosen.scene == "running":
+            if chosen.scene in ("running", "tenth_day"):
                 rig.internet.go_on.set()
             print(f"{chosen.scene}, {chosen.library}: {LOCAL}:{rig.settings.port}", flush=True)
             await _serve(rig)
