@@ -77,10 +77,7 @@ function heading(
   }
   const ended = SERVICES.filter((one) => find(connections, one)?.status === "expired");
   if (ended.length > 0) {
-    return {
-      title: `Sign in to ${list(ended.map((one) => SERVICE_NAMES[one]))} again`,
-      lead: "Segue’s access has ended.",
-    };
+    return { title: `Access to ${list(ended.map((one) => SERVICE_NAMES[one]))} has ended` };
   }
   if (second === undefined) {
     return {

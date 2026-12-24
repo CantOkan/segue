@@ -222,7 +222,8 @@ describe("after a sign-in", () => {
     open("/setup");
     const section = await part("Google");
     expect(within(section).getByRole("button", { name: "Connect Google" })).toBeVisible();
-    expect(title()).toBe("Sign in to Google again");
+    expect(section).toHaveTextContent("Sign in to Google again to continue.");
+    expect(title()).toBe("Access to Google has ended");
     expect(screen.queryByRole("button", { name: /library/ })).not.toBeInTheDocument();
   });
 
@@ -230,7 +231,7 @@ describe("after a sign-in", () => {
     server({ "GET /connections": [{ ...spotify, status: "expired" }] });
     open("/setup");
     const fresh = await part("Google");
-    expect(title()).toBe("Sign in to Spotify again");
+    expect(title()).toBe("Access to Spotify has ended");
     expect(fresh).toHaveTextContent(YOUTUBE_ADDRESS);
   });
 
@@ -238,7 +239,7 @@ describe("after a sign-in", () => {
     server({ "GET /connections": [expired, { ...spotify, status: "expired" }] });
     open("/setup");
     await part("Google");
-    expect(title()).toBe("Sign in to Spotify and Google again");
+    expect(title()).toBe("Access to Spotify and Google has ended");
   });
 
   test("the page says what went wrong when it cannot ask the server", async () => {

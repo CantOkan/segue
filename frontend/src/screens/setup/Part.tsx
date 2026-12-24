@@ -35,7 +35,9 @@ export function Part({ service, connection }: { service: Service; connection?: C
   return (
     <section className="part" aria-labelledby={id}>
       <h2 id={id}>{name}</h2>
-      <ConnectForm service={service} isAgain={connection !== undefined} />
+      <ConnectForm service={service} isAgain={connection !== undefined}>
+        Sign in to {name} again to continue.
+      </ConnectForm>
     </section>
   );
 }

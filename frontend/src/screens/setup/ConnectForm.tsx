@@ -1,4 +1,4 @@
-import { type SubmitEvent, useRef, useState } from "react";
+import { type ReactNode, type SubmitEvent, useRef, useState } from "react";
 import { type Service, api } from "../../api/client";
 import { leaveFor } from "../../leave";
 import { Button } from "../../ui/Button";
@@ -12,10 +12,12 @@ interface Props {
   service: Service;
   /** They have made their app before, so only the keys are asked for. */
   isAgain: boolean;
+  /** Why they have to do it again. */
+  children?: ReactNode;
 }
 
 /** Everything typed here stays in this component: no storage, and no cache of TanStack Query. */
-export function ConnectForm({ service, isAgain }: Props) {
+export function ConnectForm({ service, isAgain, children }: Props) {
   const [clientId, setClientId] = useState("");
   const [secret, setSecret] = useState("");
   const [isShown, setIsShown] = useState(false);
@@ -124,7 +126,8 @@ export function ConnectForm({ service, isAgain }: Props) {
       ) : (
         <>
           <p>
-            Paste the {isGoogle ? "client ID and secret" : "client ID"} of the app you made before.
+            {children} Paste the {isGoogle ? "client ID and secret" : "client ID"} of the app you
+            made before.
           </p>
           {fields}
           <div className="actions">
