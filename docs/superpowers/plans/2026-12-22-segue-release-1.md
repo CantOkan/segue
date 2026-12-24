@@ -16,7 +16,7 @@
 - These numbers live only in `targets/youtube.py`. The frontend gets them from `/api/limits`.
 - Official YouTube Data API only. No `ytmusicapi`, no scraping, no second Google project.
 - Score weights: title 0.45, artist 0.35, duration 0.20. Accept at 0.80 or higher on a Topic channel or the artist's own channel, and at 0.90 or higher on any other channel.
-- Each song gets one artist-first search. A second, plain search follows only when nothing was accepted. Estimates assume a second search for every 20th song.
+- Each song gets one artist-first search. A second, plain search follows only when nothing was accepted. Estimates assume a second search for every 10th song.
 - The app is always opened at `http://127.0.0.1:8321`. Never use `localhost` in a redirect address.
 - Redirect addresses: `http://127.0.0.1:8321/api/connect/spotify/callback` and `http://127.0.0.1:8321/api/connect/youtube/callback`.
 - Scopes: Google `https://www.googleapis.com/auth/youtube`; Spotify `user-library-read playlist-read-private playlist-read-collaborative user-follow-read`.
@@ -635,7 +635,7 @@ def test_append_list_has_no_playlist_write(): ...
 
 - [ ] **Step 2: Run.** Expected: FAIL.
 - [ ] **Step 3: Implement.** `estimate` repeats this for each day until every song is finished:
-  1. Take songs in order. A song without a match needs one search, and every 20th such song (`SECOND_SEARCH_EVERY = 20`, from the trial) needs two. If searches run out before the song has all it needs, the day ends, and the rest is spent on the next day.
+  1. Take songs in order. A song without a match needs one search, and every 20th such song (`SECOND_SEARCH_EVERY = 20`; Task 12b corrects this to 10) needs two. If searches run out before the song has all it needs, the day ends, and the rest is spent on the next day.
   2. Use up writes for that song. If some remain when writes run out, the day's writing ends. A song joins the board of the day its last write is made.
   3. Spend leftover searches on the next songs without a match.
   4. Reset both allowances.
