@@ -298,6 +298,10 @@ Rules for the shelf:
 - Past boards show the songs handled that day. Future boards show the plan.
 - When songs are in many playlists, the daily write limit is reached first and boards hold fewer than 100. The text under the shelf then names that limit instead.
 - A song that was liked but failed in one playlist sticks up as failed, and its reason names the playlist. Retry sends only the missing part.
+- A spine is as wide as its song is long, on one scale for all boards. The last board is therefore visibly part-filled, like a real shelf.
+- Moved spines come in three close shades of Petrol, chosen by artist, so songs by one artist stand together. The shade carries no state.
+- Today's board is twice as tall as the others. Boards that are only planned have a thinner plank.
+- Pointing at a spine shows its title on the spine, and title, artist and status in the column on the right, in place of the counts.
 
 ### Look
 
