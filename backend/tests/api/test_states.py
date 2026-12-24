@@ -176,6 +176,22 @@ async def test_a_second_test_sends_what_is_left(rig: AppRig) -> None:
     assert rig.sent_likes() == videos(titles)
 
 
+async def test_a_test_of_other_lists_sends_five_songs(rig: AppRig) -> None:
+    """The songs of the first test do not count for a list that was not in it."""
+    rig.playlist("Mix", tunes(5))
+    rig.likes(tunes(14))
+    await rig.ready_to_choose()
+    await rig.choose("Mix")
+    await rig.post("/migration/test")
+    await rig.until_state("test_check")
+    assert rig.on_youtube("Mix") == videos(tunes(5))
+    await rig.post("/migration/test/answer", {"appeared": False})
+    await rig.choose("likes")
+    await rig.post("/migration/test")
+    await rig.until_state("test_check")
+    assert rig.sent_likes() == videos(tunes(5))
+
+
 async def test_nothing_starts_without_a_song(rig: AppRig) -> None:
     rig.likes(tunes(6))
     rig.playlist("Empty", [])

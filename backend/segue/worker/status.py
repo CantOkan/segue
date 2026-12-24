@@ -63,10 +63,12 @@ def _from_writes(states: set[WriteState]) -> SongStatus:
 
 
 def begun_songs(session: Session) -> set[int]:
-    """The songs for which something was sent, or found to be there already."""
+    """The songs for which something was sent, or found to be there already, in the lists that are
+    moved."""
     begun = session.scalars(
         select(Write.track_id)
-        .where(or_(Write.state.in_(("done", "already_there")), Write.attempts > 0))
+        .join(SourceList, SourceList.id == Write.list_id)
+        .where(or_(Write.state.in_(("done", "already_there")), Write.attempts > 0), CHOSEN)
         .distinct()
     )
     return {track_id for track_id in begun if track_id is not None}  # None: a new playlist
