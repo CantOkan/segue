@@ -16,7 +16,8 @@ from segue.sources.base import Source
 from segue.targets.base import Target
 from segue.worker.context import ACTIVE_STATES, Context, PassEnded, StopReason
 from segue.worker.events import Events
-from segue.worker.finish import Report, final_check, is_waiting, refresh_old_matches
+from segue.worker.final_check import Report, final_check, is_waiting
+from segue.worker.old_data import refresh_old_matches
 from segue.worker.one_pass import Pass
 from segue.worker.recovery import recover
 from segue.worker.searching import Searcher

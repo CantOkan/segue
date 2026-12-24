@@ -22,12 +22,14 @@ from segue.config import Settings
 from segue.crypto import Vault
 from segue.db import open_database
 from segue.library import save_library
-from segue.models import Candidate, Match, Migration, SourceList, Track, Write
+from segue.models import ByHandItem, Candidate, Match, Migration, SourceList, Track, Write
 from segue.signin import SignIns
 from segue.sources.base import Library, ReadList, Source, SourceSong
 from segue.targets.base import Limits
 from segue.targets.youtube import YOUTUBE_LIMITS, YouTube
+from segue.worker.context import Context
 from segue.worker.events import Events
+from segue.worker.final_check import Report, final_check
 from segue.worker.runner import Runner
 from segue.worker.status import SongStatus, song_status
 
@@ -36,6 +38,7 @@ RATINGS = "/youtube/v3/videos/getRating"
 RATE = "/youtube/v3/videos/rate"
 PLAYLISTS = "/youtube/v3/playlists"
 ITEMS = "/youtube/v3/playlistItems"
+VIDEOS = "/youtube/v3/videos"
 
 ARTIST = "Paper Lanterns"  # invented
 PHRASE = '"Provided to YouTube by"'
@@ -388,3 +391,52 @@ async def running(rig: Rig) -> AsyncIterator[None]:
     task.cancel()
     with suppress(asyncio.CancelledError):
         await task
+
+
+def context(rig: Rig) -> Context:
+    return Context(rig.sessions, rig.youtube, rig.allowance, rig.clock, rig.sleep, rig.events)
+
+
+async def check(rig: Rig) -> Report | None:
+    return await final_check(context(rig), rig.source)
+
+
+async def moved(rig: Rig, *args: Any, **kwargs: Any) -> None:
+    """A library that was moved completely and is about to be checked."""
+    rig.library(*args, **kwargs)
+    assert await rig.runner.run_once() == "done"
+    rig.set_state("checking")
+
+
+async def to_the_end(rig: Rig, state: str = "running") -> list[str]:
+    """Let the loop run until the move is finished; returns the states it went through."""
+    listener = Listener(rig.events)
+    rig.set_state(state)
+    async with running(rig):
+        rig.runner.wake()
+        await until(lambda: rig.migration()[0] == "finished")
+    return [event["state"] for event in await listener.stop() if event["type"] == "state"]
+
+
+def playlist(rig: Rig, name: str) -> FakePlaylist:
+    (found,) = [p for p in rig.fake.playlists.values() if p.title == name]
+    return found
+
+
+def unselect(rig: Rig, name: str) -> None:
+    with rig.sessions.begin() as session:
+        session.execute(update(SourceList).where(SourceList.name == name).values(selected=False))
+
+
+def by_hand(rig: Rig) -> list[tuple[str, str, str, bool]]:
+    with rig.sessions() as session:
+        return [(i.kind, i.name, i.detail, i.done) for i in session.scalars(select(ByHandItem))]
+
+
+def ends(rig: Rig, title: str, kind: str) -> list[tuple[str, str | None]]:
+    return [(w.state, w.error_kind) for w in rig.writes(title, kind)]
+
+
+def asked_for(rig: Rig, path: str = VIDEOS) -> list[set[str]]:
+    """The videos of each request for details, or for ratings."""
+    return [set(r.query["id"].split(",")) for r in rig.fake.requests_to(path)]
