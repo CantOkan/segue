@@ -96,7 +96,7 @@ async def test_the_stream_begins_with_the_state_and_goes_on(rig: AppRig) -> None
     async with served(rig) as (_, _, client), client.stream("GET", EVENTS) as response:
         assert response.status_code == 200
         assert response.headers["content-type"].startswith("text/event-stream")
-        assert response.headers["cache-control"] == "no-cache"
+        assert response.headers["cache-control"] == "no-store"
         page = Page(response)
         assert await page.event() == {"type": "state", "state": "choosing", "reason": None}
         assert (await client.post("/api/migration/test")).status_code == 200

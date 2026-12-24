@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="SEGUE_", populate_by_name=True)
 
     data_dir: Path = Path("data")
+    # The built interface. In the source tree, `frontend` is next to `backend`.
+    interface_dir: Path = Path(__file__).parents[2] / "frontend" / "dist"
     port: int = 8321
     app_secret_key: str | None = Field(default=None, validation_alias="APP_SECRET_KEY")
     spotify_accounts_url: str = "https://accounts.spotify.com"

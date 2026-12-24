@@ -19,6 +19,7 @@ from segue.crypto import Vault
 from segue.db import open_database
 from segue.errors import NotPossible, NotThere, ServiceError, Unusable
 from segue.guard import Guard
+from segue.interface import AnswerHeaders, add_interface, crashed
 from segue.models import Migration
 from segue.move.existing import ExistingPlaylists
 from segue.move.forecast import Forecaster
@@ -100,8 +101,11 @@ def create_app(
     app.state.clean_ups = clean_ups
     app.state.forecaster = Forecaster(youtube.limits, allowance, clock)
     app.add_middleware(Guard, port=settings.port)
+    app.add_middleware(AnswerHeaders)  # the last one added is the outermost
     add_routes(app)
+    add_interface(app, settings.interface_dir)
     app.add_exception_handler(RequestValidationError, _invalid_request)
+    app.add_exception_handler(Exception, crashed)
     for error in _REFUSALS:
         app.add_exception_handler(error, _refused)
     return app

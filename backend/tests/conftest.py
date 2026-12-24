@@ -18,7 +18,10 @@ GOOGLE_CLIENT_SECRET = "google-test-secret"
 
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
-    return Settings(data_dir=tmp_path / "data", app_secret_key=None)
+    """Without an interface, so that no test depends on whether one was built here."""
+    return Settings(
+        data_dir=tmp_path / "data", interface_dir=tmp_path / "no-interface", app_secret_key=None
+    )
 
 
 @pytest.fixture
