@@ -2,6 +2,7 @@
 // Every number comes from the API.
 
 import type { DailyLimits, Plan } from "../api/client";
+import { dayNumber, dayOf } from "./days";
 import { count, list, number } from "./words";
 
 const DONE_ALREADY = "Everything you chose is already done.";
@@ -66,16 +67,7 @@ function start(moment: Date, timeZone?: string): string {
     timeZone,
   }).format(moment);
   if (dayNumber(moment, timeZone) - dayNumber(new Date(), timeZone) <= 1) return `at ${time}`;
-  const part = (options: Intl.DateTimeFormatOptions) =>
-    new Intl.DateTimeFormat("en", { ...options, timeZone }).format(moment);
-  const day = [part({ weekday: "short" }), part({ day: "numeric" }), part({ month: "short" })];
-  return `on ${day.join(" ")} at ${time}`;
-}
-
-/** Counts local days, so that two moments can be compared by their date. */
-function dayNumber(moment: Date, timeZone?: string): number {
-  const date = new Intl.DateTimeFormat("sv", { dateStyle: "short", timeZone }).format(moment);
-  return Date.parse(date) / 86_400_000; // "2026-12-24", which is read as midnight in UTC
+  return `on ${dayOf(moment, timeZone)} at ${time}`;
 }
 
 /** What a button does that adds something to YouTube, and to which account. */

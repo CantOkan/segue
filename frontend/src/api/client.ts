@@ -6,6 +6,7 @@ type Shapes = components["schemas"];
 export type Connection = Shapes["ConnectionInfo"];
 export type Service = Connection["service"];
 export type Keys = Shapes["SignInStart"];
+export type Board = Shapes["Board"];
 export type ByHandItem = Shapes["ByHandEntry"];
 export type Consent = Shapes["Consent"];
 export type DailyLimits = Shapes["DailyLimits"];
@@ -73,6 +74,7 @@ export const api = {
   startTest: (consent: Consent) => request<Move>("POST", "/migration/test", consent),
   answerTest: (appeared: boolean) => request<Move>("POST", "/migration/test/answer", { appeared }),
   start: (consent: Consent) => request<Move>("POST", "/migration/start", consent),
+  pause: () => request<Move>("POST", "/migration/pause"),
   resume: () => request<Move>("POST", "/migration/resume"),
 };
 
