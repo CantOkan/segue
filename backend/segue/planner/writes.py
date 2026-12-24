@@ -1,17 +1,21 @@
 """The writes a move needs, and what is still left to do."""
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 
-from sqlalchemy import delete, insert, select
+from sqlalchemy import and_, delete, insert, or_, select
 from sqlalchemy.orm import Session
 
 from segue.models import Entry, Match, SourceList, Write
 from segue.planner.estimate import SongCost
-from segue.planner.order import song_order
+from segue.planner.order import CHOSEN, song_order
+from segue.ref_code import new_ref_code
 
 _CHUNK = 500
 _UNFINISHED = ("waiting", "sending")
 _NOT_MOVING = ("review", "skipped", "failed")
+# Writes that can be dropped and planned again without a loss. A creation that was sent cannot: it
+# may have landed, and only its code tells which playlist that is.
+_DROPPABLE = and_(Write.state == "waiting", or_(Write.kind != "playlist", Write.attempts == 0))
 
 
 def _chunks(values: Sequence[int]) -> Iterator[Sequence[int]]:
@@ -21,10 +25,7 @@ def _chunks(values: Sequence[int]) -> Iterator[Sequence[int]]:
 
 def _wanted(session: Session) -> dict[str, dict[str, object]]:
     """The writes the current choice needs, by key."""
-    lists = session.scalars(
-        select(SourceList).where(SourceList.selected, SourceList.movable == "yes")
-    ).all()
-    by_id = {row.id: row for row in lists}
+    by_id = {row.id: row for row in session.scalars(select(SourceList).where(CHOSEN))}
     wanted: dict[str, dict[str, object]] = {}
     if not by_id:
         return wanted
@@ -60,13 +61,14 @@ def sync_writes(session: Session) -> int:
     """
     wanted = _wanted(session)
     have = {
-        key: (id_, state)
-        for id_, key, state in session.execute(select(Write.id, Write.key, Write.state))
+        key: (id_, droppable)
+        for id_, key, droppable in session.execute(select(Write.id, Write.key, _DROPPABLE))
     }
-    stale = [id_ for key, (id_, state) in have.items() if key not in wanted and state == "waiting"]
+    stale = [id_ for key, (id_, droppable) in have.items() if key not in wanted and droppable]
     for chunk in _chunks(stale):
-        session.execute(delete(Write).where(Write.id.in_(chunk), Write.state == "waiting"))
+        session.execute(delete(Write).where(Write.id.in_(chunk), _DROPPABLE))
     new = [{"key": key, **values} for key, values in wanted.items() if key not in have]
+    _give_new_codes(session, {row["list_id"] for row in new if row["kind"] == "playlist"})
     for start in range(0, len(new), _CHUNK):
         batch = new[start : start + _CHUNK]
         # every row needs the same columns for one executemany
@@ -89,6 +91,14 @@ def sync_writes(session: Session) -> int:
     return len(new)
 
 
+def _give_new_codes(session: Session, list_ids: Collection[object]) -> None:
+    """A playlist that was made for the same list before must never be taken for the new one."""
+    if list_ids:
+        taken = set(session.scalars(select(SourceList.ref_code)))
+        for row in session.scalars(select(SourceList).where(SourceList.id.in_(list_ids))):
+            row.ref_code = new_ref_code(taken)
+
+
 def song_costs(session: Session) -> list[SongCost]:
     """The songs that still have something to do, in order."""
     blocked = set(session.scalars(select(Match.track_id).where(Match.state.in_(_NOT_MOVING))))
@@ -97,18 +107,18 @@ def song_costs(session: Session) -> list[SongCost]:
     lists_of: dict[int, set[int]] = {}
     playlists: list[int] = []
     unfinished = session.execute(
-        select(Write.kind, Write.track_id, Write.list_id).where(Write.state.in_(_UNFINISHED))
+        select(Write.kind, Write.track_id, Write.list_id, SourceList.target_id)
+        .join(SourceList, SourceList.id == Write.list_id)
+        .where(Write.state.in_(_UNFINISHED), CHOSEN)
     )
-    for kind, track_id, list_id in unfinished:
+    for kind, track_id, list_id, target_id in unfinished:
         if kind == "playlist":
-            if list_id is not None:
+            if list_id is not None and target_id is None:  # else an existing one is used instead
                 playlists.append(list_id)
         elif track_id is not None:
             writes[track_id] = writes.get(track_id, 0) + 1
             if kind == "entry" and list_id is not None:
                 lists_of.setdefault(track_id, set()).add(list_id)
-    # Songs only in lists that are no longer selected are not in song_order, so they are left out:
-    # the worker goes by song_order and never sends their waiting writes.
     ordered = [t for t in song_order(session) if t in writes and t not in blocked]
     first_in: dict[int, int] = {}
     for track_id in ordered:

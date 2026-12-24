@@ -8,15 +8,16 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from segue.api.shapes import RetryResult
 from segue.errors import ErrorKind, NotPossible, Unusable
-from segue.models import Match, Write
+from segue.models import Match, SourceList, Write
 from segue.move.again import (
     lowering_the_test_goal,
-    make_playlist_again,
+    replace_lost_playlist,
     start_over,
     try_again,
 )
 from segue.move.needs_you import failing_songs, tracks_by_id
 from segue.move.state import go_on, locked_move, refuse_after_clean_up
+from segue.planner.order import CHOSEN
 from segue.planner.writes import sync_writes
 from segue.targets.base import Target
 
@@ -88,12 +89,12 @@ def _removed_videos(session: Session, failing: Mapping[int, set[ErrorKind]]) -> 
 
 def _make_missing_playlists_again(session: Session, songs: Collection[int]) -> None:
     gone = session.execute(
-        select(Write.track_id, Write.list_id).where(
-            Write.state == "failed", Write.error_kind == "playlist_gone"
-        )
+        select(Write.track_id, Write.list_id)
+        .join(SourceList, SourceList.id == Write.list_id)
+        .where(Write.state == "failed", Write.error_kind == "playlist_gone", CHOSEN)
     )
     for list_id in sorted({one for song, one in gone if song in songs and one is not None}):
-        make_playlist_again(session, list_id)
+        replace_lost_playlist(session, list_id)
 
 
 def _search_again(session: Session, songs: Collection[int]) -> None:

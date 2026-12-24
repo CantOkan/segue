@@ -27,7 +27,7 @@ from segue.models import (
     WriteKind,
     WriteState,
 )
-from segue.planner.order import song_order
+from segue.planner.order import CHOSEN, song_order
 from segue.planner.writes import sync_writes
 from segue.sources.base import ByHand, Library, Source
 from segue.worker.context import Context, PassEnded
@@ -42,8 +42,6 @@ _CHUNK = 500
 
 _FINISHED: tuple[WriteState, ...] = ("done", "already_there")
 _FOUND_MISSING: tuple[ErrorKind, ...] = ("not_found_at_check", "playlist_gone", "video_removed")
-# The lists that `song_order` goes by.
-_CHOSEN: ColumnElement[bool] = and_(SourceList.selected, SourceList.movable == "yes")
 # What a check compares: whatever should be on YouTube, and what an earlier check did not find
 # there, because that can have been a false alarm.
 _COMPARED: ColumnElement[bool] = or_(
@@ -112,7 +110,7 @@ def current_report(
     """What the database says now. `new_songs` come on top of those of earlier rounds."""
     order = song_order(session)
     statuses = song_statuses(session, order)
-    in_plan = select(Write).join(SourceList, SourceList.id == Write.list_id).where(_CHOSEN)
+    in_plan = select(Write).join(SourceList, SourceList.id == Write.list_id).where(CHOSEN)
     missing = in_plan.with_only_columns(func.count(distinct(Write.track_id))).where(
         Write.state == "failed",
         Write.error_kind.in_(_FOUND_MISSING),
@@ -294,7 +292,7 @@ def _what_was_sent(
             select(*columns, _WAS_REFUSED)
             .join(SourceList, SourceList.id == Write.list_id)
             .outerjoin(Entry, Entry.id == Write.entry_id)
-            .where(_CHOSEN, Write.kind.in_(("like", "entry")), wanted)
+            .where(CHOSEN, Write.kind.in_(("like", "entry")), wanted)
             .order_by(Write.list_id, Entry.position)
         ).all()
     found: dict[WriteKind, list[_Sent]] = {"like": [], "entry": []}

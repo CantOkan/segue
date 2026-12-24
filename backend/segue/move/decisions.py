@@ -7,13 +7,14 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from segue.api.shapes import SongDecided
 from segue.errors import NotPossible, NotThere, Unusable
-from segue.models import Candidate, Match, Track, Write
+from segue.models import Candidate, Match, SourceList, Track, Write
 from segue.move.again import (
     lowering_the_test_goal,
     start_over,
     try_again,
 )
 from segue.move.state import go_on, locked_move, refuse_after_clean_up
+from segue.planner.order import CHOSEN
 from segue.targets.base import Target
 from segue.targets.youtube import video_id_from_link
 from segue.worker.status import song_status
@@ -74,7 +75,11 @@ def _open_match(session: Session, track_id: int) -> Match:
     if match is None or match.state == "skipped":
         raise NotPossible(_DECIDED)
     if match.state not in ("review", "failed"):
-        failed = select(Write.id).where(Write.track_id == track_id, Write.state == "failed")
+        failed = (
+            select(Write.id)
+            .join(SourceList, SourceList.id == Write.list_id)
+            .where(Write.track_id == track_id, Write.state == "failed", CHOSEN)
+        )
         if session.scalars(failed).first() is None:
             raise NotPossible(_DECIDED)
     return match

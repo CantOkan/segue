@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from segue.errors import ServiceError
 from segue.models import Match, SourceList, Write
+from segue.ref_code import reference
 from segue.targets.base import Target
 from segue.worker.context import Context
 
@@ -24,6 +25,11 @@ FINISHED_ENTRY: ColumnElement[bool] = and_(
         and_(Write.state == "already_there", Write.error_kind.is_(None)),
     ),
 )
+# An entry that was sent and failed. It may have landed all the same, so a copy that is found
+# may be its own: no other entry may count that one.
+MAY_HAVE_LANDED: ColumnElement[bool] = and_(
+    Write.kind == "entry", Write.state == "failed", Write.attempts > 0
+)
 
 
 @dataclass(frozen=True)
@@ -31,11 +37,6 @@ class Landed:
     """A write that did reach the target."""
 
     playlist_id: str | None = None  # of a playlist that was created
-
-
-def reference(ref_code: str) -> str:
-    """The text that marks a playlist as made for one list of this move."""
-    return f"(ref {ref_code})"
 
 
 def finished_copies(session: Session, list_id: int, video_id: str) -> int:
@@ -49,6 +50,28 @@ def finished_copies(session: Session, list_id: int, video_id: str) -> int:
         .select_from(Write)
         .where(Write.list_id == list_id, Write.video_id == video_id, FINISHED_ENTRY)
     ).one()
+
+
+def claimed_copies(session: Session, list_id: int, video_id: str) -> int:
+    """The finished copies and those that may belong to failed entries."""
+    return session.scalars(
+        select(func.count())
+        .select_from(Write)
+        .where(
+            Write.list_id == list_id,
+            Write.video_id == video_id,
+            or_(FINISHED_ENTRY, MAY_HAVE_LANDED),
+        )
+    ).one()
+
+
+def remember_made(session: Session, list_id: int, playlist_id: str) -> None:
+    """The move made this playlist for the list, whose songs go there from now on."""
+    session.execute(
+        update(SourceList)
+        .where(SourceList.id == list_id)
+        .values(target_id=playlist_id, made_id=playlist_id)
+    )
 
 
 async def find_landed(
@@ -85,7 +108,7 @@ async def find_landed(
     return Landed() if copies > finished else None
 
 
-async def recover(context: Context) -> set[int]:
+async def recover(context: Context) -> set[str]:
     """Settle every write that was being sent when the process died.
 
     Afterwards each of them is `done` or `waiting`, never `sending`: positions in new playlists
@@ -95,26 +118,26 @@ async def recover(context: Context) -> set[int]:
     lookup, also a single playlist that stays busy, puts the write back to `waiting`: the normal
     flow looks for it again, and fails it with the right reason.
 
-    Returns the lists whose playlist was found here, so that the worker knows it is new.
+    Returns the playlists that were found here, so that the worker knows that they are new.
     """
     with context.sessions() as session:
         found = session.execute(
             select(Write.id, Write.kind).where(Write.state == "sending").order_by(Write.id)
         ).all()
-    created: set[int] = set()
+    created: set[str] = set()
     # Playlists first: entries need the playlist's ID.
     for write_id, kind in sorted(found, key=lambda row: row.kind != "playlist"):
         if kind == "like":
             _back_to_waiting(context.sessions, write_id)  # the worker asks before each like
         else:
-            list_id = await _settle(context, write_id)
-            if list_id is not None and kind == "playlist":
-                created.add(list_id)
+            playlist_id = await _settle(context, write_id)
+            if playlist_id is not None:
+                created.add(playlist_id)
     return created
 
 
-async def _settle(context: Context, write_id: int) -> int | None:
-    """Returns the list of a playlist write that turned out to be done."""
+async def _settle(context: Context, write_id: int) -> str | None:
+    """Returns the playlist if the write was its creation, and that turned out to be done."""
     with context.sessions() as session:
         write = session.get_one(Write, write_id)
         match = session.get(Match, write.track_id) if write.track_id is not None else None
@@ -157,12 +180,9 @@ async def _settle(context: Context, write_id: int) -> int | None:
                 update(Write).where(Write.id == write_id).values(state="waiting", video_id=None)
             )
             return None
-        if landed.playlist_id is None:
-            return None
-        session.execute(
-            update(SourceList).where(SourceList.id == list_id).values(target_id=landed.playlist_id)
-        )
-    return list_id
+        if landed.playlist_id is not None and list_id is not None:
+            remember_made(session, list_id, landed.playlist_id)
+    return landed.playlist_id
 
 
 async def _is_outage(context: Context) -> bool:

@@ -129,7 +129,7 @@ def _delete_stored_data(sessions: sessionmaker[Session], now: datetime) -> None:
             _list_what_was_not_moved(session)
             for table in (Connection, Candidate, Match, Write, AllowanceDay):
                 session.execute(delete(table))
-            session.execute(update(SourceList).values(target_id=None))
+            session.execute(update(SourceList).values(target_id=None, made_id=None))
             migration.cleaned_up_at = now
             migration.restart_needed = True  # until `erase_deleted` is done
     erase_deleted(sessions.kw["bind"])

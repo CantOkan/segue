@@ -1,19 +1,17 @@
 """The order in which songs are moved."""
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, and_, select
 from sqlalchemy.orm import Session
 
 from segue.models import Entry, Migration, SourceList
 
+# The lists that are moved.
+CHOSEN: ColumnElement[bool] = and_(SourceList.selected, SourceList.movable == "yes")
+
 
 def song_order(session: Session) -> list[int]:
     """Track IDs: songs of the chosen lists first, then likes, then songs only in playlists."""
-    lists = {
-        row.id: row
-        for row in session.scalars(
-            select(SourceList).where(SourceList.selected, SourceList.movable == "yes")
-        )
-    }
+    lists = {row.id: row for row in session.scalars(select(SourceList).where(CHOSEN))}
     migration = session.get(Migration, 1)
     chosen: list[int] = []
     for list_id in (migration.first_lists if migration else None) or []:

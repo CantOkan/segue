@@ -354,7 +354,7 @@ async def test_songs_that_were_not_moved_go_on_the_by_hand_list(rig: Rig) -> Non
     assert b"on file" not in stored_bytes(rig)
 
 
-async def test_a_failure_in_a_list_that_was_dropped_does_not_stop_the_clean_up(rig: Rig) -> None:
+async def test_a_failure_in_a_list_that_was_dropped_is_not_on_the_by_hand_list(rig: Rig) -> None:
     await moved(rig, ["One"], {"Old": ["One"]})
     with rig.sessions.begin() as session:
         session.execute(
@@ -365,9 +365,7 @@ async def test_a_failure_in_a_list_that_was_dropped_does_not_stop_the_clean_up(r
     unselect(rig, "Old")
     rig.set_state("paused")
     assert await clean_up(rig.sessions, rig.sign_ins, rig.clock) is True
-    assert by_hand(rig) == [
-        ("song", "One", f"{ARTIST} · The YouTube playlist “Old” is full.", False)
-    ]
+    assert by_hand(rig) == []  # the song is where the user wants it
 
 
 async def test_a_sign_in_that_began_before_the_clean_up_saves_nothing(

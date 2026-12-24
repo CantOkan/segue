@@ -1,15 +1,15 @@
 from collections.abc import Iterator
 from itertools import count
 from pathlib import Path
-from typing import get_args
+from typing import Any, get_args
 
 import pytest
 from sqlalchemy.orm import Session
 
 from segue.db import open_database
 from segue.errors import ErrorKind
-from segue.models import Match, Track, Write
-from segue.worker.status import failure_text, song_status, song_statuses
+from segue.models import Match, SourceList, Track, Write
+from segue.worker.status import failure_text, failures_of_songs, song_status, song_statuses
 
 
 def test_failure_text() -> None:
@@ -53,7 +53,22 @@ def session(tmp_path: Path) -> Iterator[Session]:
 numbers = count()
 
 
-def add_song(session: Session, match: str | None, *writes: str) -> int:
+def add_list(session: Session, *, selected: bool = True, movable: str = "yes") -> int:
+    name = f"list-{next(numbers)}"
+    row = SourceList(
+        kind="playlist",
+        spotify_id=name,
+        name=name,
+        movable=movable,
+        selected=selected,
+        ref_code=name,
+    )
+    session.add(row)
+    session.flush()
+    return row.id
+
+
+def add_song(session: Session, match: str | None, *writes: str, list_id: int | None = None) -> int:
     track = Track(
         spotify_id=f"sp-{next(numbers)}", title="T", artists=["A"], album="B", duration_ms=1
     )
@@ -61,9 +76,10 @@ def add_song(session: Session, match: str | None, *writes: str) -> int:
     session.flush()
     if match is not None:
         session.add(Match(track_id=track.id, state=match))
+    list_id = list_id or add_list(session)
     for number, state in enumerate(writes):
         key = f"{track.id}-{number}"
-        session.add(Write(key=key, kind="like", track_id=track.id, state=state))
+        session.add(Write(key=key, kind="entry", track_id=track.id, list_id=list_id, state=state))
     session.flush()
     return track.id
 
@@ -90,9 +106,23 @@ def test_song_status(session: Session, match: str | None, writes: list[str], exp
     assert song_status(session, track_id) == expected
 
 
+@pytest.mark.parametrize("left_out", [{"selected": False}, {"movable": "made_by_other"}])
+@pytest.mark.parametrize("state", ["waiting", "failed"])
+def test_a_list_that_is_not_moved_changes_nothing(
+    session: Session, left_out: dict[str, Any], state: str
+) -> None:
+    track_id = add_song(session, "matched", "done")
+    other = add_list(session, **left_out)
+    session.add(Write(key="x", kind="entry", track_id=track_id, list_id=other, state=state))
+    session.flush()
+    assert song_status(session, track_id) == "moved"
+    assert failures_of_songs(session) == {}
+
+
 def test_statuses_of_many_songs(session: Session) -> None:
     states = ["done", "failed", "waiting"] * 400
-    ids = [add_song(session, "matched", state) for state in states]
+    list_id = add_list(session)
+    ids = [add_song(session, "matched", state, list_id=list_id) for state in states]
     expected = {"done": "moved", "failed": "failed", "waiting": "waiting"}
     assert song_statuses(session, ids) == {i: expected[s] for i, s in zip(ids, states, strict=True)}
     assert song_statuses(session, []) == {}

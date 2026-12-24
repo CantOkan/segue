@@ -2,8 +2,6 @@
 
 import csv
 import io
-import secrets
-import string
 from collections.abc import Iterator
 from typing import Any
 from urllib.parse import quote
@@ -12,9 +10,9 @@ from sqlalchemy import insert, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from segue.models import ByHandItem, Entry, SourceList, Track
+from segue.ref_code import new_ref_code
 from segue.sources.base import ByHand, Library, ReadList, SourceSong
 
-_REF_ALPHABET = string.ascii_lowercase + string.digits
 _CHUNK = 500
 _SEARCH = "https://music.youtube.com/search?q="
 _CSV_HEADER = ["list", "position", "title", "artists", "album", "spotify_id", "added_at"]
@@ -78,14 +76,6 @@ def _save_tracks(session: Session, library: Library) -> dict[str, int]:
     return ids
 
 
-def _new_ref_code(taken: set[str]) -> str:
-    while True:
-        code = "".join(secrets.choice(_REF_ALPHABET) for _ in range(8))
-        if code not in taken:
-            taken.add(code)
-            return code
-
-
 def _save_list(session: Session, read_list: ReadList, taken_refs: set[str]) -> SourceList:
     row = session.scalars(
         select(SourceList).where(SourceList.spotify_id == read_list.spotify_id)
@@ -99,7 +89,7 @@ def _save_list(session: Session, read_list: ReadList, taken_refs: set[str]) -> S
             movable=read_list.movable,
             selected=read_list.movable == "yes",
             mode="new",
-            ref_code=_new_ref_code(taken_refs),
+            ref_code=new_ref_code(taken_refs),
         )
         session.add(row)
     else:

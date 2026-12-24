@@ -17,7 +17,7 @@ from segue.worker.writing import Writer
 
 
 class Pass:
-    def __init__(self, context: Context, searcher: Searcher, created: Collection[int]) -> None:
+    def __init__(self, context: Context, searcher: Searcher, created: Collection[str]) -> None:
         self._context = context
         self._searcher = searcher
         self._writer = Writer(context, created)

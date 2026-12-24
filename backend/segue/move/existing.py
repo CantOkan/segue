@@ -10,9 +10,9 @@ from sqlalchemy.orm import Session, sessionmaker
 from segue.clock import Clock
 from segue.errors import ServiceError
 from segue.models import Connection, SourceList
+from segue.ref_code import reference
 from segue.targets.base import Target, TargetPlaylist
 from segue.targets.youtube import playlist_title
-from segue.worker.recovery import reference
 
 ASK_AGAIN_AFTER = timedelta(minutes=1)
 
@@ -76,10 +76,12 @@ def with_same_name(
     Of several Spotify playlists with one name only the first gets any: two lists are never
     merged. Playlists that this move made do not count as existing.
     """
+    made = set(session.scalars(select(SourceList.made_id)))
+    # And those that were made without an answer, so that nobody knows their ID yet.
     marks = [reference(code) for code in session.scalars(select(SourceList.ref_code))]
     by_name: dict[str, list[TargetPlaylist]] = {}
     for playlist in playlists:
-        if not any(mark in playlist.description for mark in marks):
+        if playlist.id not in made and not any(mark in playlist.description for mark in marks):
             by_name.setdefault(_key(playlist.title), []).append(playlist)
     names = session.execute(
         select(SourceList.id, SourceList.name)

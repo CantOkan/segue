@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from segue.errors import ErrorKind
 from segue.models import Match, MatchState, SourceList, Write, WriteState
+from segue.planner.order import CHOSEN
 
 SongStatus = Literal["moved", "waiting", "review", "failed", "skipped"]
 
@@ -29,8 +30,8 @@ def song_status(session: Session, track_id: int) -> SongStatus:
 def song_statuses(session: Session, track_ids: Sequence[int]) -> dict[int, SongStatus]:
     """The status of each song, in the order given.
 
-    It goes by the planned writes, so `sync_writes` has to run first: a song without any
-    has nothing left to do and counts as moved.
+    It goes by the planned writes of the lists that are moved, so `sync_writes` has to run first: a
+    song without any has nothing left to do and counts as moved.
     """
     by_match: dict[int, SongStatus] = {}
     writes: dict[int, set[WriteState]] = {}
@@ -42,7 +43,10 @@ def song_statuses(session: Session, track_ids: Sequence[int]) -> dict[int, SongS
         ):
             by_match[track_id] = _DECIDED_BY_MATCH[match]
         for write_track, state in session.execute(
-            select(Write.track_id, Write.state).where(Write.track_id.in_(chunk)).distinct()
+            select(Write.track_id, Write.state)
+            .join(SourceList, SourceList.id == Write.list_id)
+            .where(Write.track_id.in_(chunk), CHOSEN)
+            .distinct()
         ):
             if write_track is not None:
                 writes.setdefault(write_track, set()).add(state)
@@ -119,7 +123,7 @@ class Failure:
 
 
 def failures_of_songs(session: Session) -> dict[int, list[Failure]]:
-    """Why songs failed, and where."""
+    """Why songs failed, and in which of the lists that are moved."""
     of_matches = session.execute(
         select(Match.track_id, Match.error_kind).where(Match.state == "failed")
     )
@@ -130,7 +134,7 @@ def failures_of_songs(session: Session) -> dict[int, list[Failure]]:
     of_writes = session.execute(
         select(Write.track_id, Write.error_kind, SourceList.name, Write.kind, Write.list_id)
         .join(SourceList, SourceList.id == Write.list_id)
-        .where(Write.state == "failed")  # in any list, as `song_statuses` sees it
+        .where(Write.state == "failed", CHOSEN)
         .order_by(Write.id)
     )
     found: dict[int, list[Failure]] = {}

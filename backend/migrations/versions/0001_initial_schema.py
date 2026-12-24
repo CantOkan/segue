@@ -87,6 +87,7 @@ def upgrade() -> None:
         sa.Column("selected", sa.Boolean(), nullable=False),
         sa.Column("mode", sa.String(), nullable=False),
         sa.Column("target_id", sa.String(), nullable=True),
+        sa.Column("made_id", sa.String(), nullable=True),
         sa.Column("ref_code", sa.String(), nullable=False),
         sa.CheckConstraint(
             "kind IN ('liked', 'playlist')", name=op.f("ck_source_lists_kind_allowed")

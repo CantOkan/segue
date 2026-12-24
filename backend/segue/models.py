@@ -127,7 +127,11 @@ class SourceList(Base):
     movable: Mapped[Movable] = mapped_column(String)
     selected: Mapped[bool] = mapped_column(default=False)
     mode: Mapped[ListMode] = mapped_column(String, default="new")
+    # The YouTube playlist that the songs go to, once it is known.
     target_id: Mapped[str | None] = mapped_column(String)
+    # The one that this move made for the list. It is used again whenever the mode is "new".
+    made_id: Mapped[str | None] = mapped_column(String)
+    # Marks the playlist that is made for this list. Every planned creation gets a code of its own.
     ref_code: Mapped[str] = mapped_column(String)
 
 

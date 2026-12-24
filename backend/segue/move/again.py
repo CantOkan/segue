@@ -3,19 +3,21 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from sqlalchemy import ColumnElement, and_, update
+from sqlalchemy import ColumnElement, and_, delete, select, update
 from sqlalchemy.orm import Session
 
 from segue.models import Migration, SourceList, Write
+from segue.planner.order import CHOSEN
 from segue.worker.status import begun_songs
 
 
 def try_again(session: Session, writes: ColumnElement[bool]) -> None:
     """These may have landed after all: with `attempts` and the video kept, the worker looks
-    before it sends."""
+    before it sends. In a list that is not moved, what failed stays as it is."""
+    moved = select(SourceList.id).where(CHOSEN)
     session.execute(
         update(Write)
-        .where(writes, Write.state == "failed")
+        .where(writes, Write.state == "failed", Write.list_id.in_(moved))
         .values(state="waiting", error_kind=None)
     )
 
@@ -25,25 +27,35 @@ def start_over(session: Session, writes: ColumnElement[bool]) -> None:
     session.execute(
         update(Write)
         .where(writes)
-        .values(state="waiting", attempts=0, video_id=None, error_kind=None)
+        .values(state="waiting", attempts=0, video_id=None, error_kind=None, done_on=None)
     )
 
 
 def start_list_over(session: Session, list_id: int) -> None:
     """The songs of this list go to another playlist from now on, so it needs all of them.
 
-    `sync_writes` has to follow: it adds the creation of a new playlist if the list has none, or
-    drops the one that is not needed.
+    The worker looks what that one holds before it adds anything. `sync_writes` has to follow: it
+    plans the creation of a playlist if the list has none, or drops the one that is not needed.
     """
-    start_over(session, and_(Write.list_id == list_id, Write.kind.in_(("playlist", "entry"))))
+    start_over(session, and_(Write.list_id == list_id, Write.kind == "entry"))
 
 
-def make_playlist_again(session: Session, list_id: int) -> None:
-    """The playlist is gone. Whatever it was, the list gets a new one with all its songs."""
-    session.execute(
-        update(SourceList).where(SourceList.id == list_id).values(mode="new", target_id=None)
-    )
+def replace_lost_playlist(session: Session, list_id: int) -> None:
+    """The playlist is gone. The list goes to the one that the move made for it or, if that is
+    the one that is gone, to a new one. `sync_writes` has to follow."""
+    row = session.get_one(SourceList, list_id)
+    if row.target_id == row.made_id:
+        forget_made_playlists(session, SourceList.id == list_id)
+    row.mode, row.target_id = "new", row.made_id
+    session.flush()
     start_list_over(session, list_id)
+
+
+def forget_made_playlists(session: Session, lists: ColumnElement[bool]) -> None:
+    """These lists get new playlists. `sync_writes` plans their creation, with a new code."""
+    made = select(SourceList.id).where(lists, SourceList.made_id.is_not(None))
+    session.execute(delete(Write).where(Write.kind == "playlist", Write.list_id.in_(made)))
+    session.execute(update(SourceList).where(lists).values(made_id=None))
 
 
 @contextmanager

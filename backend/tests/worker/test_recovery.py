@@ -477,11 +477,13 @@ async def test_a_crash_at_the_first_entry_does_not_give_up_a_new_playlist(
     all_there_once(rig)
 
 
-async def test_recover_names_the_lists_it_found_a_playlist_for(rig: Rig) -> None:
+async def test_recover_names_the_playlists_it_found(rig: Rig) -> None:
     await crash_at(rig, 1, "after", "playlist")
-    (list_id,) = await recover(context(rig))
+    (playlist_id,) = await recover(context(rig))
+    assert rig.fake.playlists[playlist_id].title == "Mix"
     with rig.sessions() as session:
-        assert session.get_one(SourceList, list_id).name == "Mix"
+        source = session.scalars(select(SourceList).where(SourceList.name == "Mix")).one()
+        assert (source.target_id, source.made_id) == (playlist_id, playlist_id)
 
 
 @pytest.mark.parametrize("is_found_at_once", [True, False])

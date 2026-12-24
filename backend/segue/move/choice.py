@@ -12,6 +12,7 @@ from segue.move.again import start_list_over
 from segue.move.existing import with_same_name
 from segue.move.forecast import Forecaster
 from segue.move.state import allow_choice, locked_move
+from segue.planner.order import CHOSEN
 from segue.planner.writes import song_costs, sync_writes
 from segue.targets.base import TargetPlaylist
 from segue.worker.status import UNFINISHED
@@ -63,7 +64,7 @@ def _wanted(request: PlanRequest, lists: Mapping[int, SourceList]) -> dict[int, 
 def _set_target(row: SourceList, mode: ListMode, existing: Sequence[TargetPlaylist]) -> bool:
     """Returns whether the songs of this list go to another playlist than so far."""
     if mode == "new":
-        target = row.target_id if row.mode == "new" else None  # one that the move made stays
+        target = row.made_id  # None: it is still to be made
     elif not existing:
         raise Unusable(
             f"“{row.name}” can't be added to an existing playlist: YouTube Music has none with "
@@ -81,20 +82,20 @@ def _plan(session: Session, forecaster: Forecaster) -> Plan:
     costs = song_costs(session)
     moving = {song.track_id for song in costs}
     likes = 0
-    with_songs: set[int] = set()  # the playlists that get songs
-    to_make: set[int] = set()
-    unfinished = select(Write.kind, Write.track_id, Write.list_id).where(
-        Write.state.in_(UNFINISHED)
+    playlists: dict[int, str | None] = {}  # those that get songs, and their ID if they are there
+    unfinished = (
+        select(Write.kind, Write.track_id, SourceList.id, SourceList.target_id)
+        .join(SourceList, SourceList.id == Write.list_id)
+        .where(Write.state.in_(UNFINISHED), CHOSEN)
     )
-    for kind, track_id, list_id in session.execute(unfinished):
-        if kind == "playlist" and list_id is not None:
-            to_make.add(list_id)
-        elif track_id in moving and kind == "like":
+    for kind, track_id, list_id, target_id in session.execute(unfinished):
+        if track_id not in moving:
+            continue
+        if kind == "like":
             likes += 1
-        elif track_id in moving and list_id is not None:
-            with_songs.add(list_id)
-    selected = set(session.scalars(select(SourceList.id).where(SourceList.selected)))
-    with_songs &= selected
+        else:
+            playlists[list_id] = target_id
+    to_make = sum(1 for target_id in playlists.values() if target_id is None)
     forecast = forecaster.forecast(costs)
     return Plan(
         days=forecast.days,
@@ -102,6 +103,6 @@ def _plan(session: Session, forecaster: Forecaster) -> Plan:
         limited_by=forecast.limited_by,
         songs=len(costs),
         likes=likes,
-        new_playlists=len(with_songs & to_make),
-        existing_playlists=len(with_songs - to_make),
+        new_playlists=to_make,
+        existing_playlists=len(playlists) - to_make,
     )
