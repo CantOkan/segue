@@ -45,7 +45,8 @@ export const Board = memo(function Board({ board, scale, onLeave }: Props) {
   };
 
   const goTo = (song: ShelfSong | undefined) => {
-    if (song && needsUser(song)) void navigate(`/needs-you#song-${song.id}`);
+    const address = song && addressOf(song);
+    if (address !== undefined) void navigate(address);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -132,7 +133,12 @@ export const Board = memo(function Board({ board, scale, onLeave }: Props) {
   );
 });
 
-export function needsUser({ status }: ShelfSong): boolean {
+/** Where the user can decide about a song, if there is something to decide. */
+export function addressOf(song: ShelfSong): string | undefined {
+  return needsUser(song) ? `/needs-you#song-${song.id}` : undefined;
+}
+
+function needsUser({ status }: ShelfSong): boolean {
   return status === "review" || status === "failed";
 }
 

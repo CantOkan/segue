@@ -286,6 +286,17 @@ describe("as a list", () => {
     expect(screen.getAllByRole("img", { name: "Spotify" })).toHaveLength(1);
   });
 
+  test("the state of a song that needs the user leads to it", async () => {
+    server();
+    const { user } = open("/");
+    await user.click(await screen.findByRole("button", { name: "Show as a list" }));
+    const toReview = screen.getAllByRole("link", { name: "To review" });
+    const failed = screen.getAllByRole("link", { name: "Failed" });
+    expect([toReview.length, failed.length]).toEqual([4, 3]);
+    expect(toReview.at(-1)).toHaveAttribute("href", "/needs-you#song-102");
+    expect(failed.at(-1)).toHaveAttribute("href", "/needs-you#song-103");
+  });
+
   test("the choice is remembered", async () => {
     server();
     const { user } = open("/");
@@ -377,6 +388,26 @@ describe("pausing", () => {
       "POST /migration/pause",
       "POST /migration/resume",
     ]);
+  });
+
+  test("what the user does is read once, with the heading", async () => {
+    const { routes } = server({
+      "POST /migration/pause": aMove({ state: "paused", test_passed: true }),
+    });
+    const { user } = open("/");
+    await user.click(await screen.findByRole("button", { name: "Pause" }));
+    await waitFor(async () => {
+      expect(await heading()).toHaveTextContent("The move is paused.");
+    });
+    await act(() => new Promise((done) => setTimeout(done, 50)));
+    expect(await heading()).toHaveFocus();
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    // On another device the move goes on. The page began with this title, and now it is news.
+    routes["GET /migration"] = aMove({ state: "running", test_passed: true });
+    send({ type: "state", state: "running", reason: null });
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent("Today’s songs are moving.");
+    });
   });
 
   test("a refusal is shown", async () => {

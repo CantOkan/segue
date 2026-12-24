@@ -24,6 +24,8 @@ export function Home({ move }: { move: Move }) {
   const connections = useQuery({ ...queries.connections, enabled: isPaused });
   const { problem, run } = useAction();
   const [view, setView] = useView();
+  /** What the server said to the last click. */
+  const [answer, setAnswer] = useState<Move>();
 
   const error = shelf.error ?? limits.error;
   if (error) {
@@ -37,7 +39,7 @@ export function Home({ move }: { move: Move }) {
 
   const change = (action: () => Promise<Move>) => () => {
     run(async () => {
-      client.setQueryData(queries.move.queryKey, await action());
+      setAnswer(client.setQueryData(queries.move.queryKey, await action()));
     });
   };
   const google = connections.data?.find((one) => one.service === "youtube");
@@ -58,7 +60,7 @@ export function Home({ move }: { move: Move }) {
 
   return (
     <Page title={title} lead={lead}>
-      <News title={title} />
+      <News title={title} isAnswer={move === answer} />
       {problem !== undefined && <Notice>{problem}</Notice>}
       {isPaused && (
         <div className="decide">
@@ -101,12 +103,13 @@ export function Home({ move }: { move: Move }) {
   );
 }
 
-/** Reads out what has changed by itself. The first title is read with the page. */
-function News({ title }: { title: string }) {
-  const [first] = useState(title);
-  const [isNews, setIsNews] = useState(false);
-  if (title !== first && !isNews) setIsNews(true);
-  const spoken = useSpoken(isNews ? title : "");
+/** Reads out what has changed by itself. The first title is read with the page, and after a click
+ * the heading has the focus. */
+function News({ title, isAnswer }: { title: string; isAnswer: boolean }) {
+  const [known, setKnown] = useState<string | undefined>(title);
+  if (isAnswer && title !== known) setKnown(title);
+  if (!isAnswer && known !== undefined && title !== known) setKnown(undefined);
+  const spoken = useSpoken(title === known ? "" : title);
   return (
     <div className="unseen" role="status">
       {spoken}
