@@ -12,7 +12,7 @@ from helpers import RATE, Rig, limits, open_rig, running, tunes, until
 from sqlalchemy import update
 
 from segue.config import Settings
-from segue.models import SourceList, Write
+from segue.models import Migration, SourceList, Write
 from segue.planner.writes import sync_writes
 from segue.targets.youtube import YOUTUBE_LIMITS
 
@@ -137,6 +137,28 @@ async def test_a_pause_keeps_the_goal(rig: Rig) -> None:
         rig.runner.wake()
         await until(lambda: rig.migration()[0] == "test_check")
     assert rig.liked() == titles[:5]
+
+
+async def test_a_goal_that_is_lowered_during_the_test_counts_at_once(rig: Rig) -> None:
+    """As when the user chooses another match for a song that the test had begun."""
+    rig.library(tunes(20), state="testing")
+
+    def lower(_: float) -> None:
+        if len(rig.liked()) == 2:
+            with rig.sessions.begin() as session:
+                session.execute(update(Migration).values(test_goal=3))
+
+    rig.on_sleep = lower
+    await finish_test(rig)
+    assert rig.liked() == tunes(3)
+
+
+async def test_a_goal_that_was_lowered_to_nothing_is_kept_after_a_restart(rig: Rig) -> None:
+    rig.library(tunes(20), state="testing")
+    with rig.sessions.begin() as session:
+        session.execute(update(Migration).values(test_goal=0))
+    await finish_test(rig)
+    assert rig.liked() == []
 
 
 async def test_a_second_test_moves_five_further_songs(rig: Rig) -> None:

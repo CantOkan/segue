@@ -38,7 +38,7 @@ class Pass:
         looked_at = place = 0
         while True:
             self._context.check_active()
-            found = self._next_waiting(place, goal)
+            found = self._next_waiting(place, goal, is_test=is_test)
             if found is None:
                 return
             place = found + 1
@@ -53,7 +53,12 @@ class Pass:
             sync_writes(session)
             goal = None if new_songs is None else len(begun_songs(session)) + new_songs
             if goal is not None and is_test:
-                goal = _kept_goal(session, goal)
+                session.execute(  # unless the test is on already
+                    update(Migration)
+                    .where(Migration.id == 1, Migration.test_goal.is_(None))
+                    .values(test_goal=goal)
+                )
+                goal = _goal_of_test(session, goal)
             self._plan = song_order(session)
             statuses = song_statuses(session, self._plan)
             new = set(session.scalars(select(Track.id).where(Track.handled_on.is_(None))))
@@ -67,12 +72,15 @@ class Pass:
             self._context.settle(unnoted)
         return goal
 
-    def _next_waiting(self, place: int, goal: int | None) -> int | None:
+    def _next_waiting(self, place: int, goal: int | None, *, is_test: bool) -> int | None:
         """Where the next waiting song is, starting at `place` and going round once.
 
-        Once the goal is reached, only songs that were begun are still finished.
+        Once the goal is reached, only songs that were begun are still finished. The goal of the
+        test is read each time: what the user decides about a song can lower it.
         """
         with self._context.sessions() as session:
+            if is_test and goal is not None:
+                goal = _goal_of_test(session, goal)
             statuses = song_statuses(session, self._plan)
             begun = begun_songs(session) if goal is not None else set()
         only_begun = goal is not None and len(begun) >= goal
@@ -114,11 +122,7 @@ class Pass:
                 raise PassEnded("repeated_failures", kind)
 
 
-def _kept_goal(session: Session, goal: int) -> int:
-    """The goal of the test that is already on, or this one if it starts now."""
-    session.execute(
-        update(Migration)
-        .where(Migration.id == 1, Migration.test_goal.is_(None))
-        .values(test_goal=goal)
-    )
-    return session.scalars(select(Migration.test_goal)).one() or goal
+def _goal_of_test(session: Session, goal: int) -> int:
+    """The saved goal, which can be 0, or this one if none is saved."""
+    saved = session.scalars(select(Migration.test_goal)).one()
+    return goal if saved is None else saved
