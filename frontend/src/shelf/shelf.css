@@ -70,10 +70,6 @@
   border-bottom: 4px solid var(--ink);
 }
 
-.spines:has(.open) {
-  --open: 26px;
-}
-
 .planned .spines {
   height: calc(var(--height) + 2px);
   border-bottom-width: 2px;
@@ -267,6 +263,20 @@
   }
 }
 
+/* Colours of the user's own choice take every background away. These two are what the shelf is
+   about, so they keep one of those colours. */
+@media (forced-colors: active) {
+  .spine:is(.moved, .failed)::before {
+    background: CanvasText;
+    forced-color-adjust: none;
+  }
+
+  .spine:is(.moved, .failed) bdi {
+    color: Canvas;
+    forced-color-adjust: none;
+  }
+}
+
 /* The list */
 
 .songs-of-days {
@@ -316,14 +326,17 @@
   font: 600 19px/1.32 var(--condensed);
 }
 
-@media (max-width: 640px) {
+/* No room for columns: a board has the full width, and its day and counts stand above it. */
+@media (max-width: 900px) {
   .source {
     display: block;
   }
 
   .board,
   .board.tall {
-    display: block;
+    grid-template: auto auto / auto minmax(0, 1fr);
+    gap: 10px 14px;
+    align-items: baseline;
     margin: 20px -8px 0;
     padding: 4px 8px;
     contain-intrinsic-block-size: auto 104px;
@@ -333,8 +346,60 @@
     contain-intrinsic-block-size: auto 168px;
   }
 
+  /* Room for raised spines, and for the focus around them */
+  .board:has(.spine:is(.review, .failed)) {
+    row-gap: 24px;
+  }
+
   .shelf .board h2 {
     margin: 0;
+  }
+
+  .spines {
+    grid-area: 2 / 1 / auto / -1;
+  }
+
+  .beside {
+    margin: 0;
+    text-align: right;
+  }
+
+  .beside p {
+    max-width: none;
+  }
+
+  .counts span {
+    display: inline;
+  }
+
+  .counts span + span::before {
+    content: ", ";
+  }
+
+  .reading {
+    display: flex;
+    gap: 12px;
+    justify-content: flex-end;
+  }
+
+  .reading .title {
+    display: block;
+    white-space: nowrap;
+  }
+
+  .reading > :last-child {
+    flex: none;
+  }
+
+  .days-after {
+    margin: 30px 0 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .board,
+  .board.tall {
+    display: block;
   }
 
   .shelf h2 button {
@@ -365,14 +430,6 @@
   .shelf .counts {
     font: 400 16px/1.32 var(--text);
     text-align: right;
-  }
-
-  .shelf .spines {
-    grid-column: 1 / -1;
-  }
-
-  .days-after {
-    margin: 30px 0 0;
   }
 
   /* No room for columns: the artist goes under the title, and a reason under both. */

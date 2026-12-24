@@ -1,4 +1,5 @@
 import { memo, useState } from "react";
+import { boardName } from "../copy/days";
 import { boardCounts } from "../copy/shelf";
 import { type BoardProps, DayName, numbersOf } from "./Board";
 import { BoardList } from "./BoardList";
@@ -34,7 +35,9 @@ export const PhoneBoard = memo(function PhoneBoard({
           </span>
         </button>
       </h2>
-      {isOpen && <BoardList days={[{ board, name }]} />}
+      {isOpen && (
+        <BoardList days={[{ board, name }]} label={boardName(name, new Date(board.starts_at))} />
+      )}
     </li>
   );
 });

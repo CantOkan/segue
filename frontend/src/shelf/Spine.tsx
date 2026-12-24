@@ -1,7 +1,7 @@
 import { type CSSProperties, memo, useState } from "react";
 import type { ShelfSong } from "../api/client";
 import { spineLabel } from "../copy/shelf";
-import { shadeOf, widthOf } from "./drawing";
+import { cssWidth, shadeOf } from "./drawing";
 
 interface Props {
   song: ShelfSong;
@@ -26,7 +26,7 @@ export const Spine = memo(function Spine({ song, isOpen, isStop, ...drawing }: S
       role="option"
       data-song={song.id}
       aria-label={spineLabel(song)}
-      aria-selected={isStop}
+      aria-selected={undefined} // "false" would be read out too
       tabIndex={isStop ? 0 : -1}
       className={isOpen ? `${className} open` : className}
       style={style}
@@ -53,8 +53,8 @@ function useDrawing({ song, scale, arrivals }: Props) {
   const classes = ["spine", status];
   if (status === "moved") classes.push(`shade-${shadeOf(artist)}`);
   if (hasArrived) classes.push("arrived");
-  const width = `${widthOf({ duration_s }, scale).toFixed(3)}%`;
-  return { className: classes.join(" "), style: { "--width": width } as CSSProperties };
+  const style = { "--width": cssWidth({ duration_s }, scale) } as CSSProperties;
+  return { className: classes.join(" "), style };
 }
 
 /** Records from Japan, Korea and China have their titles from top to bottom, letter under letter. */

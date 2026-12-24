@@ -99,7 +99,7 @@ export function Home({ move }: { move: Move }) {
       {view === "list" && (
         <>
           <SpotifyLogo />
-          <BoardList days={days} withDays />
+          <BoardList days={days} label="Songs by day" withDays />
         </>
       )}
     </Page>

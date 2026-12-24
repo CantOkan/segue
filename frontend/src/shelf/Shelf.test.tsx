@@ -230,6 +230,13 @@ describe("with the keyboard", () => {
   });
 });
 
+test("a spine is not called selected, because nothing can be selected here", async () => {
+  server();
+  open("/");
+  for (const one of await boards()) expect(one).toHaveAttribute("aria-multiselectable", "true");
+  expect(document.querySelector("[aria-selected]")).toBeNull();
+});
+
 describe("the open spine", () => {
   test("shows its title, and title, artist and state stand in place of the counts", async () => {
     server();
@@ -242,6 +249,21 @@ describe("the open spine", () => {
     expect(screen.getByText("Moved")).toBeVisible();
     await user.unhover(creep);
     expect(screen.queryByText("Radiohead")).not.toBeInTheDocument();
+  });
+
+  test("is never narrower than it was, and the others know how much room it takes", async () => {
+    server({ "GET /migration/shelf": withSong(102, { duration_s: 720 }) });
+    const { user } = open("/");
+    const today = await board(/^Today/);
+    const [usual, long] = within(today).getAllByRole("option");
+    if (!usual || !long) throw new Error("There are 4 songs");
+    const room = () => today.style.getPropertyValue("--open");
+    expect(room()).toBe("");
+    await user.hover(usual);
+    expect(room()).toBe(`max(26px, ${usual.style.getPropertyValue("--width")})`);
+    await user.hover(long);
+    expect(room()).toBe(`max(26px, ${long.style.getPropertyValue("--width")})`);
+    expect(Number.parseFloat(room().slice(10))).toBeCloseTo((600 / 21_000) * 100);
   });
 
   test("the one with the focus opens too, and the pointer comes first", async () => {
@@ -397,7 +419,7 @@ describe("as a list", () => {
     server({ "GET /migration/shelf": withSong(103, { reason: "The video was removed." }) });
     const { user } = open("/");
     await user.click(await screen.findByRole("button", { name: "Show as a list" }));
-    const table = within(await screen.findByRole("table"));
+    const table = within(await screen.findByRole("table", { name: "Songs by day" }));
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
     expect(table.getAllByRole("columnheader").map((one) => one.textContent)).toEqual([
       "Day",
@@ -411,6 +433,24 @@ describe("as a list", () => {
     expect(rows[102]).toHaveTextContent(/FailedThe video was removed\.$/);
     expect(screen.getByRole("button", { name: "Show as a shelf" })).toHaveFocus();
     expect(screen.getAllByRole("img", { name: "Spotify" })).toHaveLength(1);
+  });
+
+  // Browsers take the role of a table and its parts away when they are drawn as a grid.
+  test("every part of the table says what it is", async () => {
+    server();
+    const { user } = open("/");
+    await user.click(await screen.findByRole("button", { name: "Show as a list" }));
+    const parts = [...document.querySelectorAll("table, thead, tbody, tr, th, td")];
+    const roles = parts.map((one) => `${one.localName} ${one.getAttribute("role") ?? ""}`);
+    expect([...new Set(roles)].sort()).toEqual([
+      "table table",
+      "tbody rowgroup",
+      "td cell",
+      "th columnheader",
+      "th rowheader",
+      "thead rowgroup",
+      "tr row",
+    ]);
   });
 
   test("the state of a song that needs the user leads to it", async () => {
@@ -459,7 +499,9 @@ describe("on a phone", () => {
     expect(button).toHaveAttribute("aria-expanded", "false");
     await user.click(button);
     expect(button).toHaveAttribute("aria-expanded", "true");
-    const rows = within(screen.getByRole("table")).getAllByRole("row").slice(1);
+    const rows = within(screen.getByRole("table", { name: "Today" }))
+      .getAllByRole("row")
+      .slice(1);
     expect(rows).toHaveLength(4);
     expect(rows[0]).toHaveTextContent("CreepRadioheadMoved");
     await user.click(button);

@@ -12,7 +12,7 @@ import type { ShelfSong } from "../api/client";
 import { type BoardName, boardName, timeOf } from "../copy/days";
 import { boardCounts, stateName } from "../copy/shelf";
 import type { Day } from "./days";
-import { middleOf } from "./drawing";
+import { cssWidth, middleOf } from "./drawing";
 import { Spine } from "./Spine";
 
 export interface BoardProps extends Day {
@@ -82,10 +82,13 @@ export const Board = memo(function Board({ board, name, size, scale, arrivals, o
       <div
         role="listbox"
         aria-orientation="horizontal"
+        // Nothing can be selected here. But where one option can be, browsers say that the one with
+        // the focus is, and a screen reader would add "selected" to every spine.
+        aria-multiselectable
         tabIndex={-1} // the spines are what gets the focus
         aria-label={[boardName(name, new Date(board.starts_at)), ...counts].join(", ")}
         className="spines"
-        style={numbersOf(songs)}
+        style={open ? { ...numbersOf(songs), ...roomFor(open, scale) } : numbersOf(songs)}
         onPointerOver={(event: PointerEvent<HTMLDivElement>) => {
           setPointed(songOf(event)?.id);
         }}
@@ -161,6 +164,12 @@ export function DayName({ name, startsAt }: { name: BoardName; startsAt: string 
       {boardName(name, start)}
     </time>
   );
+}
+
+/** An open spine is wide enough for its title, and never narrower than it was. Otherwise it could
+ * leave the pointer, close, and open again. */
+function roomFor(song: ShelfSong, scale: number): CSSProperties {
+  return { "--open": `max(26px, ${cssWidth(song, scale)})` } as CSSProperties;
 }
 
 /** For the narrowest that a spine can get, which the style sheet works out. */

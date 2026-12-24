@@ -20,6 +20,14 @@ describe("widths", () => {
     expect(widthOf({ duration_s: 0 }, scale)).toBe(widthOf({ duration_s: 210 }, scale));
   });
 
+  test("one song counts for 10 minutes at most, so that it does not push the others together", () => {
+    const scale = scaleOf(boards([36_000, ...usual(83)]));
+    expect(scale).toBe(600 + 83 * 210);
+    expect(widthOf({ duration_s: 36_000 }, scale)).toBe(widthOf({ duration_s: 600 }, scale));
+    expect(middleOf(songs(36_000, 210), 1)).toBe(600 + 105);
+    expect(nearestTo(650, songs(36_000, 210))).toBe(1);
+  });
+
   test("a few songs are still spines, and not blocks as wide as the shelf", () => {
     const scale = scaleOf(boards(usual(6)));
     expect(widthOf({ duration_s: 210 }, scale)).toBe(2.5);

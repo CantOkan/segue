@@ -7,6 +7,8 @@ type Lasting = Pick<ShelfSong, "duration_s">;
 
 /** What a song without a length counts as: 3:30. */
 const USUAL_LENGTH = 210;
+/** No song counts for more. Otherwise ten hours of rain would push all others together. */
+const LONGEST = 600;
 /** A shelf has room for at least so many usual songs. Otherwise the spines of a small move would
  * be blocks. */
 const FEWEST_SONGS = 40;
@@ -14,7 +16,7 @@ const FEWEST_SONGS = 40;
 export const PLANNED_SHOWN = 14;
 
 function lengthOf(song: Lasting): number {
-  return song.duration_s > 0 ? song.duration_s : USUAL_LENGTH;
+  return song.duration_s > 0 ? Math.min(song.duration_s, LONGEST) : USUAL_LENGTH;
 }
 
 function totalOf(songs: Lasting[]): number {
@@ -29,6 +31,11 @@ export function scaleOf(boards: { songs: Lasting[] }[]): number {
 /** The width of a spine, in percent of the board. */
 export function widthOf(song: Lasting, scale: number): number {
   return (lengthOf(song) / scale) * 100;
+}
+
+/** The same for a style sheet. */
+export function cssWidth(song: Lasting, scale: number): string {
+  return `${widthOf(song, scale).toFixed(3)}%`;
 }
 
 /** Which of the three shades of Petrol a moved song has. Songs that share their first artist have
