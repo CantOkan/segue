@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from segue.errors import ServiceError
 from segue.library import save_library
-from segue.models import Connection, Migration
+from segue.models import Connection, Migration, MigrationState
 from segue.sources.base import Source
 
 log = logging.getLogger(__name__)
@@ -21,6 +21,7 @@ PROBLEMS = {
 }
 SAVE_PROBLEM = "The library could not be saved. Nothing was changed. Try again."
 MOVE_STARTED = "A move started while the library was being read, so nothing was saved."
+MOVE_ENDED = "The move was ended while the library was being read, so nothing was saved."
 OTHER_ACCOUNT = (
     "Another Spotify account signed in while the library was being read, so nothing was saved. "
     "Read it again."
@@ -41,8 +42,7 @@ class LibraryReading:
 
     def can_start(self) -> bool:
         """Reading is only allowed while the user is still choosing."""
-        with self._sessions() as session:
-            return session.scalars(select(Migration.state)).one() == "choosing"
+        return self._state() == "choosing"
 
     def start(self) -> None:
         """Begin a read unless one is running. Must be called from the running event loop."""
@@ -69,22 +69,31 @@ class LibraryReading:
     def _progress(self, message: str) -> None:
         self.message = message  # names can be in it, so it is shown but never logged
 
+    def _state(self) -> MigrationState:
+        with self._sessions() as session:
+            return session.scalars(select(Migration.state)).one()
+
+    def _in_vain(self, account: str | None) -> str | None:
+        """What the user did during the read that makes it useless, as a sentence."""
+        state = self._state()
+        if state != "choosing":
+            return MOVE_ENDED if state == "finished" else MOVE_STARTED
+        return OTHER_ACCOUNT if self._account() != account else None
+
     async def _run(self) -> None:
+        account = self._account()
         try:
-            account = self._account()
             library = await self._source.read(self._progress)
             self.message = "Saving your library"
-            if not self.can_start():
-                self.problem = MOVE_STARTED
-            elif account is None or self._account() != account:
-                self.problem = OTHER_ACCOUNT
-            else:
+            self.problem = self._in_vain(account)
+            if self.problem is None:
                 save_library(self._sessions, library, account=account)
         except asyncio.CancelledError:
             raise
         except ServiceError as error:
             log.warning("reading the library failed: %s", error.kind)
-            self.problem = PROBLEMS.get(error.kind, PROBLEMS["unknown"])
+            # After the end of the move, for example, there is no sign-in any more.
+            self.problem = self._in_vain(account) or PROBLEMS.get(error.kind, PROBLEMS["unknown"])
         except Exception as error:
             log.warning("reading the library failed: %s", type(error).__name__)
             self.problem = SAVE_PROBLEM

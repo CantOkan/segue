@@ -138,6 +138,30 @@ async def test_ending_before_anything_was_moved(rig: AppRig) -> None:
     assert [one["name"] for one in await rig.get("/by-hand")] == ["One"]
 
 
+async def test_ending_while_the_library_is_read(rig: AppRig) -> None:
+    """The read loses its sign-in. The user must not be asked for a new one."""
+    rig.likes(tunes(120), videos=False)
+    await rig.connect("spotify")
+    rig.at_next("/v1/me/tracks", lambda: rig.post("/finish"))
+    await rig.post("/library/read", status=202)
+    while (library := await rig.get("/library"))["reading"] is not None:
+        await asyncio.sleep(0.001)
+    assert library["lists"] == []
+    assert library["problem"] == (
+        "The move was ended while the library was being read, so nothing was saved."
+    )
+
+
+async def test_ending_after_the_last_page_was_read(rig: AppRig) -> None:
+    rig.likes(tunes(3), videos=False)
+    await rig.connect("spotify")
+    rig.at_next("/v1/me/following", lambda: rig.post("/finish"))  # the last thing that is read
+    await rig.post("/library/read", status=202)
+    while (library := await rig.get("/library"))["reading"] is not None:
+        await asyncio.sleep(0.001)
+    assert (library["lists"], "ended" in library["problem"]) == ([], True)
+
+
 async def test_open_pages_hear_about_the_end(rig: AppRig) -> None:
     rig.likes(tunes(12))
     await rig.started()

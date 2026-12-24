@@ -177,6 +177,25 @@ async def test_nothing_chosen_means_nothing_to_do(rig: AppRig) -> None:
     assert await rig.state() == "choosing"
 
 
+async def test_a_move_that_starts_during_a_read_that_fails(rig: AppRig) -> None:
+    rig.likes(tunes(2))
+    await rig.ready_to_choose()
+
+    async def start_and_lose_the_sign_in() -> None:
+        rig.change_migration(state="ready")
+        rig.spotify.revoke_all_refresh_tokens()
+        rig.spotify.access_tokens.clear()
+
+    rig.at_next("/v1/me/tracks", start_and_lose_the_sign_in)
+    await rig.post("/library/read", status=202)
+    while (library := await rig.get("/library"))["reading"] is not None:
+        await asyncio.sleep(0.001)
+    assert library["problem"] == (
+        "A move started while the library was being read, so nothing was saved."
+    )
+    assert len(library["lists"]) == 1
+
+
 async def test_plans_at_the_same_time_do_not_mix(rig: AppRig) -> None:
     rig.likes(["One"])
     rig.playlist("Mix", ["Two"])
