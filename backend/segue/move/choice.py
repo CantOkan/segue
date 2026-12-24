@@ -31,7 +31,9 @@ def save_choice(
     with sessions.begin() as session:
         move = locked_move(session)
         allow_choice(session, move)
-        lists = {row.id: row for row in session.scalars(select(SourceList))}
+        lists = {
+            row.id: row for row in session.scalars(select(SourceList).where(SourceList.in_library))
+        }
         modes = _wanted(request, lists)
         existing = with_same_name(session, playlists)
         left: dict[int, str | None] = {}  # by list: the playlist that its songs went to so far

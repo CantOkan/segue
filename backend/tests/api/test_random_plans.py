@@ -1,5 +1,6 @@
-"""Random moves with everything the user can change before the start: lists, modes, first lists and
-videos. In the end YouTube has to hold what Spotify does, whatever got lost on the way."""
+"""Random moves with everything the user can change before the start: lists, modes, first lists,
+videos, and the Spotify account for a while. In the end YouTube has to hold what Spotify does,
+whatever got lost on the way."""
 
 import asyncio
 import random
@@ -110,6 +111,18 @@ class RandomMove:
         await self.settled("test_check")
         await self.rig.post("/migration/test/answer", {"appeared": appeared})
 
+    async def look_into_another_account(self) -> None:
+        self.log.append("another listener")
+        spotify = self.rig.spotify
+        first = spotify.account, spotify.likes, spotify.playlists
+        spotify.account = {"id": "listener-2", "display_name": "Second Listener"}
+        spotify.likes, spotify.playlists = first[1][:2], []
+        await self.rig.connect("spotify")
+        await self.rig.read_library()
+        spotify.account, spotify.likes, spotify.playlists = first
+        await self.rig.connect("spotify")
+        await self.rig.read_library()
+
     async def finish(self) -> None:
         self.make_trouble()
         await self.rig.post("/migration/start")
@@ -149,6 +162,8 @@ async def test_a_random_move_ends_well(rig: AppRig, seed: int) -> None:
             move.log.append("restart")
             await rig.restart()
         await move.test(appeared=False)
+        if move.random.random() < 0.2:
+            await move.look_into_another_account()
     await move.choose(everything=True)
     await move.test(appeared=True)
     await move.finish()

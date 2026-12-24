@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from itertools import batched
 from typing import Literal
 
-from sqlalchemy import or_, select
+from sqlalchemy import ColumnElement, or_, select
 from sqlalchemy.orm import Session
 
 from segue.errors import ErrorKind
@@ -15,6 +15,8 @@ from segue.planner.order import CHOSEN
 SongStatus = Literal["moved", "waiting", "review", "failed", "skipped"]
 
 UNFINISHED: tuple[WriteState, ...] = ("waiting", "sending")
+# Something was sent, or found to be there already.
+BEGUN: ColumnElement[bool] = or_(Write.state.in_(("done", "already_there")), Write.attempts > 0)
 _CHUNK = 500
 _DECIDED_BY_MATCH: dict[MatchState, SongStatus] = {
     "skipped": "skipped",
@@ -68,7 +70,7 @@ def begun_songs(session: Session) -> set[int]:
     begun = session.scalars(
         select(Write.track_id)
         .join(SourceList, SourceList.id == Write.list_id)
-        .where(or_(Write.state.in_(("done", "already_there")), Write.attempts > 0), CHOSEN)
+        .where(BEGUN, CHOSEN)
         .distinct()
     )
     return {track_id for track_id in begun if track_id is not None}  # None: a new playlist

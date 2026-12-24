@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from segue.clock import Clock
 from segue.db import erase_deleted
 from segue.errors import ErrorKind
+from segue.library import delete_other_libraries
 from segue.models import (
     AllowanceDay,
     ByHandItem,
@@ -127,6 +128,7 @@ def _delete_stored_data(sessions: sessionmaker[Session], now: datetime) -> None:
         # Once more: the user can have gone on with the move while Google was asked.
         migration = _end_move(session, now)
         if migration.cleaned_up_at is None:  # otherwise another call was faster
+            delete_other_libraries(session)
             _list_what_was_not_moved(session)
             for table in (Connection, Candidate, Match, Write, LeftCopy, AllowanceDay):
                 session.execute(delete(table))

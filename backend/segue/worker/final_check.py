@@ -213,7 +213,7 @@ def _playlists_to_leave_out(session: Session, library: Library) -> dict[str, str
         spotify_id: selected
         for spotify_id, selected in session.execute(
             select(SourceList.spotify_id, SourceList.selected).where(
-                SourceList.kind == "playlist", SourceList.movable == "yes"
+                SourceList.kind == "playlist", SourceList.movable == "yes", SourceList.in_library
             )
         )
     }

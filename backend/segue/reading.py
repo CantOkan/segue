@@ -10,6 +10,8 @@ from sqlalchemy.orm import Session, sessionmaker
 from segue.errors import ServiceError
 from segue.library import save_library
 from segue.models import Connection, Migration, MigrationState
+from segue.move.existing import ExistingPlaylists
+from segue.signin import SignIns
 from segue.sources.base import Source
 
 log = logging.getLogger(__name__)
@@ -22,16 +24,24 @@ PROBLEMS = {
 SAVE_PROBLEM = "The library could not be saved. Nothing was changed. Try again."
 MOVE_STARTED = "A move started while the library was being read, so nothing was saved."
 MOVE_ENDED = "The move was ended while the library was being read, so nothing was saved."
-OTHER_ACCOUNT = (
-    "Another Spotify account signed in while the library was being read, so nothing was saved. "
-    "Read it again."
+SIGNED_IN = (
+    "You signed in to Spotify again while the library was being read, so nothing was saved. "
+    "Read it once more."
 )
 
 
 class LibraryReading:
-    def __init__(self, sessions: sessionmaker[Session], source: Source) -> None:
+    def __init__(
+        self,
+        sessions: sessionmaker[Session],
+        source: Source,
+        sign_ins: SignIns,
+        existing: ExistingPlaylists,
+    ) -> None:
         self._sessions = sessions
         self._source = source
+        self._sign_ins = sign_ins
+        self._existing = existing
         self._task: asyncio.Task[None] | None = None
         self.message: str | None = None  # the latest progress while a read runs
         self.problem: str | None = None  # why the last read failed
@@ -73,27 +83,32 @@ class LibraryReading:
         with self._sessions() as session:
             return session.scalars(select(Migration.state)).one()
 
-    def _in_vain(self, account: str | None) -> str | None:
-        """What the user did during the read that makes it useless, as a sentence."""
+    def _in_vain(self, sign_ins: int) -> str | None:
+        """What the user did during the read that makes it useless, as a sentence.
+
+        `sign_ins`: how many there were before it. After another one, part of what was read can be
+        from another account, even if the user is back with the first one by now.
+        """
         state = self._state()
         if state != "choosing":
             return MOVE_ENDED if state == "finished" else MOVE_STARTED
-        return OTHER_ACCOUNT if self._account() != account else None
+        return SIGNED_IN if self._sign_ins.completed["spotify"] != sign_ins else None
 
     async def _run(self) -> None:
-        account = self._account()
+        account, sign_ins = self._account(), self._sign_ins.completed["spotify"]
         try:
             library = await self._source.read(self._progress)
             self.message = "Saving your library"
-            self.problem = self._in_vain(account)
+            self.problem = self._in_vain(sign_ins)
             if self.problem is None:
                 save_library(self._sessions, library, account=account)
+                self._existing.forget()  # the lists that may use them are other ones now
         except asyncio.CancelledError:
             raise
         except ServiceError as error:
             log.warning("reading the library failed: %s", error.kind)
             # After the end of the move, for example, there is no sign-in any more.
-            self.problem = self._in_vain(account) or PROBLEMS.get(error.kind, PROBLEMS["unknown"])
+            self.problem = self._in_vain(sign_ins) or PROBLEMS.get(error.kind, PROBLEMS["unknown"])
         except Exception as error:
             log.warning("reading the library failed: %s", type(error).__name__)
             self.problem = SAVE_PROBLEM

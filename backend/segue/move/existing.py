@@ -18,7 +18,8 @@ ASK_AGAIN_AFTER = timedelta(minutes=1)
 
 
 class ExistingPlaylists:
-    """Asks YouTube once for each account that is connected, and remembers the answer."""
+    """Asks YouTube once for each account that is connected, and once more after the Spotify
+    library was read, and remembers the answer."""
 
     def __init__(self, sessions: sessionmaker[Session], target: Target, clock: Clock) -> None:
         self._sessions = sessions
@@ -74,7 +75,8 @@ def with_same_name(
     """For each Spotify playlist (by its ID here) the existing ones it may use, first one first.
 
     Of several Spotify playlists with one name only the first gets any: two lists are never
-    merged. Playlists that this move made do not count as existing.
+    merged. Playlists that this move made do not count as existing, also if it was for a library
+    that is not the present one.
     """
     made = set(session.scalars(select(SourceList.made_id)))
     # And those that were made without an answer, so that nobody knows their ID yet.
@@ -85,7 +87,7 @@ def with_same_name(
             by_name.setdefault(_key(playlist.title), []).append(playlist)
     names = session.execute(
         select(SourceList.id, SourceList.name)
-        .where(SourceList.kind == "playlist", SourceList.movable == "yes")
+        .where(SourceList.kind == "playlist", SourceList.movable == "yes", SourceList.in_library)
         .order_by(SourceList.id)
     )
     return {list_id: by_name.pop(_key(name), []) for list_id, name in names}

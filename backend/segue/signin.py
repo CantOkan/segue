@@ -9,7 +9,7 @@ import base64
 import hashlib
 import logging
 import secrets
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -120,6 +120,7 @@ class SignIns:
         self._clock = clock
         self._waiting: OrderedDict[str, _Waiting] = OrderedDict()  # oldest first
         self._refreshes: dict[str, asyncio.Task[str]] = {}
+        self.completed: Counter[Service] = Counter()  # sign-ins that were saved since the start
 
     # ---- addresses -------------------------------------------------------------------------
 
@@ -326,6 +327,7 @@ class SignIns:
             row.account_name = account_name
             row.status = "connected"
             row.updated_at = self._clock()
+        self.completed[service] += 1
 
     # ---- using the tokens ------------------------------------------------------------------
 

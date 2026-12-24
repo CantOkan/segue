@@ -6,12 +6,23 @@ from collections.abc import Iterator
 from typing import Any
 from urllib.parse import quote
 
-from sqlalchemy import delete, insert, select
+from sqlalchemy import delete, insert, or_, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
-from segue.models import ByHandItem, Connection, Entry, Migration, SourceList, Track
+from segue.models import (
+    ByHandItem,
+    Connection,
+    Entry,
+    LeftCopy,
+    Match,
+    Migration,
+    SourceList,
+    Track,
+    Write,
+)
 from segue.ref_code import new_ref_code
 from segue.sources.base import ByHand, Library, ReadList, SourceSong
+from segue.worker.status import BEGUN
 
 _CHUNK = 500
 _SEARCH = "https://music.youtube.com/search?q="
@@ -58,11 +69,37 @@ def _chunks(values: list[str]) -> Iterator[list[str]]:
 def _make_room(session: Session, account: str) -> None:
     move = session.get_one(Migration, 1)
     if move.library_account not in (None, account):
-        # And with these, all that was planned, found or sent for them.
-        for table in (SourceList, Track, ByHandItem):
-            session.execute(delete(table))
+        _set_library_aside(session)
         move.first_lists = move.test_goal = None
     move.library_account = account
+
+
+def _set_library_aside(session: Session) -> None:
+    """Delete the library of the other account, with all that was planned, found or decided.
+
+    Except the playlists for which something was sent: they stay out of sight. If that account is
+    read again, their songs go on to the same playlists on YouTube, and until then no list of
+    the same name takes those for the user's own.
+    """
+    sent = select(Write.list_id).where(BEGUN, Write.list_id.is_not(None))
+    left = select(Entry.list_id).join(LeftCopy, LeftCopy.entry_id == Entry.id)
+    is_kept = or_(SourceList.id.in_(sent), SourceList.id.in_(left))
+    session.execute(delete(SourceList).where(or_(SourceList.kind == "liked", ~is_kept)))
+    session.execute(update(SourceList).values(in_library=False, selected=False))
+    _delete_unused_tracks(session)
+    session.execute(delete(ByHandItem))
+    session.execute(delete(Match).where(Match.state != "matched"))
+    session.execute(update(Track).values(handled_on=None))
+
+
+def delete_other_libraries(session: Session) -> None:
+    """What `_set_library_aside` kept."""
+    session.execute(delete(SourceList).where(~SourceList.in_library))
+    _delete_unused_tracks(session)
+
+
+def _delete_unused_tracks(session: Session) -> None:
+    session.execute(delete(Track).where(Track.id.not_in(select(Entry.track_id))))
 
 
 def _save_tracks(session: Session, library: Library) -> dict[str, int]:
@@ -117,6 +154,10 @@ def _save_list(session: Session, read_list: ReadList, taken_refs: set[str]) -> S
         session.add(row)
     else:
         row.name, row.description = read_list.name, read_list.description
+        if not row.in_library:
+            row.in_library = True
+            row.movable = read_list.movable  # type: ignore[assignment]
+            row.selected = read_list.movable == "yes"
     session.flush()
     return row
 
@@ -182,6 +223,7 @@ def _rows(session: Session) -> Iterator[tuple[SourceList, Entry, Track]]:
         select(SourceList, Entry, Track)
         .join(Entry, Entry.list_id == SourceList.id)
         .join(Track, Track.id == Entry.track_id)
+        .where(SourceList.in_library)
         .order_by(SourceList.id, Entry.position)
     )
     for found in session.execute(query):
@@ -191,7 +233,9 @@ def _rows(session: Session) -> Iterator[tuple[SourceList, Entry, Track]]:
 def export_json(sessions: sessionmaker[Session]) -> dict[str, Any]:
     """Everything needed to rebuild the library: lists with their songs in order, by-hand items."""
     with sessions() as session:
-        sources = list(session.scalars(select(SourceList).order_by(SourceList.id)))
+        sources = session.scalars(
+            select(SourceList).where(SourceList.in_library).order_by(SourceList.id)
+        )
         by_id: dict[int, dict[str, Any]] = {
             row.id: {
                 "kind": row.kind,

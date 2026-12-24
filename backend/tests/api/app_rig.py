@@ -265,7 +265,9 @@ class AppRig:
         name = "Liked Songs" if name == "likes" else name
         with self.sessions() as session:
             return session.scalars(
-                select(SourceList.id).where(SourceList.name == name).order_by(SourceList.id)
+                select(SourceList.id)
+                .where(SourceList.name == name, SourceList.in_library)
+                .order_by(SourceList.id)
             ).all()[0]
 
     def source_list(self, name: str) -> SourceList:

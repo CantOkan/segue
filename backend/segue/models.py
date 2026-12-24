@@ -135,6 +135,8 @@ class SourceList(Base):
     made_id: Mapped[str | None] = mapped_column(String)
     # Marks the playlist that is made for this list. Every planned creation gets a code of its own.
     ref_code: Mapped[str] = mapped_column(String)
+    # False: of a Spotify account that the user left. Kept because something was sent for it.
+    in_library: Mapped[bool] = mapped_column(default=True)
 
 
 class Entry(Base):

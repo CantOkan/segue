@@ -1,6 +1,6 @@
 """Signing in with another account while choosing: nothing of the first one may count for it."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 import httpx
@@ -10,14 +10,19 @@ from conftest import GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, StepClock
 from fakes import Internet
 from fakes.spotify import FakeSpotify
 from fakes.youtube import FakePlaylist, FakeYouTube
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from segue.config import Settings
-from segue.models import Connection
+from segue.models import Connection, LeftCopy, SourceList, Track
 
 pytestmark = pytest.mark.anyio
 
 NOT_READ = "Read your Spotify library first."
+SIGNED_IN_MEANWHILE = (
+    "You signed in to Spotify again while the library was being read, so nothing was saved. "
+    "Read it once more."
+)
 OTHER_SPOTIFY = {"id": "listener-2", "display_name": "Second Listener"}
 
 
@@ -129,6 +134,22 @@ async def test_the_test_finds_the_wrong_account(rig: AppRig) -> None:
         [("Mix", videos([*titles, "Tune 2"])), ("Old", videos(titles[:7]))],
     )
     assert {id: list(one.items) for id, one in first.items()} == before
+
+
+async def test_a_list_that_left_its_playlist_in_the_first_channel(rig: AppRig) -> None:
+    rig.playlist("Mix", tunes(6))
+    rig.youtube.add_playlist("Mix")
+    await rig.ready_to_choose()
+    await say_no_after_the_test(rig)
+    await rig.choose("Mix", Mix="append")
+    with rig.sessions() as session:
+        assert len(session.scalars(select(LeftCopy)).all()) == 5
+    use_second_channel(rig)
+    await rig.connect("youtube")
+    with rig.sessions() as session:
+        assert session.scalars(select(LeftCopy)).all() == []
+    await to_the_end(rig)
+    assert held(rig) == ([], [("Mix", videos(tunes(6)))])
 
 
 async def test_failed_and_lost_writes_start_from_nothing(rig: AppRig) -> None:
@@ -268,10 +289,19 @@ async def test_no_other_account_after_the_test(rig: AppRig) -> None:
 # ---- Spotify
 
 
-async def _use_second_listener(rig: AppRig) -> None:
-    rig.spotify.account = OTHER_SPOTIFY
-    rig.spotify.likes, rig.spotify.playlists, rig.spotify.followed_artists = [], [], []
+async def _use_second_listener(rig: AppRig) -> Callable[[], Awaitable[None]]:
+    """Sign in with another account, which has nothing yet. Returns the way back."""
+    spotify = rig.spotify
+    first = spotify.account, spotify.likes, spotify.playlists, spotify.followed_artists
+
+    async def back() -> None:
+        spotify.account, spotify.likes, spotify.playlists, spotify.followed_artists = first
+        await rig.connect("spotify")
+
+    spotify.account = OTHER_SPOTIFY
+    spotify.likes, spotify.playlists, spotify.followed_artists = [], [], []
     await rig.connect("spotify")
+    return back
 
 
 async def test_the_library_of_another_spotify_account_is_not_moved(rig: AppRig) -> None:
@@ -347,12 +377,249 @@ async def test_another_spotify_account_during_a_read(rig: AppRig) -> None:
     while (library := await rig.get("/library"))["reading"] is not None:
         await rig.sleep(0)
     assert library["lists"] == []
-    assert library["problem"] == (
-        "Another Spotify account signed in while the library was being read, so nothing was "
-        "saved. Read it again."
-    )
+    assert library["problem"] == SIGNED_IN_MEANWHILE
     assert rig.migration().state == before.state
     assert (await rig.read_library())["lists"][0]["songs"] == 120
+
+
+async def test_two_other_sign_ins_during_a_read(rig: AppRig) -> None:
+    """At the end it is the first account again, but some pages came from the second one."""
+    rig.likes(tunes(120), videos=False)
+    await rig.connect("spotify")
+
+    async def there_and_back() -> None:
+        first = rig.spotify.account
+        rig.spotify.account = OTHER_SPOTIFY
+        await rig.connect("spotify")
+        rig.spotify.account = first
+        await rig.connect("spotify")
+
+    rig.at_next("/v1/me/tracks", there_and_back)
+    await rig.post("/library/read", status=202)
+    while (library := await rig.get("/library"))["reading"] is not None:
+        await rig.sleep(0)
+    assert library["lists"] == []
+    assert library["problem"] == SIGNED_IN_MEANWHILE
+    assert (await rig.read_library())["lists"][0]["songs"] == 120
+
+
+async def names_of_the_lists(rig: AppRig) -> list[str]:
+    exported = await rig.get("/library/export", format="json")
+    lists = [one["name"] for one in exported["lists"]]
+    assert [one["name"] for one in (await rig.get("/library"))["lists"]] == lists
+    csv = (await rig.client.get("/api/library/export", params={"format": "csv"})).text
+    assert {row.split(",")[0] for row in csv.splitlines()[1:]} <= set(lists)
+    return lists
+
+
+def saved(rig: AppRig) -> tuple[set[str], set[str]]:
+    """The names of all lists and songs in the database, also those that nobody can see."""
+    with rig.sessions() as session:
+        return set(session.scalars(select(SourceList.name))), set(
+            session.scalars(select(Track.title))
+        )
+
+
+async def test_the_first_listener_again_after_a_test(rig: AppRig) -> None:
+    """The move made a playlist for the first one. It is still the one for that list."""
+    titles = [*tunes(7), "Tune 1"]
+    rig.likes(["Tune 1"])
+    rig.playlist("Mix", titles)
+    rig.playlist("Quiet", ["Quiet 1"])
+    await rig.ready_to_choose()
+    await rig.choose("likes", "Mix")
+    await say_no_after_the_test(rig)
+    list_id = rig.list_id("Mix")
+    searches = rig.calls(SEARCH)
+    back = await _use_second_listener(rig)
+    rig.likes(["Other 1"])
+    await rig.read_library()
+    assert await names_of_the_lists(rig) == ["Liked Songs"]
+    assert (await rig.get("/migration/shelf"))["total"] == 1
+    assert saved(rig) == ({"Mix", "Liked Songs"}, {*tunes(7), "Other 1"})
+    lists = [{"id": list_id, "mode": "new"}]
+    assert "library" in await rig.refusal("/plan", {"lists": lists, "first": []}, 422)
+
+    await back()
+    assert (await rig.get("/library"))["lists"] == []
+    await rig.read_library()
+    assert sorted(await names_of_the_lists(rig)) == ["Liked Songs", "Mix", "Quiet"]
+    library = await rig.get("/library")
+    assert [one["selected"] for one in library["lists"]] == [True] * 3
+    assert {one["name"]: one["songs"] for one in library["lists"]}["Mix"] == 8
+    assert {one["same_name"] for one in library["lists"]} == {False}
+    await rig.choose("likes", "Mix")
+    await to_the_end(rig)
+    assert held(rig) == (videos(["Tune 1"]), [("Mix", videos(titles))])
+    assert rig.calls(SEARCH) == searches + 2  # Tune 6 and Tune 7
+
+
+async def test_the_first_listener_again_after_a_lost_creation(rig: AppRig) -> None:
+    rig.playlist("Mix", tunes(7))
+    await rig.ready_to_choose()
+    rig.youtube.lose_next_answer()
+    rig.youtube.fail_next_call("playlists.list", 500, "backendError", times=10_000)
+    await say_no_after_the_test(rig)
+    rig.youtube._queued.clear()
+    assert held(rig) == ([], [("Mix", [])])
+    back = await _use_second_listener(rig)
+    await rig.read_library()
+    await back()
+    await rig.read_library()
+    await rig.choose("Mix")
+    await rig.post("/failures/retry", {"track_ids": []})
+    await to_the_end(rig)
+    assert held(rig) == ([], [("Mix", videos(tunes(7)))])
+
+
+async def test_a_playlist_made_for_the_first_listener_is_not_offered(rig: AppRig) -> None:
+    """The second one has lists with the same names, and there is a playlist of the user's own for
+    one of them."""
+    rig.playlist("Mix", tunes(6))
+    rig.playlist("Road trip", ["Tune 1"])
+    await rig.ready_to_choose()
+    await say_no_after_the_test(rig)
+    rig.youtube_playlist("Mix").description = "Written by the user"
+    rig.youtube.add_playlist("Road trip")  # after Segue read the playlists
+    await _use_second_listener(rig)
+    rig.spotify.add_playlist("sp-other-mix", "Mix", [rig.a_song("Other 1")])
+    rig.spotify.add_playlist("sp-other-trip", "Road trip", [rig.a_song("Other 2")])
+    rig.videos("Other 1", "Other 2")
+    lists = (await rig.read_library())["lists"]
+    assert {one["name"]: one["same_name"] for one in lists} == {
+        "Liked Songs": False,
+        "Mix": False,
+        "Road trip": True,
+    }
+    append = {"lists": [{"id": rig.list_id("Mix"), "mode": "append"}], "first": []}
+    await rig.refusal("/plan", append, 422)
+    await rig.choose("Mix", "Road trip", **{"Road trip": "append"})
+    await to_the_end(rig)
+    assert held(rig)[1] == [
+        ("Mix", videos(tunes(5))),
+        ("Road trip", [video_id("Tune 1")]),
+        ("Road trip", [video_id("Other 2")]),
+        ("Mix", [video_id("Other 1")]),
+    ]
+
+
+async def test_a_lost_creation_for_the_first_listener_is_not_offered(rig: AppRig) -> None:
+    """Segue does not know the ID of that playlist, only its mark."""
+    rig.playlist("Mix", tunes(6))
+    await rig.ready_to_choose()
+    rig.youtube.lose_next_answer()
+    rig.youtube.fail_next_call("playlists.list", 500, "backendError", times=10_000)
+    await say_no_after_the_test(rig)
+    rig.youtube._queued.clear()
+    assert (rig.source_list("Mix").made_id, held(rig)[1]) == (None, [("Mix", [])])
+    await _use_second_listener(rig)
+    rig.spotify.add_playlist("sp-other-mix", "Mix", [rig.a_song("Other 1")])
+    lists = (await rig.read_library())["lists"]
+    assert [one["same_name"] for one in lists] == [False, False]
+
+
+async def test_a_song_that_the_first_listener_skipped(rig: AppRig) -> None:
+    """The second one did not decide anything about it yet."""
+    rig.unsure_video("Unsure")
+    rig.playlist("Mix", ["Unsure", "Tune 1"])
+    await rig.ready_to_choose()
+    await say_no_after_the_test(rig)
+    await rig.post(f"/review/{rig.track_id('Unsure')}", {"skip": True})
+    assert await rig.statuses() == {"Unsure": "skipped", "Tune 1": "moved"}
+    await _use_second_listener(rig)
+    rig.likes(["Unsure", "Tune 1"])
+    await rig.read_library()
+    assert await rig.statuses() == {"Unsure": "waiting", "Tune 1": "waiting"}
+    assert (rig.handled_on("Unsure"), rig.handled_on("Tune 1")) == (None, None)
+    await run_the_test(rig)
+    assert await rig.statuses() == {"Unsure": "review", "Tune 1": "moved"}
+
+
+async def test_a_playlist_that_both_listeners_have(rig: AppRig) -> None:
+    rig.playlist("Mix", tunes(6))
+    (mix,) = rig.spotify.playlists
+    await rig.ready_to_choose()
+    await say_no_after_the_test(rig)
+    back = await _use_second_listener(rig)
+    rig.spotify.playlists.append(mix)
+    library = await rig.read_library()
+    assert [(one["movable"], one["selected"]) for one in library["lists"]] == [
+        ("made_by_other", False),
+        ("yes", True),
+    ]
+    await back()
+    library = await rig.read_library()
+    assert {(one["movable"], one["selected"]) for one in library["lists"]} == {("yes", True)}
+    await to_the_end(rig)
+    assert held(rig) == ([], [("Mix", videos(tunes(6)))])
+
+
+async def test_what_was_added_to_an_existing_playlist_is_remembered(rig: AppRig) -> None:
+    """The list has left that playlist, and nothing was sent since. Only Segue's note tells."""
+    rig.likes(["Tune 1"])
+    rig.playlist("Mix", tunes(6))
+    rig.youtube.add_playlist("Mix")
+    await rig.ready_to_choose()
+    await rig.choose("likes", "Mix", Mix="append")
+    rig.youtube.fail_next_call("videos.rate", 403, "videoRatingDisabled")
+    await run_the_test(rig)
+    rig.video("Another", "other-video")
+    link = {"link": "https://youtu.be/other-video"}
+    await rig.post(f"/review/{rig.track_id('Tune 1')}", link)
+    await rig.until_state("test_check")
+    await rig.post("/migration/test/answer", {"appeared": False})
+    await rig.choose("likes", "Mix")
+    back = await _use_second_listener(rig)
+    await rig.read_library()
+    await back()
+    await rig.read_library()
+    await rig.choose("likes", "Mix", Mix="append")
+    await to_the_end(rig)
+    assert held(rig) == (["other-video"], [("Mix", videos(tunes(6)))])
+
+
+async def test_a_new_playlist_of_the_second_listener_is_moved(rig: AppRig) -> None:
+    """The second one chose everything there was. What the first one had does not count."""
+    rig.playlist("Mix", tunes(6))
+    await rig.ready_to_choose()
+    await say_no_after_the_test(rig)
+    await _use_second_listener(rig)
+    rig.playlist("Gym", ["Other 1"])
+    await rig.read_library()
+    await rig.choose("likes", "Gym")
+    rig.playlist("Late", ["Other 2"])
+    await to_the_end(rig)
+    assert held(rig)[1][1:] == [
+        ("Gym", [video_id("Other 1")]),
+        ("Late", [video_id("Other 2")]),
+    ]
+
+
+async def test_nothing_of_the_first_listener_is_left_in_the_end(rig: AppRig) -> None:
+    rig.playlist("Mix", tunes(6))
+    await rig.ready_to_choose()
+    await say_no_after_the_test(rig)
+    await _use_second_listener(rig)
+    rig.likes(["Other 1"])
+    await rig.read_library()
+    await rig.post("/finish")
+    assert saved(rig) == ({"Liked Songs"}, {"Other 1"})
+
+
+async def test_another_channel_after_another_listener(rig: AppRig) -> None:
+    """What was made is in the first channel, so it means nothing to the first listener now."""
+    rig.playlist("Mix", tunes(6))
+    await rig.ready_to_choose()
+    await say_no_after_the_test(rig)
+    back = await _use_second_listener(rig)
+    await rig.read_library()
+    use_second_channel(rig)
+    await rig.connect("youtube")
+    await back()
+    await rig.read_library()
+    await rig.choose("Mix")
+    await to_the_end(rig)
+    assert held(rig) == ([], [("Mix", videos(tunes(6)))])
 
 
 async def test_a_library_that_was_never_read(rig: AppRig) -> None:

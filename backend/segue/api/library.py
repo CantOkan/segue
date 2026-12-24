@@ -69,7 +69,9 @@ def _lists(session: Session, playlists: Sequence[TargetPlaylist] | None) -> list
             mode=row.mode,
             same_name=None if playlists is None else bool(same_name.get(row.id)),
         )
-        for row in session.scalars(select(SourceList).order_by(SourceList.id))
+        for row in session.scalars(
+            select(SourceList).where(SourceList.in_library).order_by(SourceList.id)
+        )
     ]
 
 

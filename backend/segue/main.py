@@ -57,7 +57,8 @@ def create_app(
     spotify = Spotify(settings, sign_ins, client, sleep)
     allowance = Allowance(sessions, YOUTUBE_LIMITS, clock)
     youtube = YouTube(settings, sign_ins, allowance, client, country)
-    reading = LibraryReading(sessions, spotify)
+    existing = ExistingPlaylists(sessions, youtube, clock)
+    reading = LibraryReading(sessions, spotify, sign_ins, existing)
     events = Events()
     runner = Runner(sessions, youtube, allowance, clock, sleep, events, source=spotify)
 
@@ -92,7 +93,7 @@ def create_app(
     app.state.youtube = youtube
     app.state.events = events
     app.state.runner = runner
-    app.state.existing = ExistingPlaylists(sessions, youtube, clock)
+    app.state.existing = existing
     app.state.forecaster = Forecaster(youtube.limits, allowance, clock)
     app.add_middleware(Guard, port=settings.port)
     add_routes(app)
