@@ -17,6 +17,7 @@ from segue.worker.status import SongStatus, song_statuses
 
 StopReason = Literal["done", "allowance", "signed_out", "repeated_failures", "paused"]
 ActiveState = Literal["testing", "running", "checking"]
+WaitingFor = Literal["youtube", "tomorrow"]
 
 ACTIVE_STATES: tuple[MigrationState, ...] = get_args(ActiveState)
 RETRY_DELAYS = (2, 4, 8, 16, 32)  # seconds, after "busy"
@@ -57,6 +58,20 @@ class Context:
         self.clock = clock
         self.sleep = sleep
         self.events = events
+        # Why nothing moves although the move is on: YouTube refused a search and is asked again
+        # in a few minutes, or the day's allowance for the next step is used up.
+        self.waiting_for: WaitingFor | None = None
+
+    def set_waiting_for(self, what: WaitingFor | None) -> None:
+        if what != self.waiting_for:
+            self.waiting_for = what
+            self.announce_state()
+
+    def announce_state(self) -> None:
+        """Tell the interface that the state of the move, or what it waits for, has changed."""
+        with self.sessions() as session:
+            state, reason = session.execute(select(Migration.state, Migration.pause_reason)).one()
+        self.events.publish({"type": "state", "state": state, "reason": reason})
 
     def migration_state(self) -> MigrationState:
         with self.sessions() as session:

@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, suppress
 from datetime import date
+from itertools import pairwise
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
@@ -409,13 +410,17 @@ async def moved(rig: Rig, *args: Any, **kwargs: Any) -> None:
 
 
 async def to_the_end(rig: Rig, state: str = "running") -> list[str]:
-    """Let the loop run until the move is finished; returns the states it went through."""
+    """Let the loop run until the move is finished; returns the states it went through.
+
+    A wait is announced with the state it happens in, so equal ones in a row count once.
+    """
     listener = Listener(rig.events)
     rig.set_state(state)
     async with running(rig):
         rig.runner.wake()
         await until(lambda: rig.migration()[0] == "finished")
-    return [event["state"] for event in await listener.stop() if event["type"] == "state"]
+    seen = [event["state"] for event in await listener.stop() if event["type"] == "state"]
+    return [new for old, new in pairwise([state, *seen]) if new != old]
 
 
 def playlist(rig: Rig, name: str) -> FakePlaylist:

@@ -135,16 +135,20 @@ class Searcher:
         """
         context = self._context
         is_over = False
-        while not is_over:
-            day = context.allowance.today()
-            for delay in (0, *DAILY_LIMIT_DELAYS):
-                await context.wait(delay)
-                try:
-                    return await context.retry_while_busy(partial(self._search, query))
-                except ServiceError as error:
-                    if not error.daily_limit:
-                        raise
-            is_over = context.allowance.today() == day
+        try:
+            while not is_over:
+                day = context.allowance.today()
+                for delay in (0, *DAILY_LIMIT_DELAYS):
+                    await context.wait(delay)
+                    try:
+                        return await context.retry_while_busy(partial(self._search, query))
+                    except ServiceError as error:
+                        if not error.daily_limit:
+                            raise
+                        context.set_waiting_for("youtube")
+                is_over = context.allowance.today() == day
+        finally:
+            context.set_waiting_for(None)
         context.allowance.mark_spent("searches")
         context.events.publish({"type": "allowance"})
         raise PassEnded("allowance", "allowance")

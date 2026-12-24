@@ -3,7 +3,7 @@
 import asyncio
 import logging
 from dataclasses import asdict
-from datetime import date
+from datetime import date, datetime
 
 from sqlalchemy import update
 from sqlalchemy.orm import Session, sessionmaker
@@ -14,7 +14,7 @@ from segue.errors import ErrorKind, ServiceError
 from segue.models import Migration, MigrationState
 from segue.sources.base import Source
 from segue.targets.base import Target
-from segue.worker.context import ACTIVE_STATES, Context, PassEnded, StopReason
+from segue.worker.context import ACTIVE_STATES, Context, PassEnded, StopReason, WaitingFor
 from segue.worker.events import Events
 from segue.worker.final_check import Report, final_check, is_waiting
 from segue.worker.old_data import refresh_old_matches
@@ -106,6 +106,15 @@ class Runner:
             self._finish(report)
         return "done", None
 
+    @property
+    def waiting_for(self) -> WaitingFor | None:
+        """What a move that is on waits for, if nothing moves now."""
+        return self._context.waiting_for
+
+    def announce(self) -> None:
+        """Tell the interface about a state that somebody else has changed."""
+        self._context.announce_state()
+
     async def idle(self) -> None:
         """Wait until no request and no saving is under way.
 
@@ -162,14 +171,22 @@ class Runner:
         finally:
             self._idle.set()
         if reason == "allowance":
-            while self._context.clock() < reset and not self._woken.is_set():
-                await self._nap()
+            await self._wait_until(reset)
         elif reason in ("signed_out", "repeated_failures"):
             self._change_state(state, "paused", kind)
         elif reason == "done" and state == "testing":
             self._change_state(state, "test_check", None)
         elif reason == "done" and state == "running":
             self._change_state(state, "checking", None)
+
+    async def _wait_until(self, reset: datetime) -> None:
+        """Wait for the next allowance day, or until something wakes the worker."""
+        try:
+            while self._context.clock() < reset and not self._woken.is_set():
+                self._context.set_waiting_for("tomorrow")
+                await self._nap()
+        finally:
+            self._context.set_waiting_for(None)
 
     async def _nap(self) -> None:
         """Sleep a minute at most, so that a computer that was asleep notices the new day."""
@@ -200,28 +217,23 @@ class Runner:
         with self._context.sessions.begin() as session:
             changed = _set_state(session, seen, new, reason)
         if changed:
-            self._announce(new, reason)
+            self._context.announce_state()
 
     def _finish(self, report: Report) -> None:
         """Save the report, unless the user gave the worker something to do since the check."""
-        new: MigrationState = "finished"
         with self._context.sessions.begin() as session:
             # First, for the lock: no song can be approved between the look and the commit.
-            if not _set_state(session, "checking", new, None):
+            if not _set_state(session, "checking", "finished", None):
                 return
             if is_waiting(session):
-                new = "running"
-                _set_state(session, "finished", new, None)
+                _set_state(session, "finished", "running", None)
             else:
                 session.execute(
                     update(Migration)
                     .where(Migration.id == 1)
                     .values(report=asdict(report), finished_at=self._context.clock())
                 )
-        self._announce(new, None)
-
-    def _announce(self, state: MigrationState, reason: ErrorKind | None) -> None:
-        self._context.events.publish({"type": "state", "state": state, "reason": reason})
+        self._context.announce_state()
 
 
 def _set_state(

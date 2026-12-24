@@ -261,6 +261,43 @@ async def test_waking_the_worker_sends_no_search_once_the_day_is_over(rig: Rig) 
     assert rig.status("Two") == "waiting"
 
 
+async def test_the_waits_say_what_they_are_for(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    rig.library(tunes(3))
+    rig.fake.limit_searches(1, [True, False])  # one short wait, and then the end of the day
+    during: list[tuple[float, str | None]] = []  # how long each sleep was, and what for
+
+    def note(seconds: float) -> None:
+        if not during or during[-1] != (seconds, rig.runner.waiting_for):
+            during.append((seconds, rig.runner.waiting_for))
+
+    rig.on_sleep = note
+    told: list[str | None] = []  # what the page finds when it hears of a change
+    publish = rig.events.publish
+
+    def noted(event: dict[str, Any]) -> None:
+        if event["type"] == "state":
+            told.append(rig.runner.waiting_for)
+        publish(event)
+
+    monkeypatch.setattr(rig.events, "publish", noted)
+    await to_the_end(rig)
+    #   gap of a second, the short wait, gap, all four waits, the night, and the next day
+    wait, night = (10.0, "youtube"), (60.0, "tomorrow")
+    assert [one for one in during if one[0] >= 10] == [wait, wait, night]
+    assert {what for seconds, what in during if seconds < 10} == {None}
+    waits = ["youtube", None, "youtube", None, "tomorrow", None]
+    assert told == [*waits, None, None]  # and then: checking, finished
+    assert rig.runner.waiting_for is None
+
+
+async def test_a_pause_during_a_wait_ends_it(rig: Rig) -> None:
+    rig.library(["One"])
+    rig.fake.limit_searches(0)
+    rig.on_sleep = lambda _: rig.set_state("paused") if len(rig.sleeps) == 3 else None
+    assert await rig.runner.run_once() == "paused"
+    assert rig.runner.waiting_for is None
+
+
 async def test_the_end_of_the_searches_is_announced(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
