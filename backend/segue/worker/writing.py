@@ -31,7 +31,6 @@ class _Job:
 
     write_id: int
     kind: WriteKind
-    attempts: int
     was_sent: bool  # sent before, and with the video the song has now (never for another one)
     track_id: int  # the song being moved, also when the write makes a playlist for it
     video_id: str
@@ -101,7 +100,6 @@ class Writer:
             return _Job(
                 write_id=write.id,
                 kind=write.kind,
-                attempts=write.attempts,
                 was_sent=write.attempts > 0
                 and (write.kind == "playlist" or write.video_id == match.video_id),
                 track_id=track_id,

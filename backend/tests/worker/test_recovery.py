@@ -218,10 +218,9 @@ async def test_a_song_that_got_another_video_is_sent_again(rig: Rig) -> None:
     assert get(rig, write.id).state == "done"
     assert get(rig, write.id).video_id == "v-Other"
     mix = next(p for p in rig.fake.playlists.values() if p.title == "Mix")
-    # The copy of the old video stays; the new video is added for each of the song's two entries.
-    assert sorted(i.video_id for i in mix.items) == sorted(
-        ["v-Other", "v-Other", "v-One", "v-Two", "v-Five"]
-    )
+    # The new video is added for each of the song's two entries, in Spotify's order. The copy of the
+    # old video stays, and the new songs push it to the end.
+    assert [i.video_id for i in mix.items] == ["v-Other", "v-Two", "v-Other", "v-Five", "v-One"]
 
 
 async def test_a_second_pass_after_recovery_has_nothing_to_recover(rig: Rig) -> None:
@@ -342,6 +341,25 @@ async def test_a_new_choice_during_a_busy_wait_is_looked_up_first(rig: Rig) -> N
     assert await rig.runner.run_once() == "done"
     assert rig.fake.writes_applied == 0
     assert rig.write("One", "like").state == "already_there"
+
+
+@pytest.mark.parametrize("kind", ["like", "entry"])
+async def test_a_new_choice_is_sent_although_the_old_video_landed(rig: Rig, kind: str) -> None:
+    if kind == "like":
+        rig.library(["One"])
+    else:
+        rig.library(playlists={"Mix": ["One"]})
+        rig.append_to("Mix")
+    rig.topic_video("Other", "v-Other")
+    rig.fake.lose_next_answer()  # the old video lands, but nobody hears of it
+    rig.on_sleep = lambda _: rig.approve("One", "v-Other")
+    assert await rig.runner.run_once() == "done"
+    if kind == "like":
+        assert rig.fake.like_order == ["v-One", "v-Other"]
+    else:
+        assert rig.on_youtube("Mix") == ["One", "Other"]
+    write = rig.write("One", kind)
+    assert (write.state, write.video_id) == ("done", "v-Other")
 
 
 async def test_a_skipped_song_that_landed_is_done_once(rig: Rig) -> None:
