@@ -80,9 +80,11 @@ export function Start() {
           <>
             {problem !== undefined && <Notice>{problem}</Notice>}
             <Button kind="main" onClick={start}>
-              {hasSongs
-                ? consent(plan, move.data.account_name ?? "YouTube")
-                : "Start the final check"}
+              {hasSongs ? (
+                <Consent plan={plan} account={move.data.account_name ?? "YouTube"} />
+              ) : (
+                "Start the final check"
+              )}
             </Button>
           </>
         ) : (
@@ -93,6 +95,17 @@ export function Start() {
         </Link>
       </div>
     </Page>
+  );
+}
+
+/** The name of the account is not split over two lines if it fits on one. */
+function Consent({ plan, account }: { plan: Plan; account: string }) {
+  const sentence = consent(plan, account);
+  return (
+    <>
+      {sentence.slice(0, -account.length)}
+      <bdi className="account">{account}</bdi>
+    </>
   );
 }
 

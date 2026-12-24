@@ -1,3 +1,9 @@
 .facts {
   margin-top: 44px;
 }
+
+.account {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
