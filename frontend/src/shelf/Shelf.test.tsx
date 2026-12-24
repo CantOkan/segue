@@ -30,6 +30,7 @@ function aShelfOnDayTwo(): Shelf {
   const kinds: Board["kind"][] = ["past", "today"];
   return {
     ...shelf,
+    next: { starts_at: "2026-12-24T08:05:00Z", songs: 84 },
     finishes_at: "2026-12-26T08:05:00Z",
     boards: shelf.boards.map((one, day) => ({
       ...one,
@@ -354,8 +355,19 @@ describe("under the shelf", () => {
     server();
     open("/");
     expect(await screen.findByText(/Expected to finish on Sat 26 Dec\./)).toBeVisible();
-    expect(screen.getByText("Why 84 a day?")).toBeVisible();
+    expect(screen.getByText("Why about 84 a day?")).toBeVisible();
     expect(screen.getByText(/Keep Spotify Premium until the final check is done\./)).toBeVisible();
+    expect(screen.getByText(/Open Segue once a day\./)).toBeVisible();
+  });
+
+  test("songs that were approved after the limit was used up go on tomorrow, though no board says so", async () => {
+    const approved = {
+      ...aShelf(["moved", "waiting"]),
+      next: { starts_at: "2026-12-25T08:05:00Z", songs: 1 },
+    };
+    server({ "GET /migration/shelf": approved }, { waiting_for: "tomorrow" });
+    open("/");
+    expect(await heading()).toHaveTextContent(/^Today’s songs are done\. The next one starts /);
     expect(screen.getByText(/Open Segue once a day\./)).toBeVisible();
   });
 

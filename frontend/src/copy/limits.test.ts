@@ -126,7 +126,7 @@ describe("the other restrictions", () => {
 
   test("why not more songs a day", () => {
     expect(copy.whyLimit("searches", { ...LIMITS, songs_per_day: 84 })).toEqual({
-      question: "Why 84 a day?",
+      question: "Why about 84 a day?",
       answer: "YouTube lets each person search 100 times a day, and some songs need two searches.",
     });
     expect(copy.whyLimit("writes", { ...LIMITS, songs_per_day: 84 })).toEqual({

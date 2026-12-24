@@ -215,13 +215,16 @@ export function aShelf(...boards: Song["status"][][]): Shelf {
       };
     }),
   );
+  const startOf = (day: number) => `2026-12-${24 + day}T08:00:00Z`;
+  const next = songs[1] ?? [];
   return {
     moved: boards.flat().filter((status) => status === "moved").length,
     total: id,
+    next: next.length === 0 ? null : { starts_at: startOf(1), songs: next.length },
     finishes_at: "2026-12-26T08:00:00Z",
     limited_by: "searches",
     boards: songs.map((one, day) => ({
-      starts_at: `2026-12-${24 + day}T08:00:00Z`,
+      starts_at: startOf(day),
       kind: day === 0 ? "today" : "planned",
       songs: one,
     })),

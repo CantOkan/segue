@@ -6,7 +6,7 @@ from datetime import datetime
 from sqlalchemy.orm import Session, sessionmaker
 
 from segue.allowance.ledger import Allowance
-from segue.api.shapes import Board, BoardKind, Shelf, ShelfSong
+from segue.api.shapes import Board, BoardKind, NextDay, Shelf, ShelfSong
 from segue.db import snapshot
 from segue.models import Migration, Track
 from segue.move.forecast import Forecast, Forecaster
@@ -46,6 +46,7 @@ def _after_clean_up(move: Migration, forecaster: Forecaster) -> Shelf:
     return Shelf(
         moved=report.get("songs_moved", 0),
         total=report.get("songs_total", 0),
+        next=None,
         finishes_at=nothing.finishes_at,
         limited_by=nothing.limited_by,
         boards=[],
@@ -74,6 +75,7 @@ def _shelf(session: Session, allowance: Allowance, forecaster: Forecaster) -> Sh
     return Shelf(
         moved=sum(1 for status in statuses.values() if status == "moved"),
         total=len(order),
+        next=_next_day(forecast),
         finishes_at=forecast.finishes_at,
         limited_by=forecast.limited_by,
         boards=[
@@ -85,6 +87,14 @@ def _shelf(session: Session, allowance: Allowance, forecaster: Forecaster) -> Sh
             for starts_at, track_ids in sorted(_days(tracks, order, forecast, allowance).items())
         ],
     )
+
+
+def _next_day(forecast: Forecast) -> NextDay | None:
+    """Not the first planned board: a song that was handled before stays on its old one."""
+    for starts_at, songs in forecast.boards[1:]:
+        if songs:
+            return NextDay(starts_at=starts_at, songs=len(songs))
+    return None
 
 
 def _days(

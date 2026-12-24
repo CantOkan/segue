@@ -48,7 +48,7 @@ export function Home({ move }: { move: Move }) {
     google !== undefined && connections.isFetchedAfterMount
       ? google.status === "connected"
       : move.pause_reason !== "signed_out";
-  const { boards, limited_by } = shelf.data;
+  const { boards, limited_by, next } = shelf.data;
   const { title, lead } = headingOf({
     move,
     shelf: shelf.data,
@@ -56,7 +56,6 @@ export function Home({ move }: { move: Move }) {
     nextReset: new Date(limits.data.next_reset),
   });
   const why = whyLimit(limited_by, limits.data);
-  const hasDaysToCome = boards.some((board) => board.kind === "planned");
 
   return (
     <Page title={title} lead={lead}>
@@ -73,7 +72,7 @@ export function Home({ move }: { move: Move }) {
       )}
       {view === "shelf" && <Shelf boards={boards} />}
       <div className="under-shelf">
-        {hasDaysToCome && (
+        {next !== null && (
           <>
             <p>
               <strong>{why.question}</strong> {why.answer}

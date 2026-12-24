@@ -39,7 +39,7 @@ export function whyLimit(
 ): { question: string; answer: string } {
   return limitedBy === "searches"
     ? {
-        question: `Why ${number(limits.songs_per_day)} a day?`,
+        question: `Why about ${number(limits.songs_per_day)} a day?`,
         answer: `${searchLimit(limits.searches_per_day)}.`,
       }
     : { question: "Why not more each day?", answer: writeLimit(limits.writes_per_day) };

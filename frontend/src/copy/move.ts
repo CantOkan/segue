@@ -109,6 +109,8 @@ export function pauseReason(reason: Move["pause_reason"], isSignedIn: boolean): 
       return "You’re signed in to Google again.";
     case "no_channel":
       return "This Google account has no YouTube channel. Create one on YouTube, then resume.";
+    case "unknown":
+      return "Something unexpected went wrong 10 times in a row. Resume to go on.";
     default: {
       const cause = SONGS_FAIL[reason];
       return cause === undefined

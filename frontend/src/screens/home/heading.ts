@@ -1,4 +1,4 @@
-import type { Move, Shelf } from "../../api/client";
+import type { Move, Shelf, ShelfSong } from "../../api/client";
 import { dayNumber, dayOf } from "../../copy/days";
 import { checkGoesOn, waiting } from "../../copy/limits";
 import { firstSentence, pauseReason } from "../../copy/move";
@@ -44,11 +44,9 @@ export function headingOf({ move, shelf, isSignedIn, nextReset }: Facts): {
     return say("YouTube asked Segue to slow down. It goes on by itself in a few minutes.");
   }
   if (move.waiting_for === "tomorrow") {
-    const next = shelf.boards.find((board) => board.kind === "planned");
+    const { next } = shelf;
     return say(
-      next === undefined
-        ? "Today’s songs are done."
-        : waiting(new Date(next.starts_at), next.songs.length),
+      next === null ? "Today’s songs are done." : waiting(new Date(next.starts_at), next.songs),
     );
   }
   return say("Today’s songs are moving.");
@@ -56,14 +54,20 @@ export function headingOf({ move, shelf, isSignedIn, nextReset }: Facts): {
 
 /** When the move ends, or what it is that does not end by itself. */
 function ending({ finishes_at, boards }: Shelf, isPaused: boolean): string {
-  if (finishes_at === null) {
-    const songs = boards.flatMap((board) => board.songs);
-    const undecided = songs.filter((song) => song.status === "review").length;
-    return undecided === 0
-      ? ""
-      : `${count(undecided, "song waits", "songs wait")} for your choice.`;
-  }
+  if (finishes_at === null) return needsYou(boards.flatMap((board) => board.songs));
   const last = new Date(finishes_at);
   const when = dayNumber(last) <= dayNumber(new Date()) ? "today" : `on ${dayOf(last)}`;
   return isPaused ? `If it goes on now, it should finish ${when}.` : `Expected to finish ${when}.`;
+}
+
+function needsYou(songs: ShelfSong[]): string {
+  const [undecided = 0, failed = 0] = (["review", "failed"] as const).map(
+    (status) => songs.filter((song) => song.status === status).length,
+  );
+  const choice = `${count(undecided, "song waits", "songs wait")} for your choice`;
+  if (failed === 0) return undecided === 0 ? "" : `${choice}.`;
+  const missing = "could not be moved.";
+  return undecided === 0
+    ? `${count(failed, "song")} ${missing}`
+    : `${choice}, ${number(failed)} ${missing}`;
 }

@@ -129,6 +129,38 @@ async def test_a_song_approved_later_waits_on_its_old_board(rig: AppRig) -> None
     assert {status for _, status in planned} == {"waiting"}
 
 
+async def test_next_is_the_first_day_after_today_that_moves_something(rig: AppRig) -> None:
+    rig.likes(tunes(120))
+    await rig.started()
+    await rig.asleep()
+    shelf = await rig.get("/migration/shelf")
+    planned = shelf["boards"][1]
+    assert shelf["next"] == {"starts_at": planned["starts_at"], "songs": len(planned["songs"])}
+    rig.next_day()
+    await rig.until_state("finished")
+    assert (await rig.get("/migration/shelf"))["next"] is None
+
+
+async def test_songs_approved_after_the_daily_limit_are_what_comes_next(rig: AppRig) -> None:
+    """They stay on the board of the day that handled them, so no planned board has them."""
+    rig.likes(["Fine", "Unsure", "Off"], videos=False)
+    rig.videos("Fine", "Off")
+    rig.unsure_video("Unsure")
+    await rig.started()
+    await rig.until_state("finished")
+    assert (await rig.get("/migration/shelf"))["next"] is None
+    rig.allowance.mark_spent("units")
+    await rig.post(f"/review/{rig.track_id('Unsure')}", {"video_id": video_id("Unsure")})
+    await rig.asleep()
+    assert (await rig.get("/migration"))["waiting_for"] == "tomorrow"
+    shelf = await rig.get("/migration/shelf")
+    assert boards(shelf) == [
+        ("today", [("Fine", "moved"), ("Unsure", "waiting"), ("Off", "moved")])
+    ]
+    assert shelf["next"] == {"starts_at": "2026-12-24T08:05:00Z", "songs": 1}
+    assert shelf["finishes_at"] == "2026-12-24T08:05:00Z"
+
+
 async def test_the_shelf_is_consistent_while_songs_are_moved(rig: AppRig) -> None:
     """It is read in other threads than the one in which the worker saves."""
     rig.likes(tunes(60))

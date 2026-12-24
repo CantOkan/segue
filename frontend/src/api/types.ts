@@ -629,6 +629,16 @@ export interface components {
             /** Restart Needed */
             restart_needed: boolean;
         };
+        /** NextDay */
+        NextDay: {
+            /**
+             * Starts At
+             * Format: date-time
+             */
+            starts_at: string;
+            /** Songs */
+            songs: number;
+        };
         /** Plan */
         Plan: {
             /** Days */
@@ -711,6 +721,7 @@ export interface components {
             moved: number;
             /** Total */
             total: number;
+            next: components["schemas"]["NextDay"] | null;
             /** Finishes At */
             finishes_at: string | null;
             /**

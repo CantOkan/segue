@@ -41,10 +41,20 @@ describe("while the move is on", () => {
     });
   });
 
-  test("today’s songs are done: the number and the time are those of the next board", () => {
+  test("today’s songs are done: the number and the time are those of the next day", () => {
     expect(heading({ waiting_for: "tomorrow" }).title).toBe(
       "Today’s songs are done. The next 84 start at 11:00.",
     );
+  });
+
+  test("songs that were approved after the limit was used up count, though no board of the next day has them", () => {
+    const approved = aShelf(["moved", "waiting", "waiting"]);
+    expect(
+      heading(
+        { waiting_for: "tomorrow" },
+        { shelf: { ...approved, next: { starts_at: "2026-12-25T08:05:00Z", songs: 2 } } },
+      ).title,
+    ).toBe("Today’s songs are done. The next 2 start at 11:05.");
   });
 
   test("YouTube wants a break", () => {
@@ -68,6 +78,22 @@ describe("while it checks", () => {
       title: "Checking that everything arrived.",
       lead: "1 of 3 songs moved. 2 songs wait for your choice.",
     });
+  });
+
+  test("songs that could not be moved wait for the user too", () => {
+    const lead = (...songs: Parameters<typeof aShelf>[0]) =>
+      heading(
+        { state: "checking" },
+        { shelf: { ...aShelf(["moved", ...songs]), finishes_at: null } },
+      ).lead;
+    expect(lead("review", "review", "failed")).toBe(
+      "1 of 4 songs moved. 2 songs wait for your choice, 1 could not be moved.",
+    );
+    expect(lead("review", "failed", "failed")).toBe(
+      "1 of 4 songs moved. 1 song waits for your choice, 2 could not be moved.",
+    );
+    expect(lead("failed")).toBe("1 of 2 songs moved. 1 song could not be moved.");
+    expect(lead("failed", "failed")).toBe("1 of 3 songs moved. 2 songs could not be moved.");
   });
 
   test("everything has moved", () => {
@@ -114,6 +140,10 @@ describe("while it is paused", () => {
     expect(heading({ state: "paused", pause_reason: "busy" })).toEqual({
       title: "YouTube didn’t respond several times in a row.",
       lead: `Wait a few minutes, then resume. ${PROGRESS}`,
+    });
+    expect(heading({ state: "paused", pause_reason: "unknown" })).toEqual({
+      title: "Something unexpected went wrong 10 times in a row.",
+      lead: `Resume to go on. ${PROGRESS}`,
     });
     expect(heading({ state: "paused", pause_reason: "rating_disabled" })).toEqual({
       title: "10 songs in a row failed because likes are turned off for the video.",

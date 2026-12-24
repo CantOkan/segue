@@ -200,9 +200,15 @@ class Board(Answer):
     songs: list[ShelfSong]
 
 
+class NextDay(Answer):
+    starts_at: datetime
+    songs: int  # those that were approved or are tried again count, too
+
+
 class Shelf(Answer):
     moved: int
     total: int
+    next: NextDay | None  # the first day after today that moves something
     finishes_at: datetime | None  # when the last day starts; null: nothing is left to do
     limited_by: LimitedBy
     boards: list[Board]
