@@ -9,13 +9,13 @@ from pydantic import TypeAdapter
 
 from segue.api.deps import (
     AllowanceDep,
+    CleanUpsDep,
     ClockDep,
     EventsDep,
     ExistingDep,
     ForecasterDep,
     RunnerDep,
     SessionsDep,
-    SignInsDep,
     refusals,
 )
 from segue.api.shapes import (
@@ -30,7 +30,7 @@ from segue.errors import NotPossible
 from segue.move import state
 from segue.move.info import move_info
 from segue.move.shelf import read_shelf
-from segue.worker.clean_up import MoveUnderWay, RestartNeeded, clean_up
+from segue.worker.clean_up import MoveUnderWay, RestartNeeded
 
 IDLE_WITHIN = 20  # seconds that the worker gets for its last step before the clean-up
 _STILL_BUSY = "The worker is still finishing its last step. Try again in a minute."
@@ -101,11 +101,7 @@ async def watch(events: EventsDep, sessions: SessionsDep) -> AsyncIterable[MoveE
 
 @router.post("/finish", responses=refusals(409))
 async def finish(
-    sessions: SessionsDep,
-    runner: RunnerDep,
-    sign_ins: SignInsDep,
-    clock: ClockDep,
-    existing: ExistingDep,
+    sessions: SessionsDep, runner: RunnerDep, clean_ups: CleanUpsDep, existing: ExistingDep
 ) -> FinishResult:
     """End the move, take back the access to Google and delete everything from YouTube."""
     state.refuse_while_active(sessions)
@@ -116,7 +112,7 @@ async def finish(
         raise NotPossible(_STILL_BUSY) from None
     restart_needed = False
     try:
-        was_revoked = await clean_up(sessions, sign_ins, clock)
+        was_revoked = await clean_ups.run()
     except MoveUnderWay:  # started again meanwhile
         raise NotPossible(state.PAUSE_FIRST) from None
     except RestartNeeded as done:

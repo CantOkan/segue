@@ -26,6 +26,7 @@ from segue.reading import LibraryReading
 from segue.signin import SignIns
 from segue.sources.spotify import Spotify
 from segue.targets.youtube import YOUTUBE_LIMITS, YouTube
+from segue.worker.clean_up import CleanUps
 from segue.worker.events import Events
 from segue.worker.runner import Runner
 
@@ -94,6 +95,7 @@ def create_app(
     app.state.events = events
     app.state.runner = runner
     app.state.existing = existing
+    app.state.clean_ups = CleanUps(sessions, sign_ins, clock)
     app.state.forecaster = Forecaster(youtube.limits, allowance, clock)
     app.add_middleware(Guard, port=settings.port)
     add_routes(app)

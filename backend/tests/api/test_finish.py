@@ -1,6 +1,7 @@
 """Ending the move, and what the server does when it stops."""
 
 import asyncio
+import time
 from collections.abc import AsyncIterator
 from typing import Any
 from unittest.mock import patch
@@ -12,9 +13,11 @@ from conftest import StepClock
 from fakes import Internet
 from fakes.spotify import FakeSpotify
 from fakes.youtube import FakeYouTube
+from sqlalchemy import Engine
 
 from segue.api import migration
 from segue.config import Settings
+from segue.db import erase_deleted
 
 pytestmark = pytest.mark.anyio
 
@@ -127,6 +130,21 @@ async def test_deleted_data_that_stays_until_the_next_start(rig: AppRig) -> None
     await rig.restart()
     assert (await rig.get("/migration"))["restart_needed"] is False
     assert await rig.post("/finish") == expected | {"restart_needed": False}
+
+
+async def test_ending_twice_at_once(rig: AppRig) -> None:
+    """Both would write the database file anew, and one of them would find it in use."""
+    rig.likes(tunes(6))
+    await rig.finished()
+
+    def slowly(engine: Engine) -> bool:
+        time.sleep(0.05)  # in a thread of its own
+        return erase_deleted(engine)
+
+    with patch("segue.worker.clean_up.erase_deleted", side_effect=slowly) as erase:
+        answers = await rig.at_once(("/finish", None), ("/finish", None))
+    assert answers == [(200, {"google_access_revoked": True, "restart_needed": False})] * 2
+    assert erase.call_count == 1
 
 
 async def test_ending_before_anything_was_moved(rig: AppRig) -> None:

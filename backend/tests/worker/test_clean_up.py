@@ -1,6 +1,7 @@
 """The clean-up: what it deletes, what it keeps and what it tells the user."""
 
 import asyncio
+import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import datetime
 from typing import Any
@@ -34,10 +35,11 @@ from helpers import (
     unselect,
     until,
 )
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import Engine, delete, func, select, update
 from sqlalchemy.exc import OperationalError
 
 from segue.config import Settings
+from segue.db import erase_deleted
 from segue.errors import ErrorKind
 from segue.library import export_json
 from segue.models import (
@@ -54,7 +56,7 @@ from segue.models import (
 )
 from segue.signin import SignInProblem
 from segue.worker import runner
-from segue.worker.clean_up import MoveUnderWay, RestartNeeded, clean_up
+from segue.worker.clean_up import CleanUps, MoveUnderWay, RestartNeeded, clean_up
 from segue.worker.final_check import Report
 
 pytestmark = pytest.mark.anyio
@@ -180,15 +182,56 @@ async def test_without_a_sign_in_google_has_confirmed_nothing(rig: Rig) -> None:
     assert rig.fake.requests_to("/revoke") == []
 
 
-async def test_two_clean_ups_at_once_do_the_work_once(rig: Rig) -> None:
+async def test_two_clean_ups_at_once_do_the_work_once(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
     rig.library(["One", "Two"], videos=False)
     rig.topic_video("One")
     await to_the_end(rig)
-    ends = await asyncio.gather(
-        *(clean_up(rig.sessions, rig.sign_ins, rig.clock) for _ in range(2))
-    )
-    assert ends == [True, True]
+    erased: list[Engine] = []
+
+    def erase(engine: Engine) -> bool:
+        erased.append(engine)
+        return erase_deleted(engine)
+
+    monkeypatch.setattr("segue.worker.clean_up.erase_deleted", erase)
+    clean_ups = CleanUps(rig.sessions, rig.sign_ins, rig.clock)
+    assert await asyncio.gather(clean_ups.run(), clean_ups.run()) == [True, True]
+    assert len(erased) == 1
     assert by_hand(rig) == [("song", "Two", f"{ARTIST} · {NOT_CHOSEN}", False)]
+
+
+async def test_a_clean_up_that_is_cancelled_is_waited_for(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its thread goes on, so the next one must neither touch the file nor report half the work."""
+    rig.library(["One"])
+    await to_the_end(rig)
+    reached, may_go_on = threading.Event(), threading.Event()
+    erased: list[Engine] = []
+
+    def slowly(engine: Engine) -> bool:
+        erased.append(engine)
+        reached.set()
+        may_go_on.wait(30)
+        return erase_deleted(engine)
+
+    monkeypatch.setattr("segue.worker.clean_up.erase_deleted", slowly)
+    clean_ups = CleanUps(rig.sessions, rig.sign_ins, rig.clock)
+    try:
+        first = asyncio.create_task(clean_ups.run())
+        await until(reached.is_set)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        second = asyncio.create_task(clean_ups.run())
+        await asyncio.sleep(0.05)
+        assert not second.done()
+    finally:
+        may_go_on.set()
+    assert await second is True
+    assert len(erased) == 1
+    assert b"v-One" not in stored_bytes(rig)
 
 
 async def test_nothing_is_deleted_if_the_move_goes_on_meanwhile(

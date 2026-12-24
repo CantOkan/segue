@@ -13,6 +13,7 @@ from segue.move.forecast import Forecaster
 from segue.reading import LibraryReading
 from segue.signin import SignIns
 from segue.targets.youtube import YouTube
+from segue.worker.clean_up import CleanUps
 from segue.worker.events import Events
 from segue.worker.runner import Runner
 
@@ -54,6 +55,10 @@ def get_runner(request: Request) -> Runner:
     return cast(Runner, request.app.state.runner)
 
 
+def get_clean_ups(request: Request) -> CleanUps:
+    return cast(CleanUps, request.app.state.clean_ups)
+
+
 def get_existing(request: Request) -> ExistingPlaylists:
     return cast(ExistingPlaylists, request.app.state.existing)
 
@@ -70,5 +75,6 @@ AllowanceDep = Annotated[Allowance, Depends(get_allowance)]
 YouTubeDep = Annotated[YouTube, Depends(get_youtube)]
 EventsDep = Annotated[Events, Depends(get_events)]
 RunnerDep = Annotated[Runner, Depends(get_runner)]
+CleanUpsDep = Annotated[CleanUps, Depends(get_clean_ups)]
 ExistingDep = Annotated[ExistingPlaylists, Depends(get_existing)]
 ForecasterDep = Annotated[Forecaster, Depends(get_forecaster)]

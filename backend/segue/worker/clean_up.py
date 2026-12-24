@@ -64,6 +64,40 @@ class RestartNeeded(Exception):
         self.access_revoked = access_revoked  # what `clean_up` would have returned
 
 
+class CleanUps:
+    """One for each app. It does one `clean_up` at a time.
+
+    Two at once would both write the database file anew, and one of them would find it in use.
+    """
+
+    def __init__(self, sessions: sessionmaker[Session], sign_ins: SignIns, clock: Clock) -> None:
+        self._sessions = sessions
+        self._sign_ins = sign_ins
+        self._clock = clock
+        self._lock = asyncio.Lock()
+        self._running: set[asyncio.Task[bool]] = set()
+
+    async def run(self) -> bool:
+        """`clean_up`, as soon as no other one is under way. See there.
+
+        As its own task: if this caller is cancelled, the thread that deletes everything goes on,
+        and the next caller has to wait for it.
+        """
+        task = asyncio.create_task(self._in_turn())
+        self._running.add(task)
+        task.add_done_callback(self._ended)
+        return await asyncio.shield(task)
+
+    async def _in_turn(self) -> bool:
+        async with self._lock:
+            return await clean_up(self._sessions, self._sign_ins, self._clock)
+
+    def _ended(self, task: asyncio.Task[bool]) -> None:
+        self._running.discard(task)
+        if not task.cancelled():
+            task.exception()  # looked at, so a caller that left cannot cause a warning
+
+
 async def clean_up(sessions: sessionmaker[Session], signins: SignIns, clock: Clock) -> bool:
     """End the move, sign out and delete everything that came from YouTube.
 
@@ -71,6 +105,7 @@ async def clean_up(sessions: sessionmaker[Session], signins: SignIns, clock: Clo
     Raises `MoveUnderWay` while the worker may run, and `RestartNeeded` if everything is deleted
     but the file could not be written anew. After a clean-up it only tells the same again. After a
     pause the worker can still be busy with its last request, so wait for `Runner.idle()` first.
+    The app calls it through `CleanUps`.
     """
     with sessions.begin() as session:
         migration = _end_move(session, clock())
