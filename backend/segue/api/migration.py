@@ -24,12 +24,14 @@ from segue.api.shapes import (
     MoveEvent,
     MoveInfo,
     Shelf,
+    SongTest,
     StateEvent,
 )
 from segue.errors import NotPossible
 from segue.move import state
 from segue.move.info import move_info
 from segue.move.shelf import read_shelf
+from segue.move.song_test import read_song_test
 from segue.worker.clean_up import MoveUnderWay, RestartNeeded
 
 IDLE_WITHIN = 20  # seconds that the worker gets for its last step before the clean-up
@@ -47,6 +49,11 @@ async def migration(sessions: SessionsDep, runner: RunnerDep) -> MoveInfo:
 @router.get("/migration/shelf")
 def shelf(sessions: SessionsDep, allowance: AllowanceDep, forecaster: ForecasterDep) -> Shelf:
     return read_shelf(sessions, allowance, forecaster)
+
+
+@router.get("/migration/test")
+def song_test(sessions: SessionsDep) -> SongTest:
+    return read_song_test(sessions)
 
 
 @router.post("/migration/test", responses=refusals(409))

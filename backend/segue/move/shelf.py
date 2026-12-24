@@ -20,7 +20,7 @@ from segue.worker.status import Failure, SongStatus, failures_of_songs, song_sta
 def read_shelf(
     sessions: sessionmaker[Session], allowance: Allowance, forecaster: Forecaster
 ) -> Shelf:
-    _plan_what_was_read(sessions)
+    plan_what_was_read(sessions)
     with snapshot(sessions) as session:
         move = session.get_one(Migration, 1)
         if move.cleaned_up_at is not None:
@@ -28,7 +28,7 @@ def read_shelf(
         return _shelf(session, allowance, forecaster)
 
 
-def _plan_what_was_read(sessions: sessionmaker[Session]) -> None:
+def plan_what_was_read(sessions: sessionmaker[Session]) -> None:
     """While the user chooses, a read can have added songs. Without planned writes they would
     count as moved. Later nothing is added without them."""
     with sessions() as session:

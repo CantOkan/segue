@@ -160,6 +160,20 @@ class MoveInfo(Answer):
     restart_needed: bool  # the next start of the app finishes the clean-up
 
 
+class TestPlace(Answer):
+    kind: ListKind
+    name: str
+    playlist_id: str | None  # on YouTube; null for the likes and for one that is still to be made
+    songs: list[int]
+
+
+class SongTest(Answer):
+    """What the 5-song test adds next or, in the state "test_check", what it has added."""
+
+    songs: list[int]  # the IDs that the shelf uses, in the order in which they are moved
+    places: list[TestPlace]  # a song can be in several
+
+
 class AppearedAnswer(Body):
     appeared: bool
 

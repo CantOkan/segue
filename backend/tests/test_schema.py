@@ -31,6 +31,7 @@ def test_every_route_is_in_the_schema() -> None:
         ("GET", "/api/migration"),
         ("GET", "/api/migration/shelf"),
         ("GET", EVENTS),
+        ("GET", "/api/migration/test"),
         ("POST", "/api/migration/test"),
         ("POST", "/api/migration/test/answer"),
         ("POST", "/api/migration/start"),

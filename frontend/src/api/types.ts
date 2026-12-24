@@ -164,7 +164,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Song Test */
+        get: operations["song_test_api_migration_test_get"];
         put?: never;
         /** Test */
         post: operations["test_api_migration_test_post"];
@@ -774,6 +775,16 @@ export interface components {
              */
             status: "moved" | "waiting" | "review" | "failed" | "skipped";
         };
+        /**
+         * SongTest
+         * @description What the 5-song test adds next or, in the state "test_check", what it has added.
+         */
+        SongTest: {
+            /** Songs */
+            songs: number[];
+            /** Places */
+            places: components["schemas"]["TestPlace"][];
+        };
         /** StateEvent */
         StateEvent: {
             /**
@@ -788,6 +799,20 @@ export interface components {
             state: "choosing" | "testing" | "test_check" | "ready" | "running" | "paused" | "checking" | "finished";
             /** Reason */
             reason: ("busy" | "allowance" | "signed_out" | "no_channel" | "video_removed" | "rating_disabled" | "playlist_full" | "playlist_gone" | "already_there" | "not_found_at_check" | "unknown") | null;
+        };
+        /** TestPlace */
+        TestPlace: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "liked" | "playlist";
+            /** Name */
+            name: string;
+            /** Playlist Id */
+            playlist_id: string | null;
+            /** Songs */
+            songs: number[];
         };
         /** UseCandidate */
         UseCandidate: {
@@ -1070,6 +1095,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Shelf"];
+                };
+            };
+        };
+    };
+    song_test_api_migration_test_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SongTest"];
                 };
             };
         };
