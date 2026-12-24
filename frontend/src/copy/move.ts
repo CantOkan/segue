@@ -90,7 +90,16 @@ export function byHand(items: Pick<ByHandItem, "kind">[]): string | undefined {
 const ARTISTS_ONLY =
   "Segue doesn’t follow artists for you. You’ll get a list with links so you can follow them yourself.";
 
-/** `isSignedIn`: to Google, which can be the case again since the pause. */
+/** Causes that lie in the songs. The others pass by themselves. */
+const SONGS_FAIL: Partial<Record<NonNullable<Move["pause_reason"]>, string>> = {
+  video_removed: "the video was removed",
+  rating_disabled: "likes are turned off for the video",
+  playlist_full: "the YouTube playlist is full",
+  playlist_gone: "the YouTube playlist no longer exists",
+};
+
+/** Why nothing moves, and what to do. `isSignedIn`: to Google, which can be the case again since
+ * the pause. */
 export function pauseReason(reason: Move["pause_reason"], isSignedIn: boolean): string {
   if (!isSignedIn) return "Access to Google has ended.";
   switch (reason) {
@@ -100,8 +109,12 @@ export function pauseReason(reason: Move["pause_reason"], isSignedIn: boolean): 
       return "You’re signed in to Google again.";
     case "no_channel":
       return "This Google account has no YouTube channel. Create one on YouTube, then resume.";
-    default:
-      return "YouTube didn’t respond several times in a row. Wait a few minutes, then resume.";
+    default: {
+      const cause = SONGS_FAIL[reason];
+      return cause === undefined
+        ? "YouTube didn’t respond several times in a row. Wait a few minutes, then resume."
+        : `10 songs in a row failed because ${cause}. Resume to go on with the next songs.`;
+    }
   }
 }
 

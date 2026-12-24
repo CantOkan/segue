@@ -31,10 +31,13 @@ function apply(client: QueryClient, askAgain: AskAgain, event: MoveEvent): void 
     }
     askAgain(SONG_TEST);
   } else if (event.type === "song") {
+    const before = client.getQueryData(queries.shelf.queryKey);
     client.setQueryData(queries.shelf.queryKey, (shelf) =>
       shelf === undefined ? undefined : withStatus(shelf, event.id, event.status),
     );
-    if (client.isFetching(queries.shelf) > 0) askAgain(queries.shelf.queryKey);
+    if (client.isFetching(queries.shelf) > 0 || changesMore(before, event)) {
+      askAgain(queries.shelf.queryKey);
+    }
     askAgain(SONG_TEST); // another song may take its place; costs nothing outside the test
   }
 }
@@ -57,7 +60,16 @@ function newAsker(client: QueryClient): { askAgain: AskAgain; stop: () => void }
   return { askAgain, stop };
 }
 
-type Status = Shelf["boards"][number]["songs"][number]["status"];
+/** What an event does not say: why a song failed, and that a song planned for a later day is now
+ * one of today's. */
+function changesMore(shelf: Shelf | undefined, { id, status }: SongEvent): boolean {
+  const board = shelf?.boards.find((one) => one.songs.some((song) => song.id === id));
+  if (board === undefined) return false;
+  return status === "failed" || status === "review" || board.kind === "planned";
+}
+
+type SongEvent = Extract<MoveEvent, { type: "song" }>;
+type Status = SongEvent["status"];
 
 /** The same shelf with one song changed. Everything else stays the same object, so that only
  * this song is drawn again. */

@@ -1,0 +1,157 @@
+import {
+  type CSSProperties,
+  type FocusEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+  memo,
+  useState,
+} from "react";
+import { useNavigate } from "react-router";
+import type { Board as BoardOfSongs, ShelfSong } from "../api/client";
+import { dayLabel } from "../copy/days";
+import { boardCounts, stateName } from "../copy/shelf";
+import { middleOf } from "./drawing";
+import { Spine } from "./Spine";
+
+export interface BoardProps {
+  board: BoardOfSongs;
+  /** How many seconds a full board holds. */
+  scale: number;
+}
+
+interface Props extends BoardProps {
+  /** Gives the focus to the spine at this place on the board above (-1) or below (1). */
+  onLeave: (board: string, step: 1 | -1, middle: number) => void;
+}
+
+/** The songs of one day. One stop of the Tab key; the arrow keys go from spine to spine. */
+export const Board = memo(function Board({ board, scale, onLeave }: Props) {
+  const navigate = useNavigate();
+  const { songs } = board;
+  // Songs by their ID, because the order can change when the shelf is read again.
+  const [pointed, setPointed] = useState<number>();
+  const [focused, setFocused] = useState<number>();
+  const [lastFocused, setLastFocused] = useState<number>();
+  const stop = songs.find((song) => song.id === lastFocused) ?? songs[0];
+  const openId = pointed ?? focused;
+  const open = songs.find((song) => song.id === openId);
+  const counts = boardCounts(songs);
+
+  /** The song whose spine this event is about. */
+  const songOf = (event: { target: EventTarget; currentTarget: HTMLElement }) => {
+    const spine = (event.target as Element).closest('[role="option"]');
+    return spine === null ? undefined : songs[[...event.currentTarget.children].indexOf(spine)];
+  };
+
+  const goTo = (song: ShelfSong | undefined) => {
+    if (song && needsUser(song)) void navigate(`/needs-you#song-${song.id}`);
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const song = songOf(event);
+    if (song === undefined || event.altKey || event.ctrlKey || event.metaKey) return;
+    const index = songs.indexOf(song);
+    const places: Partial<Record<string, number>> = {
+      ArrowLeft: index - 1,
+      ArrowRight: index + 1,
+      Home: 0,
+      End: songs.length - 1,
+    };
+    const place = places[event.key];
+    if (place !== undefined) {
+      (event.currentTarget.children[place] as HTMLElement | undefined)?.focus();
+    } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+      onLeave(board.starts_at, event.key === "ArrowUp" ? -1 : 1, middleOf(songs, index));
+    } else if (event.key === "Enter") {
+      goTo(song);
+    } else {
+      return;
+    }
+    event.preventDefault(); // the page does not scroll
+  };
+
+  return (
+    <li className={`board ${board.kind}`}>
+      <h2>
+        <Day board={board} />
+      </h2>
+      <div
+        role="listbox"
+        aria-orientation="horizontal"
+        tabIndex={-1} // the spines are what gets the focus
+        aria-label={[dayName(board), ...counts].join(", ")}
+        className="spines"
+        style={numbersOf(songs)}
+        onPointerOver={(event: PointerEvent<HTMLDivElement>) => {
+          setPointed(songOf(event)?.id);
+        }}
+        onPointerLeave={() => {
+          setPointed(undefined);
+        }}
+        onFocus={(event: FocusEvent<HTMLDivElement>) => {
+          const song = songOf(event);
+          if (song === undefined) return;
+          setFocused(song.id);
+          setLastFocused(song.id);
+        }}
+        onBlur={() => {
+          setFocused(undefined);
+        }}
+        onClick={(event: MouseEvent<HTMLDivElement>) => {
+          goTo(songOf(event));
+        }}
+        onKeyDown={onKeyDown}
+      >
+        {songs.map((song) => (
+          <Spine
+            key={song.id}
+            song={song}
+            scale={scale}
+            isOpen={song === open}
+            isStop={song === stop}
+          />
+        ))}
+      </div>
+      <div className="beside">
+        <p className={open ? "counts covered" : "counts"}>
+          {counts.map((one) => (
+            <span key={one}>{one}</span>
+          ))}
+        </p>
+        {open && (
+          // A screen reader has just heard the same from the spine.
+          <p className="reading" aria-hidden="true">
+            <bdi className="title">{open.title}</bdi>
+            <bdi>{open.artist}</bdi>
+            <span>{stateName(open.status)}</span>
+          </p>
+        )}
+      </div>
+    </li>
+  );
+});
+
+export function needsUser({ status }: ShelfSong): boolean {
+  return status === "review" || status === "failed";
+}
+
+function dayName({ kind, starts_at }: BoardOfSongs): string {
+  return kind === "today" ? "Today" : dayLabel(new Date(starts_at));
+}
+
+/** The name of a day is in the language of the browser, the rest of the page is not. */
+export function Day({ board }: { board: BoardOfSongs }) {
+  if (board.kind === "today") return "Today";
+  return (
+    <time dateTime={board.starts_at} lang={navigator.language}>
+      {dayName(board)}
+    </time>
+  );
+}
+
+/** For the narrowest that a spine can get, which the style sheet works out. */
+export function numbersOf(songs: ShelfSong[]): CSSProperties {
+  const raised = songs.filter(needsUser).length;
+  return { "--raised": raised, "--others": songs.length - raised } as CSSProperties;
+}

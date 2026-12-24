@@ -5,6 +5,7 @@ import type { MoveState } from "./api/client";
 import { useEvents } from "./api/events";
 import { queries } from "./api/queries";
 import { Choose } from "./screens/Choose";
+import { Home } from "./screens/Home";
 import { Privacy } from "./screens/Privacy";
 import { Setup } from "./screens/Setup";
 import { Start } from "./screens/Start";
@@ -71,7 +72,7 @@ function StartAddress() {
   if (move.data === undefined) return null;
   const isTestPaused = move.data.state === "paused" && !move.data.test_passed;
   const screen = isTestPaused ? "/test" : FITTING[move.data.state][0];
-  if (screen === "/") return <Page title="Shelf" />;
+  if (screen === "/") return <Home move={move.data} />;
   if (!isChoosing) return <Navigate to={screen} replace />;
   if (connected === undefined) return null;
   if (connected < 2 || library.data?.lists.length === 0) return <Navigate to="/setup" replace />;

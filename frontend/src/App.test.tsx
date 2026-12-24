@@ -58,7 +58,10 @@ test.each<[MoveState, string]>([
 test.each([
   ["nothing is connected", { "GET /connections": [noSpotify, noGoogle] }],
   ["only Spotify is connected", { "GET /connections": [spotify, noGoogle] }],
-  ["Google has to sign in again", { "GET /connections": [spotify, { ...google, status: "expired" }] }],
+  [
+    "Google has to sign in again",
+    { "GET /connections": [spotify, { ...google, status: "expired" }] },
+  ],
   ["the library is unread", { "GET /library": aLibrary() }],
 ])("while %s, it leads to Set up", async (_, more) => {
   const { asked } = server("choosing", more);
@@ -96,7 +99,9 @@ test("an error about something that is no longer needed does not stay", async ()
     FakeEventSource.send({ type: "state", state: "running", reason: null });
   });
   await waitFor(() => {
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Shelf");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+      "Today’s songs are moving.",
+    );
   });
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });

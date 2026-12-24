@@ -59,10 +59,23 @@ test("a song event changes only that song", async () => {
 
 test("a song that is no longer moved is not counted", async () => {
   const { result } = await listen();
-  send({ type: "song", id: 1, status: "failed" });
+  send({ type: "song", id: 1, status: "waiting" });
   await waitFor(() => {
     expect(result.current.shelf?.moved).toBe(0);
   });
+});
+
+test.each([
+  ["a song that fails, for the reason", 2, "failed"],
+  ["a song that goes to review", 2, "review"],
+  ["a song of another day, because it is on today’s board from now on", 3, "moved"],
+] as const)("the shelf is asked for again after %s", async (_, id, status) => {
+  const { result, asked } = await listen();
+  send({ type: "song", id, status });
+  await waitFor(() => {
+    expect(asked.map((one) => one.route)).toEqual(["GET /migration/shelf"]);
+  });
+  expect(result.current.shelf).toBeDefined(); // it stays while the new one is on its way
 });
 
 test("an unknown song and an unknown event change nothing", async () => {

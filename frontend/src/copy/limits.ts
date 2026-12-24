@@ -54,6 +54,11 @@ export function waiting(next: Date, songs: number, timeZone?: string): string {
   return `Today’s songs are done. The next ${those} ${start(next, timeZone)}.`;
 }
 
+/** The final check reads YouTube, and that has a daily limit too. */
+export function checkGoesOn(next: Date): string {
+  return `YouTube’s limit for today is used up. The check goes on ${start(next)}.`;
+}
+
 /** "at 11:00", or "on Sat 26 Dec at 11:00" if that is later than tomorrow. */
 function start(moment: Date, timeZone?: string): string {
   // English words, but 12 or 24 hours as people know them from the rest of their browser.

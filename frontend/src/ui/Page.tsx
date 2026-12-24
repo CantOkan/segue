@@ -1,5 +1,13 @@
-import { type ReactNode, type RefObject, createContext, useContext, useEffect, useRef } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+} from "react";
 import { useLocation } from "react-router";
+import { firstSentence } from "../copy/move";
 import { Footer } from "./Footer";
 import { Header } from "./Header";
 import { useKeepFocus } from "./useKeepFocus";
@@ -51,12 +59,23 @@ export function Page({ title, lead, children }: Props) {
       <Header />
       <main {...keepFocus}>
         <h1 id="content" tabIndex={-1} ref={heading}>
-          {title}
+          <Sentences text={title} />
         </h1>
         {lead !== undefined && <p className="lead">{lead}</p>}
         {children}
       </main>
       <Footer />
     </div>
+  );
+}
+
+/** A second sentence that does not fit next to the first one begins a new line. */
+function Sentences({ text }: { text: string }) {
+  const [first, rest] = firstSentence(text);
+  if (rest === "") return text;
+  return (
+    <>
+      <span>{first}</span> <span>{rest}</span>
+    </>
   );
 }

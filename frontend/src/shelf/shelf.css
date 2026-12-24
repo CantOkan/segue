@@ -1,0 +1,335 @@
+/* The boards. Each one is only laid out when it is on the screen, and then nothing is drawn outside
+   its box. So the box has room for raised spines and for the focus. */
+
+.source,
+.board {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr) 190px;
+  column-gap: 24px;
+}
+
+/* Beside the shelf, where its titles appear */
+.source .spotify {
+  grid-column: 3;
+}
+
+.source .spotify img {
+  margin: 26px 0 0;
+}
+
+.shelf {
+  padding: 0;
+  list-style: none;
+}
+
+.board {
+  --height: 54px;
+  align-items: end;
+  margin: 8px -8px 0;
+  padding: 22px 8px 4px;
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 84px;
+}
+
+.board.today {
+  --height: 112px;
+  margin-top: 20px;
+  contain-intrinsic-block-size: auto 142px;
+}
+
+.shelf h2 {
+  padding-bottom: 1px;
+  font: 600 19px/1 var(--condensed);
+}
+
+.shelf .planned h2 {
+  font-weight: 480;
+}
+
+.shelf .today h2 {
+  font-size: 26px;
+  font-weight: 760;
+}
+
+.spines {
+  display: flex;
+  align-items: flex-end;
+  height: calc(var(--height) + 4px);
+  border-bottom: 4px solid var(--ink);
+}
+
+.planned .spines {
+  height: calc(var(--height) + 2px);
+  border-bottom-width: 2px;
+}
+
+/* The spines. What is seen of one is its ::before, so that it can stand higher than its place. */
+
+.spine {
+  position: relative;
+  flex: 0 1 var(--width);
+  /* A board that gets too long makes its other spines narrower. */
+  min-width: max(1px, min(3px, (100% - 6px * var(--raised)) / max(var(--others), 1)));
+  height: var(--height);
+}
+
+.spine:is(.review, .failed) {
+  min-width: min(6px, (100% - 1px * var(--others)) / max(var(--raised), 1));
+  cursor: pointer;
+}
+
+.spine::before {
+  content: "";
+  position: absolute;
+  inset: 0 1px 0 0;
+  background: var(--petrol);
+}
+
+.spine.shade-1::before {
+  background: var(--petrol-2);
+}
+
+.spine.shade-2::before {
+  background: var(--petrol-3);
+}
+
+/* Neighbours share the line between them. */
+.spine:is(.waiting, .skipped)::before {
+  right: -1px;
+  border: 1px solid var(--waiting);
+  border-bottom: 0;
+  background: none;
+}
+
+.spine.skipped::before {
+  top: 40%;
+}
+
+.spine:is(.review, .failed)::before {
+  transform: translateY(-15px);
+}
+
+.spine.review::before {
+  border: 1.5px solid var(--ink);
+  background: var(--marigold);
+}
+
+.spine.failed::before {
+  background: var(--plum);
+  clip-path: polygon(0 0, 50% 9px, 100% 0, 100% 100%, 0 100%);
+}
+
+/* The open one */
+
+.spine.open {
+  z-index: 1;
+  flex: 0 0 26px;
+}
+
+.spine bdi {
+  position: absolute;
+  bottom: 7px;
+  left: 50%;
+  max-height: calc(var(--height) - 14px);
+  overflow: hidden;
+  color: var(--on-petrol);
+  font: 600 16px/1.2 var(--condensed);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  writing-mode: vertical-rl;
+  transform: translateX(-50%) rotate(180deg);
+}
+
+.spine bdi.upright {
+  top: 7px;
+  bottom: auto;
+  transform: translateX(-50%);
+}
+
+.spine:is(.waiting, .skipped) bdi {
+  color: var(--ink);
+}
+
+.spine.review bdi {
+  color: var(--on-marigold);
+}
+
+.spine:is(.review, .failed) bdi {
+  bottom: 22px;
+}
+
+/* The focus goes around what is seen. */
+.spine:focus-visible {
+  outline: none;
+}
+
+.spine:focus-visible::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  outline: 3px solid var(--ink);
+  outline-offset: 3px;
+}
+
+.spine:is(.review, .failed):focus-visible::after {
+  transform: translateY(-15px);
+}
+
+/* Beside a board: its counts, or the song of the open spine. That never changes the height. */
+
+.beside {
+  position: relative;
+  margin-bottom: -3px;
+  font-size: 16px;
+  line-height: 1.32;
+}
+
+.counts span {
+  display: block;
+}
+
+.counts.covered {
+  visibility: hidden;
+}
+
+.reading {
+  position: absolute;
+  inset: auto 0 0;
+}
+
+.reading > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reading .title {
+  display: -webkit-box;
+  font-weight: 680;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.days-after {
+  margin: 30px 0 0 128px;
+}
+
+.under-shelf {
+  margin-top: 52px;
+}
+
+.under-shelf-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 32px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .spines:is(:hover, :focus-within) .spine {
+    transition: flex-basis 120ms;
+  }
+
+  .spine.arrived::before {
+    animation: slide-down 240ms ease-out;
+  }
+
+  @keyframes slide-down {
+    from {
+      transform: translateY(-20px);
+    }
+  }
+}
+
+/* The list */
+
+.songs-of-days {
+  width: 100%;
+  max-width: 988px;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.songs-of-days thead th {
+  padding: 0 24px 6px 0;
+  border-bottom: 4px solid var(--ink);
+  font-size: 16px;
+  font-weight: 400;
+  text-align: left;
+}
+
+.songs-of-days thead th:first-child {
+  width: 128px;
+}
+
+.songs-of-days td,
+.songs-of-days tbody th {
+  padding: 10px 24px 10px 0;
+  border-bottom: 1px solid var(--ink-22);
+  overflow-wrap: anywhere;
+  text-align: left;
+  vertical-align: top;
+}
+
+.songs-of-days tbody th {
+  border-bottom: 1px solid var(--ink);
+}
+
+.songs-of-days .title {
+  font-weight: 600;
+}
+
+.songs-of-days .reason {
+  display: block;
+  font-size: 16px;
+}
+
+.songs-of-days .day {
+  position: sticky;
+  top: 10px;
+  font: 600 19px/1.32 var(--condensed);
+}
+
+@media (max-width: 640px) {
+  .board,
+  .board.today {
+    display: block;
+    margin: 12px -8px 0;
+    padding: 4px 8px;
+    contain-intrinsic-block-size: auto 100px;
+  }
+
+  .shelf h2 button {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: baseline;
+    gap: 10px 14px;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .board:has(.review, .failed) h2 button {
+    row-gap: 24px;
+  }
+
+  .shelf .counts {
+    font: 400 16px/1.32 var(--text);
+    text-align: right;
+  }
+
+  .shelf .spines {
+    grid-column: 1 / -1;
+  }
+
+  .days-after {
+    margin: 30px 0 0;
+  }
+}

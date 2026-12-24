@@ -3,9 +3,12 @@
   --background: #e6edee;
   --ink: #17263a;
   --petrol: #0b5a64;
+  --petrol-2: #17707b; /* only for the spines of moved songs, like the next one */
+  --petrol-3: #084650;
   --on-petrol: #fff;
   --waiting: #667a84;
   --marigold: #f0b429;
+  --on-marigold: #17263a;
   --plum: #8a1c4a;
 
   --ink-22: color-mix(in srgb, var(--ink) 22%, transparent);
@@ -21,6 +24,8 @@
     --background: #10242c;
     --ink: #e3eced;
     --petrol: #5cc0c7;
+    --petrol-2: #48a9b0;
+    --petrol-3: #79d0d6;
     --on-petrol: #10242c;
     --waiting: #647d87;
     --marigold: #f5c04a;

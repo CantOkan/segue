@@ -199,6 +199,14 @@ describe("during the test", () => {
     open("/test");
     await screen.findByRole("list", { name: "The test songs" });
     routes["GET /migration/test"] = { ...aSongTest(6), songs: [2, 3, 4, 5, 6] };
+    routes["GET /migration/shelf"] = aShelf([
+      "review",
+      "waiting",
+      "waiting",
+      "waiting",
+      "waiting",
+      "waiting",
+    ]);
     act(() => {
       FakeEventSource.send({ type: "song", id: 1, status: "review" });
     });

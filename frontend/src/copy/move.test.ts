@@ -109,6 +109,9 @@ test("every reason for a pause is said in a sentence", () => {
   expect(copy.pauseReason("signed_out", true)).toBe("You’re signed in to Google again.");
   expect(copy.pauseReason("busy", true)).toMatch(/resume\.$/);
   expect(copy.pauseReason("busy", false)).toBe("Access to Google has ended."); // it ended since
+  expect(copy.pauseReason("video_removed", true)).toBe(
+    "10 songs in a row failed because the video was removed. Resume to go on with the next songs.",
+  );
 });
 
 test("the first sentence and the rest", () => {

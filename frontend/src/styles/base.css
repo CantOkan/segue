@@ -81,6 +81,10 @@ h1 {
   text-wrap: balance;
 }
 
+h1 span {
+  display: inline-block;
+}
+
 /* It gets the focus from the page, not from the Tab key, and there is nothing to do with it. */
 [tabindex="-1"]:focus {
   outline: none;
