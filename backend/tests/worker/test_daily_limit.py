@@ -11,7 +11,7 @@ import httpx
 import pytest
 from conftest import StepClock
 from fakes import Internet
-from fakes.youtube import PROJECT_NUMBER, FakeYouTube
+from fakes.youtube import PROJECT_NUMBER, FakeYouTube, daily_limit_error
 from helpers import PHRASE, Listener, Rig, limits, open_rig, running, to_the_end, tunes, until
 
 from segue.config import Settings
@@ -204,6 +204,38 @@ async def test_other_busy_answers_keep_the_short_waits(rig: Rig) -> None:
     assert await rig.runner.run_once() == "done"
     assert rig.sleeps == [10] * 6 + [2, 4] + [10] * 12
     assert rig.status("One") == "moved"
+
+
+def late_in_the_day(rig: Rig, refusals: int) -> date:
+    """14 minutes before the next allowance day, with so many refusals to come. Returns that day.
+
+    The four waits take 15 minutes, so the fifth try of a search falls on the new day.
+    """
+    rig.fake.answer_next_call("search.list", daily_limit_error(), status=429, times=refusals)
+    rig.next_day()
+    day = rig.allowance.today()
+    rig.clock.advance(-14 * 60)
+    assert rig.allowance.today() < day
+    return day
+
+
+async def test_yesterdays_refusals_do_not_close_the_new_day(rig: Rig, sent_at: list[float]) -> None:
+    rig.library(["One", "Two"])
+    day = late_in_the_day(rig, refusals=5)
+    assert await rig.runner.run_once() == "done"
+    assert gaps(sent_at) == [60, 120, 240, 480, 1, 1]
+    assert [rig.handled_on(title) for title in ("One", "Two")] == [day, day]
+    assert rig.allowance.today() == day
+    assert rig.allowance.searches_left() == 100 - 3  # the last refusal and one for each song
+
+
+async def test_a_new_day_that_refuses_every_try_is_over_too(rig: Rig, sent_at: list[float]) -> None:
+    rig.library(["One"])
+    day = late_in_the_day(rig, refusals=10)
+    assert await rig.runner.run_once() == "allowance"
+    assert gaps(sent_at) == [60, 120, 240, 480, 1, 60, 120, 240, 480]
+    assert (rig.allowance.today(), rig.allowance.searches_left()) == (day, 0)
+    assert not has_match_row(rig, "One")
 
 
 async def test_waking_the_worker_sends_no_search_once_the_day_is_over(rig: Rig) -> None:

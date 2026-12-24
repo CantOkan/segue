@@ -131,15 +131,20 @@ class Searcher:
 
         YouTube does not stop at once when the day's searches run out: for a while some still
         get through between refusals. Only refusals after every one of the waits are the end.
+        If a new day began during the waits, they say nothing about it, and the waits start over.
         """
         context = self._context
-        for delay in (0, *DAILY_LIMIT_DELAYS):
-            await context.wait(delay)
-            try:
-                return await context.retry_while_busy(partial(self._search, query))
-            except ServiceError as error:
-                if not error.daily_limit:
-                    raise
+        is_over = False
+        while not is_over:
+            day = context.allowance.today()
+            for delay in (0, *DAILY_LIMIT_DELAYS):
+                await context.wait(delay)
+                try:
+                    return await context.retry_while_busy(partial(self._search, query))
+                except ServiceError as error:
+                    if not error.daily_limit:
+                        raise
+            is_over = context.allowance.today() == day
         context.allowance.mark_spent("searches")
         context.events.publish({"type": "allowance"})
         raise PassEnded("allowance", "allowance")
