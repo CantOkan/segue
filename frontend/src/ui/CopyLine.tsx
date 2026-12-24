@@ -8,14 +8,24 @@ export function CopyLine({ value, what }: { value: string; what: string }) {
   const isCopied = result === "copied";
 
   useEffect(() => {
-    if (!isCopied) return;
-    const timer = setTimeout(() => {
+    if (result === undefined) return;
+    const forget = () => {
       setResult(undefined);
-    }, 2000);
-    return () => {
-      clearTimeout(timer);
     };
-  }, [isCopied]);
+    if (result === "copied") {
+      const timer = setTimeout(forget, 2000);
+      return () => {
+        clearTimeout(timer);
+      };
+    }
+    // Until it is copied or the person goes on. In Safari a click gives a button no focus that
+    // could leave it, so the next element that gets the focus counts too.
+    const ends = ["copy", "focusout", "focusin"];
+    for (const type of ends) document.addEventListener(type, forget);
+    return () => {
+      for (const type of ends) document.removeEventListener(type, forget);
+    };
+  }, [result]);
 
   async function copy() {
     try {

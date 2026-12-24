@@ -40,7 +40,7 @@ export function Part({ connection, form, otherForm }: Props) {
     setIsSending(true);
     let isTaken = false;
     try {
-      if ((await otherForm.current?.keep()) ?? true) {
+      if ((await otherForm.current?.handOver()) ?? true) {
         const { open } = await api.connect(service, keys);
         isTaken = true;
         leaveFor(open);
@@ -53,6 +53,23 @@ export function Part({ connection, form, otherForm }: Props) {
     }
     setIsSending(false); // the Back button can bring this very page back
     return isTaken;
+  }
+
+  /** Lets the server remember keys without a sign-in, because leaving this page empties it. */
+  async function keep(keys: Keys): Promise<boolean> {
+    setRefusal(undefined);
+    try {
+      await api.connect(service, keys); // it remembers the keys of every attempt
+    } catch (error) {
+      const { message, isAnswer } = error as ApiError;
+      if (!isAnswer) throw error; // not about these keys, so the pressed button says it
+      setRefusal({ text: message, wasTyped: true });
+      return false;
+    }
+    client.setQueryData(queries.connections.queryKey, (all) =>
+      all?.map((one) => (one.service === service ? { ...one, has_keys: true } : one)),
+    );
+    return true;
   }
 
   const toggle = (
@@ -72,6 +89,7 @@ export function Part({ connection, form, otherForm }: Props) {
       ref={form}
       service={service}
       onConnect={connect}
+      onKeep={keep}
       asked={refusal?.wasTyped === false ? refusal.text : undefined}
       refused={refusal?.wasTyped ? refusal.text : undefined}
     />

@@ -1,5 +1,5 @@
 import { type Ref, type SubmitEvent, useImperativeHandle, useRef, useState } from "react";
-import { type Keys, type Service, api } from "../../api/client";
+import type { Keys, Service } from "../../api/client";
 import { Button } from "../../ui/Button";
 import { Field } from "../../ui/Field";
 import { Notice } from "../../ui/Notice";
@@ -9,9 +9,9 @@ import { GOOGLE_CLIENTS, GoogleSteps, SpotifySteps } from "./steps";
 
 export interface TypedKeys {
   focus: () => void;
-  /** Hands what is typed to the server, because leaving this page empties it. False if only half
-   * of it is there: then the form asks for the rest. */
-  keep: () => Promise<boolean>;
+  /** Hands what is typed to the server, because leaving this page empties it. False if that did
+   * not work: then this form has the focus and says why. */
+  handOver: () => Promise<boolean>;
 }
 
 interface Props {
@@ -19,6 +19,8 @@ interface Props {
   ref: Ref<TypedKeys>;
   /** True if the server took the keys. */
   onConnect: (keys: Keys) => Promise<boolean>;
+  /** The same, without going to the sign-in. */
+  onKeep: (keys: Keys) => Promise<boolean>;
   /** Why the keys have to be typed after all. */
   asked?: string;
   /** Why connecting with these keys did not work. */
@@ -34,13 +36,14 @@ const OR_NOTHING = {
 
 /** All steps, with the fields. What is typed stays in this component: no storage, and no cache of
  * TanStack Query. */
-export function ConnectForm({ service, ref, onConnect, asked, refused }: Props) {
+export function ConnectForm({ service, ref, onConnect, onKeep, asked, refused }: Props) {
   const [clientId, setClientId] = useState("");
   const [secret, setSecret] = useState("");
   const [isShown, setIsShown] = useState(false);
   const [missing, setMissing] = useState<{ field: "id" | "secret"; text: string }>();
   const idField = useRef<HTMLInputElement>(null);
   const secretField = useRef<HTMLInputElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
 
   const isGoogle = service === "youtube";
   const keys: Keys = isGoogle
@@ -58,12 +61,13 @@ export function ConnectForm({ service, ref, onConnect, asked, refused }: Props) 
 
   useImperativeHandle(ref, () => ({
     focus: () => idField.current?.focus(),
-    keep: async () => {
+    handOver: async () => {
       if (!keys.client_id && !keys.client_secret) return true;
       if (lacks(OR_NOTHING)) return false;
-      await api.connect(service, keys); // the server remembers the keys of every attempt
-      setSecret("");
-      return true;
+      const isTaken = await onKeep(keys);
+      if (isTaken) setSecret("");
+      else button.current?.focus(); // the reason is right above it
+      return isTaken;
     },
   }));
 
@@ -135,7 +139,7 @@ export function ConnectForm({ service, ref, onConnect, asked, refused }: Props) 
         connect={
           <>
             {refused && <Notice>{refused}</Notice>}
-            <Button kind="main" type="submit">
+            <Button ref={button} kind="main" type="submit">
               Connect {SERVICE_NAMES[service]}
             </Button>
           </>

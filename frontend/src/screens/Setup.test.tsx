@@ -1,4 +1,5 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
+import type { UserEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { leaveFor } from "../leave";
 import {
@@ -76,6 +77,34 @@ describe("the steps", () => {
     });
     expect(section.queryByRole("button", { name: /^Copied/ })).not.toBeInTheDocument();
     expect(section.getByRole("status")).toHaveTextContent("Press Ctrl+C or ⌘C to copy.");
+  });
+
+  test.each<[string, (user: UserEvent) => Promise<unknown>]>([
+    ["a copy with the keyboard", (user) => user.copy()],
+    ["the focus leaving", (user) => user.tab()],
+  ])("the words about the keyboard go away with %s", async (_, act_) => {
+    server();
+    const { user } = open("/setup");
+    const section = within(await part("Spotify"));
+    const write = vi.spyOn(navigator.clipboard, "writeText");
+    write.mockRejectedValue(new Error("not allowed"));
+    await user.click(section.getByRole("button", { name: /^Copy/ }));
+    await section.findByText(/Ctrl/);
+    await act_(user);
+    expect(section.queryByText(/Ctrl/)).not.toBeInTheDocument();
+  });
+
+  test("the words about the keyboard go away when the button can copy after all", async () => {
+    server();
+    const { user } = open("/setup");
+    const section = within(await part("Spotify"));
+    const write = vi.spyOn(navigator.clipboard, "writeText");
+    write.mockRejectedValueOnce(new Error("not allowed"));
+    await user.click(section.getByRole("button", { name: /^Copy/ }));
+    await section.findByText(/Ctrl/);
+    await user.click(section.getByRole("button", { name: /^Copy/ }));
+    expect(await section.findByRole("button", { name: /^Copied/ })).toBeVisible();
+    expect(section.queryByText(/Ctrl/)).not.toBeInTheDocument();
   });
 
   test("Setup says to keep Spotify Premium and which Google account to use", async () => {
@@ -268,10 +297,11 @@ describe("connecting", () => {
   describe("with something typed for the other service", () => {
     const SPOTIFY_PAGE = "https://accounts.example/a";
 
-    async function typedForGoogle(...keys: string[]) {
+    async function typedForGoogle(keys: string[], more: Record<string, unknown> = {}) {
       const { asked, routes } = server({
         "POST /connect/spotify": { open: SPOTIFY_PAGE },
         "POST /connect/youtube": { open: "https://google.example/a" },
+        ...more,
       });
       const { user } = open("/setup");
       const google = within(await part("Google"));
@@ -286,7 +316,7 @@ describe("connecting", () => {
     }
 
     test("the server remembers it, because leaving empties the page", async () => {
-      const { sent } = await typedForGoogle("my-id", "my-secret");
+      const { sent } = await typedForGoogle(["my-id", "my-secret"]);
       await waitFor(() => {
         expect(leaveFor).toHaveBeenCalledWith(SPOTIFY_PAGE);
       });
@@ -304,7 +334,7 @@ describe("connecting", () => {
       [["my-id", ""], 1, "Paste the client secret too, or empty the client ID."],
       [["", "my-secret"], 0, "Paste the client ID too, or empty the client secret."],
     ])("half of it cannot be remembered: %j", async (keys, missing, text) => {
-      const { fields, sent, user, google } = await typedForGoogle(...keys);
+      const { fields, sent, user, google } = await typedForGoogle(keys);
       const field = fields[missing] as HTMLElement;
       await waitFor(() => {
         expect(field).toHaveFocus();
@@ -320,6 +350,42 @@ describe("connecting", () => {
         expect(leaveFor).toHaveBeenCalledWith(SPOTIFY_PAGE);
       });
       expect(google.getByLabelText("Client ID")).toBeValid();
+    });
+
+    test("if Segue stops after it took them, the page still knows that it has them", async () => {
+      const { google, spotify, sent } = await typedForGoogle(["my-id", "my-secret"], {
+        "POST /connect/spotify": () => {
+          vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+          return Promise.reject(new TypeError("Failed to fetch"));
+        },
+      });
+      expect(await spotify.findByRole("alert")).toHaveTextContent("Segue isn’t running.");
+      expect(sent()).toHaveLength(2);
+      expect(google.getByRole("button", { name: "Connect Google" })).toBeVisible();
+      expect(google.getByRole("button", { name: /^Use other keys/ })).toBeVisible();
+      expect(google.queryByLabelText("Client secret")).not.toBeInTheDocument();
+      expect(screen.getAllByRole("alert")).toHaveLength(1);
+    });
+
+    test("a refusal of the other keys is shown where they were typed", async () => {
+      const { google, spotify, fields, sent } = await typedForGoogle(["my-id", "my-secret"], {
+        "POST /connect/youtube": refuse(422, "Google’s keys are not valid."),
+      });
+      expect(await google.findByRole("alert")).toHaveTextContent("Google’s keys are not valid.");
+      expect(spotify.queryByRole("alert")).not.toBeInTheDocument();
+      expect(google.getByRole("button", { name: "Connect Google" })).toHaveFocus();
+      expect(fields[1]).toHaveValue("my-secret");
+      expect(sent().map((one) => one.route)).toEqual(["POST /connect/youtube"]);
+      expect(leaveFor).not.toHaveBeenCalled();
+    });
+
+    test("if Segue does not answer at all, the pressed button says so", async () => {
+      const { google, spotify } = await typedForGoogle(["my-id", "my-secret"], {
+        "POST /connect/youtube": () => Promise.reject(new TypeError("Failed to fetch")),
+      });
+      expect(await spotify.findByRole("alert")).toHaveTextContent("Segue isn’t running.");
+      expect(google.queryByRole("alert")).not.toBeInTheDocument();
+      expect(google.getByLabelText("Client secret")).toHaveValue("my-secret");
     });
   });
 });
