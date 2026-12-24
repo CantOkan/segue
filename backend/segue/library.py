@@ -6,10 +6,10 @@ from collections.abc import Iterator
 from typing import Any
 from urllib.parse import quote
 
-from sqlalchemy import insert, select
+from sqlalchemy import delete, insert, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from segue.models import ByHandItem, Entry, SourceList, Track
+from segue.models import ByHandItem, Connection, Entry, Migration, SourceList, Track
 from segue.ref_code import new_ref_code
 from segue.sources.base import ByHand, Library, ReadList, SourceSong
 
@@ -19,13 +19,26 @@ _CSV_HEADER = ["list", "position", "title", "artists", "album", "spotify_id", "a
 _FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
 
 
-def save_library(sessions: sessionmaker[Session], library: Library) -> int:
+def library_is_read(session: Session) -> bool:
+    """Whether the saved library is the one of the Spotify account that the user signed in to."""
+    account = session.scalars(select(Migration.library_account)).one()
+    connection = session.get(Connection, "spotify")
+    return account is not None and (connection is None or connection.account_id == account)
+
+
+def save_library(
+    sessions: sessionmaker[Session], library: Library, *, account: str | None = None
+) -> int:
     """Save everything from one read, or nothing. Returns the number of new entries.
 
     Reading again adds only what is new: songs go at the end of their list, nothing is removed,
-    and what the user chose (selected, mode, done marks, handled dates) is kept.
+    and what the user chose (selected, mode, done marks, handled dates) is kept. Only the library
+    of another Spotify account replaces what was there. Once the move has begun there can be no
+    other, so `account` is not needed then.
     """
     with sessions.begin() as session:
+        if account is not None:
+            _make_room(session, account)
         tracks = _save_tracks(session, library)
         existing_refs = set(session.scalars(select(SourceList.ref_code)))
         added = 0
@@ -40,6 +53,16 @@ def save_library(sessions: sessionmaker[Session], library: Library) -> int:
 def _chunks(values: list[str]) -> Iterator[list[str]]:
     for start in range(0, len(values), _CHUNK):
         yield values[start : start + _CHUNK]
+
+
+def _make_room(session: Session, account: str) -> None:
+    move = session.get_one(Migration, 1)
+    if move.library_account not in (None, account):
+        # And with these, all that was planned, found or sent for them.
+        for table in (SourceList, Track, ByHandItem):
+            session.execute(delete(table))
+        move.first_lists = move.test_goal = None
+    move.library_account = account
 
 
 def _save_tracks(session: Session, library: Library) -> dict[str, int]:

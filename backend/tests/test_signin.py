@@ -329,7 +329,9 @@ async def test_a_failed_new_sign_in_keeps_the_old_connection(rig: Rig) -> None:
     ("state", "allowed"),
     [
         ("choosing", True),
-        ("finished", True),
+        ("test_check", False),
+        ("ready", False),
+        ("finished", False),
         ("testing", False),
         ("running", False),
         ("paused", False),

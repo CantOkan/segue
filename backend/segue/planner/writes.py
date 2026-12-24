@@ -5,14 +5,14 @@ from collections.abc import Collection, Iterator, Sequence
 from sqlalchemy import and_, delete, insert, or_, select
 from sqlalchemy.orm import Session
 
-from segue.models import Entry, Match, SourceList, Write
+from segue.models import Entry, Match, MatchState, SourceList, Write
 from segue.planner.estimate import SongCost
 from segue.planner.order import CHOSEN, song_order
 from segue.ref_code import new_ref_code
 
 _CHUNK = 500
 _UNFINISHED = ("waiting", "sending")
-_NOT_MOVING = ("review", "skipped", "failed")
+NOT_MOVING: tuple[MatchState, ...] = ("review", "skipped", "failed")
 # Writes that can be dropped and planned again without a loss. A creation that was sent cannot: it
 # may have landed, and only its code tells which playlist that is.
 _DROPPABLE = and_(Write.state == "waiting", or_(Write.kind != "playlist", Write.attempts == 0))
@@ -101,7 +101,7 @@ def _give_new_codes(session: Session, list_ids: Collection[object]) -> None:
 
 def song_costs(session: Session) -> list[SongCost]:
     """The songs that still have something to do, in order."""
-    blocked = set(session.scalars(select(Match.track_id).where(Match.state.in_(_NOT_MOVING))))
+    blocked = set(session.scalars(select(Match.track_id).where(Match.state.in_(NOT_MOVING))))
     searched = set(session.scalars(select(Match.track_id).where(Match.state != "waiting")))
     writes: dict[int, int] = {}
     lists_of: dict[int, set[int]] = {}

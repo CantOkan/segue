@@ -30,7 +30,7 @@ def save_choice(
     """
     with sessions.begin() as session:
         move = locked_move(session)
-        allow_choice(move)
+        allow_choice(session, move)
         lists = {row.id: row for row in session.scalars(select(SourceList))}
         modes = _wanted(request, lists)
         existing = with_same_name(session, playlists)

@@ -25,6 +25,7 @@ from segue.config import Settings
 from segue.crypto import Vault
 from segue.errors import ServiceError, VaultError
 from segue.models import Connection, Migration
+from segue.move.new_account import plan_for_new_channel
 
 log = logging.getLogger(__name__)
 
@@ -42,7 +43,6 @@ _DEFAULT_LIFETIME = 3600
 _NAMES = {"spotify": "Spotify", "youtube": "Google"}
 # What a service says when only signing in again will help.
 _REJECTED = ("invalid_grant", "invalid_client", "unauthorized_client")
-_FREE_STATES = ("choosing", "finished")  # a different account may sign in only then
 
 
 class SignInProblem(Exception):
@@ -313,9 +313,10 @@ class SignIns:
                 raise SignInProblem("expired_link")
             row = session.get(Connection, service)
             if row is not None and row.account_id != account_id:
-                state = session.scalar(select(Migration.state))
-                if state not in _FREE_STATES:
+                if session.scalar(select(Migration.state)) != "choosing":
                     raise SignInProblem("other_account")
+                if service == "youtube":  # after another Spotify account, the library is unread
+                    plan_for_new_channel(session)
             if row is None:
                 row = Connection(service=service)
                 session.add(row)

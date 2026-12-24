@@ -64,6 +64,7 @@ def upgrade() -> None:
         sa.Column("test_goal", sa.Integer(), nullable=True),
         sa.Column("first_lists", sa.JSON(), nullable=True),
         sa.Column("country", sa.String(), nullable=True),
+        sa.Column("library_account", sa.String(), nullable=True),
         sa.Column("started_at", sa.DateTime(), nullable=True),
         sa.Column("finished_at", sa.DateTime(), nullable=True),
         sa.Column("report", sa.JSON(), nullable=True),

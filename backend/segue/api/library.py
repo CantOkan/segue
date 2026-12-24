@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from segue.api.deps import ExistingDep, ReadingDep, SessionsDep, refusals
 from segue.api.shapes import LibraryInfo, LibraryList, ReadingStarted
 from segue.errors import NotPossible, ServiceError
-from segue.library import export_csv, export_json
+from segue.library import export_csv, export_json, library_is_read
 from segue.models import Entry, SourceList
 from segue.move.existing import with_same_name
 from segue.move.state import refuse_after_clean_up
@@ -36,7 +36,7 @@ async def library(reading: ReadingDep, sessions: SessionsDep, existing: Existing
     except ServiceError:  # YouTube could not be asked; the lists are shown without its answer
         playlists = None
     with sessions() as session:
-        lists = _lists(session, playlists)
+        lists = _lists(session, playlists) if library_is_read(session) else []
     return LibraryInfo(lists=lists, reading=reading.message, problem=reading.problem)
 
 

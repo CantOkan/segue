@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from segue.db import open_database
 from segue.library import export_csv, export_json, save_library
-from segue.models import ByHandItem, Entry, SourceList, Track
+from segue.models import ByHandItem, Entry, Match, Migration, SourceList, Track, Write
 from segue.sources.base import ByHand, Library, ReadList, SourceSong
 
 
@@ -234,6 +234,37 @@ def test_a_save_that_fails_halfway_saves_nothing(sessions: sessionmaker[Session]
         1,
     )
     assert count(sessions, ByHandItem) == 0
+
+
+def test_another_account_replaces_the_library_or_changes_nothing(
+    sessions: sessionmaker[Session],
+) -> None:
+    save_library(
+        sessions,
+        library(liked([song(1), song(2)]), playlist("a", [song(2)]), by_hand=(by_hand("album:1"),)),
+        account="listener-1",
+    )
+    with sessions.begin() as session:
+        for track in session.scalars(select(Track)).all():
+            session.add(Match(track_id=track.id))
+        listed = session.scalars(select(SourceList)).first()
+        assert listed is not None
+        session.add(Write(key="playlist:1", kind="playlist", list_id=listed.id))
+        session.get_one(Migration, 1).first_lists = [listed.id]
+    everything = (SourceList, Entry, Track, Match, Write, ByHandItem)
+    before = [count(sessions, table) for table in everything]
+    assert before == [2, 3, 2, 2, 1, 1]
+    with pytest.raises(IntegrityError):
+        save_library(
+            sessions, library(playlist("bad", [song(4)], movable="wrong")), account="listener-2"
+        )
+    assert [count(sessions, table) for table in everything] == before
+
+    assert save_library(sessions, library(liked([song(2)])), account="listener-2") == 1
+    assert [count(sessions, table) for table in everything] == [1, 1, 1, 0, 0, 0]
+    with sessions() as session:
+        move = session.get_one(Migration, 1)
+    assert (move.library_account, move.first_lists) == ("listener-2", None)
 
 
 def test_an_empty_library(sessions: sessionmaker[Session]) -> None:

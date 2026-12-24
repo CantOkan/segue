@@ -234,7 +234,7 @@ async def test_no_query_for_each_song(rig: AppRig) -> None:
     sent: dict[int, dict[str, int]] = {}
     for songs in (100, 1_000):
         _big_library(rig, songs)
-        rig.change_migration(state="ready")
+        rig.change_migration(state="ready", library_account=rig.spotify.account["id"])
         with rig.sessions() as session:
             lists = session.scalars(select(SourceList.id)).all()
             writes = session.scalars(select(Write.id)).all()

@@ -3,7 +3,7 @@ import logging
 from fastapi import APIRouter
 from fastapi.responses import RedirectResponse
 
-from segue.api.deps import SessionsDep, SignInsDep, refusals
+from segue.api.deps import ExistingDep, SessionsDep, SignInsDep, refusals
 from segue.api.shapes import ConnectionInfo, SignInAddress, SignInStart
 from segue.errors import Unusable
 from segue.move.state import refuse_after_clean_up
@@ -49,6 +49,7 @@ def connect(
 async def callback(
     service: Service,
     sign_ins: SignInsDep,
+    existing: ExistingDep,
     state: str = "",
     code: str | None = None,
     error: str | None = None,
@@ -58,6 +59,8 @@ async def callback(
         await sign_ins.finish(service, state, code, error)
     except SignInProblem as problem:
         return RedirectResponse(f"/setup?problem={problem.code}", status_code=303)
+    if service == "youtube":
+        existing.forget()  # it may be another account, or the same after a change on YouTube
     return RedirectResponse("/setup", status_code=303)
 
 

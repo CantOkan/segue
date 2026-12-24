@@ -90,6 +90,8 @@ class Migration(Base):
     test_goal: Mapped[int | None] = mapped_column()
     first_lists: Mapped[list[int] | None] = mapped_column(JSON)
     country: Mapped[str | None] = mapped_column(String)
+    # The Spotify account that the saved library was read from. None: nothing was read yet.
+    library_account: Mapped[str | None] = mapped_column(String)
     started_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
     finished_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
     report: Mapped[dict[str, Any] | None] = mapped_column(JSON)

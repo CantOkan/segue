@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from segue.errors import ServiceError
 from segue.library import save_library
-from segue.models import Migration
+from segue.models import Connection, Migration
 from segue.sources.base import Source
 
 log = logging.getLogger(__name__)
@@ -21,6 +21,10 @@ PROBLEMS = {
 }
 SAVE_PROBLEM = "The library could not be saved. Nothing was changed. Try again."
 MOVE_STARTED = "A move started while the library was being read, so nothing was saved."
+OTHER_ACCOUNT = (
+    "Another Spotify account signed in while the library was being read, so nothing was saved. "
+    "Read it again."
+)
 
 
 class LibraryReading:
@@ -56,17 +60,26 @@ class LibraryReading:
         with contextlib.suppress(asyncio.CancelledError):
             await task
 
+    def _account(self) -> str | None:
+        with self._sessions() as session:
+            return session.scalar(
+                select(Connection.account_id).where(Connection.service == "spotify")
+            )
+
     def _progress(self, message: str) -> None:
         self.message = message  # names can be in it, so it is shown but never logged
 
     async def _run(self) -> None:
         try:
+            account = self._account()
             library = await self._source.read(self._progress)
             self.message = "Saving your library"
             if not self.can_start():
                 self.problem = MOVE_STARTED
-                return
-            save_library(self._sessions, library)
+            elif account is None or self._account() != account:
+                self.problem = OTHER_ACCOUNT
+            else:
+                save_library(self._sessions, library, account=account)
         except asyncio.CancelledError:
             raise
         except ServiceError as error:

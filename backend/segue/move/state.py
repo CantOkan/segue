@@ -11,6 +11,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from segue.errors import NotPossible
+from segue.library import library_is_read
 from segue.models import Connection, Migration, MigrationState
 from segue.planner.writes import song_costs, sync_writes
 from segue.signin import Service
@@ -18,6 +19,7 @@ from segue.worker.context import ACTIVE_STATES
 
 CLEANED_UP = "This move is finished and its data was removed."
 PAUSE_FIRST = "Pause the move first."
+_READ_FIRST = "Read your Spotify library first."
 _NOT_YET: dict[MigrationState, str] = {
     "choosing": "Test with 5 songs first.",
     "testing": "The test with 5 songs is still running.",
@@ -52,11 +54,12 @@ def refuse_after_the_start(sessions: sessionmaker[Session]) -> None:
     """For a new choice, before YouTube is asked for it. Saving it looks again."""
     refuse_after_clean_up(sessions)
     with sessions() as session:
-        allow_choice(session.get_one(Migration, 1))
+        allow_choice(session, session.get_one(Migration, 1))
 
 
-def allow_choice(move: Migration) -> None:
+def allow_choice(session: Session, move: Migration) -> None:
     _allow(move, ("choosing", "ready"), "What to move can only be changed before the move starts.")
+    _need_library(session)
 
 
 def refuse_while_active(sessions: sessionmaker[Session]) -> None:
@@ -71,6 +74,7 @@ def start_test(sessions: sessionmaker[Session]) -> None:
         _allow(move, ("choosing",), "The test can only start while you choose what to move.")
         _need_connection(session, "spotify")
         _need_connection(session, "youtube")
+        _need_library(session)
         sync_writes(session)  # the user may have read the library again since the last plan
         if not song_costs(session):
             raise NotPossible("There is nothing to move. Choose at least one song first.")
@@ -133,6 +137,11 @@ def _allow(move: Migration, states: Sequence[MigrationState], otherwise: str) ->
 def _change(move: Migration, state: MigrationState) -> None:
     move.state = state
     move.pause_reason = None
+
+
+def _need_library(session: Session) -> None:
+    if not library_is_read(session):
+        raise NotPossible(_READ_FIRST)
 
 
 def _need_connection(session: Session, service: Service) -> None:
