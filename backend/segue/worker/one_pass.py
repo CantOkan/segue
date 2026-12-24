@@ -1,5 +1,6 @@
 """One walk through the plan, song by song."""
 
+from collections.abc import Collection
 from itertools import chain
 
 from sqlalchemy import select, update
@@ -16,10 +17,10 @@ from segue.worker.writing import Writer
 
 
 class Pass:
-    def __init__(self, context: Context, searcher: Searcher) -> None:
+    def __init__(self, context: Context, searcher: Searcher, created: Collection[int]) -> None:
         self._context = context
         self._searcher = searcher
-        self._writer = Writer(context)
+        self._writer = Writer(context, created)
         self._plan: list[int] = []
         # For each kind that the last song failed with: how many songs in a row did.
         self._in_a_row: dict[ErrorKind, int] = {}

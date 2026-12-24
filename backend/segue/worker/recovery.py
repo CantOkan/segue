@@ -52,15 +52,11 @@ def finished_copies(session: Session, list_id: int, video_id: str) -> int:
 
 
 async def find_landed(
-    sessions: sessionmaker[Session],
-    target: Target,
-    write_id: int,
-    wanted: str | None = None,
+    sessions: sessionmaker[Session], target: Target, write_id: int
 ) -> Landed | None:
     """Look for an unfinished write on the target. None: it is not there.
 
-    It looks for the video that the write used. If `wanted` is given and the write used
-    another video, nothing of what is wanted was sent.
+    It looks for the video that the write used, which may not be its song's video any more.
     """
     with sessions() as session:
         write = session.get_one(Write, write_id)
@@ -79,7 +75,7 @@ async def find_landed(
             if mark in playlist.description:
                 return Landed(playlist.id)
         return None
-    if video_id is None or (wanted is not None and video_id != wanted):
+    if video_id is None:
         return None  # nothing of this video was sent
     if write.kind == "like":
         return Landed() if video_id in await target.liked_among([video_id]) else None
@@ -89,62 +85,76 @@ async def find_landed(
     return Landed() if copies > finished else None
 
 
-async def recover(context: Context) -> None:
+async def recover(context: Context) -> set[int]:
     """Settle every write that was being sent when the process died.
 
     Afterwards each of them is `done` or `waiting`, never `sending`: positions in new playlists
     count finished entries, so they must be right before anything is sent. Whatever ends the
-    pass (the allowance, a signed-out account) comes out as `PassEnded` and leaves the rest
-    as it is. A target that stays busy raises its `ServiceError`.
+    pass (the allowance, a signed-out account, a pause) comes out as `PassEnded` and leaves the
+    rest as it is. A target that stays busy raises its `ServiceError`. Any other failure of a
+    lookup puts the write back to `waiting`: the normal flow fails it with the right reason.
+
+    Returns the lists whose playlist was found here, so that the worker knows it is new.
     """
     with context.sessions() as session:
         found = session.execute(
             select(Write.id, Write.kind).where(Write.state == "sending").order_by(Write.id)
         ).all()
+    created: set[int] = set()
     # Playlists first: entries need the playlist's ID.
     for write_id, kind in sorted(found, key=lambda row: row.kind != "playlist"):
         if kind == "like":
             _back_to_waiting(context.sessions, write_id)  # the worker asks before each like
         else:
-            await _settle(context, write_id)
+            list_id = await _settle(context, write_id)
+            if list_id is not None and kind == "playlist":
+                created.add(list_id)
+    return created
 
 
-async def _settle(context: Context, write_id: int) -> None:
+async def _settle(context: Context, write_id: int) -> int | None:
+    """Returns the list of a playlist write that turned out to be done."""
     with context.sessions() as session:
         write = session.get_one(Write, write_id)
         match = session.get(Match, write.track_id) if write.track_id is not None else None
         video_id = write.video_id
-        is_stale = write.kind == "entry" and (
-            video_id is None
-            or match is None
-            or match.state != "matched"
-            or match.video_id != video_id
-        )
         list_id = write.list_id
-    if is_stale:  # the user chose another video: what was sent does not count
+        is_entry = write.kind == "entry"
+        # The user chose another video: what was sent does not count for the song.
+        is_stale = is_entry and (video_id is None or match is None or match.video_id != video_id)
+    if is_stale:
         _back_to_waiting(context.sessions, write_id, forget_video=True)
-        return
+        return None
     try:
         landed = await _look(context, write_id)
     except ServiceError as error:
-        if error.kind != "playlist_gone":
+        if error.kind == "busy":
             raise
-        landed = None  # the normal flow fails the entry with the right reason
+        landed = None  # the normal flow fails the write with the right reason
     if landed is None:
         _back_to_waiting(context.sessions, write_id)
-        return
+        return None
     with context.sessions.begin() as session:
-        result = session.execute(
+        result = session.execute(  # first, for the lock: nobody can change the match meanwhile
             update(Write)
             .where(Write.id == write_id, Write.state == "sending")
             .values(state="done", error_kind=None, done_on=context.allowance.today())
         )
-        if landed.playlist_id is not None and result.rowcount == 1:  # type: ignore[attr-defined]
+        if result.rowcount != 1:  # type: ignore[attr-defined]
+            return None
+        match = session.get(Match, match.track_id) if match is not None else None
+        if is_entry and (match is None or match.video_id != video_id):
+            # Chosen again while the target was asked: that video has to be sent.
             session.execute(
-                update(SourceList)
-                .where(SourceList.id == list_id)
-                .values(target_id=landed.playlist_id)
+                update(Write).where(Write.id == write_id).values(state="waiting", video_id=None)
             )
+            return None
+        if landed.playlist_id is None:
+            return None
+        session.execute(
+            update(SourceList).where(SourceList.id == list_id).values(target_id=landed.playlist_id)
+        )
+    return list_id
 
 
 async def _look(context: Context, write_id: int) -> Landed | None:

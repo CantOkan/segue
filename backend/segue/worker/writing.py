@@ -1,6 +1,6 @@
 """Sending a song's writes: the playlists it needs, its like, its playlist entries."""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass
 
 from sqlalchemy import func, select, update
@@ -32,6 +32,7 @@ class _Job:
     write_id: int
     kind: WriteKind
     attempts: int
+    was_sent: bool  # sent before, and with the video the song has now (never for another one)
     track_id: int  # the song being moved, also when the write makes a playlist for it
     video_id: str
     list_id: int
@@ -43,13 +44,16 @@ class _Job:
 class Writer:
     """Lives for one pass, and remembers for that long what the target playlists hold."""
 
-    def __init__(self, context: Context) -> None:
+    def __init__(self, context: Context, created: Collection[int] = ()) -> None:
         self._context = context
         # All by list ID.
         self._contents: dict[int, list[str]] = {}  # only the numbers matter, not the order
         self._untouched: set[int] = set()  # new playlists to which no entry was added yet
         # Also by kind of write: the songs that failed in a row, and the kind of all these failures.
         self._failures: dict[tuple[int, WriteKind], tuple[ErrorKind, list[int]]] = {}
+        for list_id in created:  # playlists that recovery found: new, and perhaps not visible yet
+            self._contents[list_id] = []
+            self._untouched.add(list_id)
 
     async def write_song(self, track_id: int) -> set[ErrorKind]:
         """Send everything the song still needs. Returns the kinds of the failures."""
@@ -98,6 +102,8 @@ class Writer:
                 write_id=write.id,
                 kind=write.kind,
                 attempts=write.attempts,
+                was_sent=write.attempts > 0
+                and (write.kind == "playlist" or write.video_id == match.video_id),
                 track_id=track_id,
                 video_id=match.video_id,
                 list_id=source.id,
@@ -136,7 +142,7 @@ class Writer:
     async def _try(self, job: _Job) -> ErrorKind | None:
         """Send the write, unless it is there already."""
         try:
-            if job.attempts > 0 and await self._landed(job):
+            if job.was_sent and await self._landed(job):
                 return None
             if job.kind == "playlist":
                 await self._create_playlist(job)
@@ -160,12 +166,7 @@ class Writer:
         """Whether an earlier try reached the target after all; if so, the write is done."""
         context = self._context
         landed = await context.call(
-            lambda: find_landed(
-                context.sessions,
-                context.target,
-                job.write_id,
-                None if job.kind == "playlist" else job.video_id,
-            )
+            lambda: find_landed(context.sessions, context.target, job.write_id)
         )
         if landed is None:
             return False
@@ -200,7 +201,7 @@ class Writer:
 
     async def _like(self, job: _Job) -> None:
         context, target = self._context, self._context.target
-        if job.attempts == 0:  # otherwise this was just asked
+        if not job.was_sent:  # otherwise this was just asked
             liked = await context.call(lambda: target.liked_among([job.video_id]))
             if job.video_id in liked:
                 self._finish(job, "already_there")
@@ -217,7 +218,7 @@ class Writer:
         if not job.appends:
             # The user may have removed songs by hand: never beyond the end.
             position = min(self._finished_before(job), len(contents))
-        elif job.attempts == 0 and contents.count(job.video_id) > self._finished_copies(job):
+        elif not job.was_sent and contents.count(job.video_id) > self._finished_copies(job):
             self._finish(job, "already_there")
             return
         target = self._context.target
@@ -277,7 +278,11 @@ class Writer:
             session.execute(  # first, for the lock (see _put_back)
                 update(Write)
                 .where(Write.id == job.write_id)
-                .values(state="sending", attempts=Write.attempts + 1, video_id=job.video_id)
+                .values(
+                    state="sending",
+                    attempts=Write.attempts + 1,
+                    video_id=None if job.kind == "playlist" else job.video_id,
+                )
             )
             match = session.get(Match, job.track_id)
             if match is None or match.state != "matched" or match.video_id != job.video_id:
@@ -305,7 +310,7 @@ class Writer:
                 .where(Write.id == job.write_id)
                 .values(
                     state=state,
-                    video_id=job.video_id,
+                    video_id=None if job.kind == "playlist" else job.video_id,
                     error_kind="already_there" if refused else None,
                     done_on=self._context.allowance.today(),
                 )

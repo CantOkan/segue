@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from segue.allowance.ledger import Allowance
 from segue.clock import Clock, Sleep
-from segue.errors import ErrorKind
+from segue.errors import ErrorKind, ServiceError
 from segue.models import Migration, MigrationState
 from segue.targets.base import Target
 from segue.worker.context import ACTIVE_STATES, Context, PassEnded, StopReason
@@ -65,8 +65,10 @@ class Runner:
     ) -> tuple[StopReason, ErrorKind | None]:
         """Why the pass ended, and the failure behind it if there is one."""
         try:
-            await recover(self._context)
-            await Pass(self._context, self._searcher).run(new_songs, max_songs, is_test=is_test)
+            created = await recover(self._context)
+            await Pass(self._context, self._searcher, created).run(
+                new_songs, max_songs, is_test=is_test
+            )
         except PassEnded as end:
             log.info("the pass ended: %s", end.reason)
             return end.reason, end.kind
@@ -90,9 +92,10 @@ class Runner:
                     errors = 0
                 except Exception as error:
                     errors += 1
+                    cause: ErrorKind = error.kind if isinstance(error, ServiceError) else "unknown"
                     # Only the type: the message can hold titles.
                     log.warning("the worker met an unexpected %s", type(error).__name__)
-                    if errors >= MAX_ERRORS and self._give_up():
+                    if errors >= MAX_ERRORS and self._give_up(cause):
                         errors = 0
                     else:
                         await self._nap()
@@ -133,12 +136,12 @@ class Runner:
             waking.cancel()
             await asyncio.gather(sleeping, waking, return_exceptions=True)
 
-    def _give_up(self) -> bool:
+    def _give_up(self, cause: ErrorKind) -> bool:
         """Pause after too many unexpected errors. False if there is no move, or no way to."""
         if self._state is None or self._state not in ACTIVE_STATES:
             return False
         try:
-            self._change_state(self._state, "paused", "unknown")
+            self._change_state(self._state, "paused", cause)
         except Exception as error:
             log.warning("the worker could not pause: %s", type(error).__name__)
             return False

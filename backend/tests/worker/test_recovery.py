@@ -8,15 +8,15 @@ import httpx
 import pytest
 from conftest import StepClock
 from fakes import Internet
-from fakes.youtube import FakeYouTube, SimulatedCrash
-from helpers import Rig, around, open_rig
+from fakes.youtube import FakeItem, FakeYouTube, SimulatedCrash
+from helpers import Rig, around, open_rig, running, until
 from sqlalchemy import select, update
 
 from segue.config import Settings
 from segue.errors import ServiceError
 from segue.models import SourceList, Write
 from segue.worker.context import Context
-from segue.worker.recovery import recover
+from segue.worker.recovery import find_landed, recover
 
 pytestmark = pytest.mark.anyio
 
@@ -214,6 +214,14 @@ async def test_a_song_that_got_another_video_is_sent_again(rig: Rig) -> None:
     await recover(context(rig))
     assert get(rig, write.id).state == "waiting"
     assert get(rig, write.id).video_id is None
+    assert await rig.runner.run_once() == "done"
+    assert get(rig, write.id).state == "done"
+    assert get(rig, write.id).video_id == "v-Other"
+    mix = next(p for p in rig.fake.playlists.values() if p.title == "Mix")
+    # The copy of the old video stays; the new video is added for each of the song's two entries.
+    assert sorted(i.video_id for i in mix.items) == sorted(
+        ["v-Other", "v-Other", "v-One", "v-Two", "v-Five"]
+    )
 
 
 async def test_a_second_pass_after_recovery_has_nothing_to_recover(rig: Rig) -> None:
@@ -307,3 +315,170 @@ async def test_the_old_video_of_a_finished_song_does_not_hide_a_missing_copy(rig
     assert rig.fake.writes_applied == 3
     assert [i.video_id for p in rig.fake.playlists.values() for i in p.items] == ["v-One"] * 2
     assert rig.status("Uno") == "moved"
+
+
+# ---- the user chooses again while a write is unsure ----------------------------------------------
+
+
+async def test_a_new_choice_that_is_there_already_is_not_added_twice(rig: Rig) -> None:
+    rig.library(playlists={"Mix": ["One"]})
+    rig.topic_video("Other", "v-Other")
+    rig.append_to("Mix", "Other")
+    rig.fake.crash_on(1, "before")  # the entry of One, with its video
+    await crash(rig)
+    rig.approve("One", "v-Other")
+    assert await rig.runner.run_once() == "done"
+    assert rig.on_youtube("Mix") == ["Other"]
+    assert rig.fake.writes_applied == 0
+    assert rig.write("One", "entry").state == "already_there"
+
+
+async def test_a_new_choice_during_a_busy_wait_is_looked_up_first(rig: Rig) -> None:
+    rig.library(["One"])
+    rig.topic_video("Other", "v-Other")
+    rig.fake.likes.add("v-Other")
+    rig.fake.fail_next_call("videos.rate", 503, "backendError")
+    rig.on_sleep = lambda _: rig.approve("One", "v-Other")
+    assert await rig.runner.run_once() == "done"
+    assert rig.fake.writes_applied == 0
+    assert rig.write("One", "like").state == "already_there"
+
+
+async def test_a_skipped_song_that_landed_is_done_once(rig: Rig) -> None:
+    write = await crash_at(rig, 3, "after", "entry")
+    rig.skip("One")
+    await recover(context(rig))
+    assert get(rig, write.id).state == "done"
+    rig.approve("One")  # the same video again
+    assert await rig.runner.run_once() == "done"
+    all_there_once(rig)
+
+
+async def test_a_lookup_that_fails_for_one_song_does_not_stop_the_move(rig: Rig) -> None:
+    write = await crash_at(rig, 3, "after", "entry")
+    rig.fake.fail_next_call("playlistItems.list", 404, "videoNotFound")
+    await recover(context(rig))
+    assert get(rig, write.id).state == "waiting"
+    assert await rig.runner.run_once() == "done"
+    all_there_once(rig)
+
+
+async def test_a_choice_made_while_recovery_waits_is_not_lost(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write = await crash_at(rig, 3, "after", "entry")
+    rig.topic_video("Other", "v-Other")
+
+    async def choose(send: Callable[[], Awaitable[Any]]) -> Any:
+        found = await send()
+        rig.approve("One", "v-Other")
+        return found
+
+    around(rig, monkeypatch, "count_in_playlist", 1, choose)
+    await recover(context(rig))
+    assert get(rig, write.id).state == "waiting"
+    assert get(rig, write.id).video_id is None
+
+
+async def test_a_playlist_found_by_recovery_is_known_to_be_new(rig: Rig) -> None:
+    await crash_at(rig, 1, "after", "playlist")
+    # YouTube can say "not found" for a moment after it made the playlist.
+    rig.fake.fail_next_call("playlistItems.insert", 404, "playlistNotFound")
+    assert await rig.runner.run_once() == "done"
+    all_there_once(rig)
+
+
+async def test_recover_names_the_lists_it_found_a_playlist_for(rig: Rig) -> None:
+    await crash_at(rig, 1, "after", "playlist")
+    (list_id,) = await recover(context(rig))
+    with rig.sessions() as session:
+        assert session.get_one(SourceList, list_id).name == "Mix"
+
+
+async def test_a_crash_is_settled_before_positions_are_counted(rig: Rig) -> None:
+    # Two comes first and is added after One, which landed just before the crash.
+    rig.library(["Two", "One"], {"Mix": ["One", "Two"]}, videos=False)
+    rig.topic_video("One")
+    rig.fake.crash_on(3, "after")  # the playlist, the like of One, the entry of One
+    await crash(rig)
+    rig.topic_video("Two")
+    rig.approve("Two")
+    assert await rig.runner.run_once() == "done"
+    assert rig.on_youtube("Mix") == ["One", "Two"]
+
+
+# ---- what the code is built on -------------------------------------------------------------------
+
+
+async def test_a_write_is_looked_up_by_the_video_it_used(rig: Rig) -> None:
+    write = await crash_at(rig, 3, "after", "entry")
+    rig.topic_video("Other", "v-Other")
+    rig.approve("One", "v-Other")
+    assert await find_landed(rig.sessions, rig.youtube, write.id) is not None
+
+
+async def test_playlist_writes_remember_no_video(rig: Rig) -> None:
+    library(rig)
+    assert await rig.runner.run_once() == "done"
+    assert {w.video_id for w in rig.writes(kind="playlist")} == {None}
+    assert None not in {w.video_id for w in rig.writes(kind="entry")}
+
+
+async def test_recovery_settles_playlists_before_entries(rig: Rig) -> None:
+    write = await crash_at(rig, 1, "after", "playlist")
+    entry = next(w for w in rig.writes("One") if w.kind == "entry")
+    mix = next(p for p in rig.fake.playlists.values() if p.title == "Mix")
+    mix.items.append(FakeItem("PI-by-hand", "v-One"))
+    with rig.sessions.begin() as session:
+        # as if this entry, with a lower ID than its playlist, was being sent
+        session.execute(update(Write).where(Write.id == write.id).values(id=entry.id + 1000))
+        session.execute(
+            update(Write)
+            .where(Write.id == entry.id)
+            .values(state="sending", attempts=1, video_id="v-One")
+        )
+    await recover(context(rig))
+    assert get(rig, entry.id).state == "done"
+
+
+@pytest.mark.parametrize("fail", ["done", "failed"])
+async def test_a_song_that_got_another_video_forgets_the_old_one(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, fail: str
+) -> None:
+    rig.library(["One"])
+    rig.topic_video("Other", "v-Other")
+    seen: list[str | None] = []
+
+    async def choose(send: Callable[[], Awaitable[Any]]) -> Any:
+        rig.approve("One", "v-Other")
+        if fail == "failed":
+            raise ServiceError("rating_disabled", "no")
+        return await send()
+
+    around(rig, monkeypatch, "like", 1, choose)
+    check = rig.youtube.liked_among
+
+    async def look(ids: Any) -> Any:
+        seen.append(rig.write("One", "like").video_id)
+        return await check(ids)
+
+    monkeypatch.setattr(rig.youtube, "liked_among", look)
+    assert await rig.runner.run_once() == "done"
+    assert len(seen) == 2
+    assert seen[1] is None  # asked about the new video, with nothing remembered of the old
+    assert rig.write("One", "like").video_id == "v-Other"
+
+
+async def test_a_target_that_stays_busy_during_recovery_pauses_with_that_reason(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await crash_at(rig, 1, "after", "playlist")
+
+    async def busy() -> Any:
+        raise ServiceError("busy", "later")
+
+    monkeypatch.setattr(rig.youtube, "playlists", busy)
+    async with running(rig):
+        rig.runner.wake()
+        await until(lambda: rig.migration()[0] == "paused")
+    assert rig.migration() == ("paused", "busy")
