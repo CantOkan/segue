@@ -283,7 +283,8 @@ class SignIns:
             }
         )
         self._save(service, waiting.keys.client_id, sealed, account_id, account_name)
-        self._tried.pop(service, None)
+        if self._tried.get(service) == waiting.keys:  # not newer ones from another tab
+            self._tried.pop(service, None)
 
     async def _exchange(self, service: Service, waiting: _Waiting, code: str) -> dict[str, Any]:
         data = {

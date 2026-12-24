@@ -907,6 +907,18 @@ async def test_a_success_forgets_the_keys_of_the_attempt(rig: Rig) -> None:
     assert listed(rig, "youtube")["has_keys"] is False
 
 
+async def test_a_success_keeps_newer_keys_from_another_tab(rig: Rig) -> None:
+    callback = await rig.approve(rig.start("youtube"))
+    rig.youtube.add_client("another-client", "another-secret")
+    rig.sign_ins.begin("youtube", "another-client", "another-secret")
+    await rig.sign_ins.finish("youtube", callback["state"], callback["code"])
+    row = rig.connection("youtube")
+    assert row is not None and row.client_id == GOOGLE_CLIENT_ID
+    await with_known_keys(rig, "youtube")
+    row = rig.connection("youtube")
+    assert row is not None and row.client_id == "another-client"
+
+
 async def test_new_keys_replace_those_of_the_attempt_before(rig: Rig) -> None:
     rig.sign_ins.begin("youtube", "old-client", "old-secret")
     rig.start("youtube")
@@ -951,15 +963,52 @@ async def test_a_secret_that_cannot_be_opened_is_not_known(rig: Rig) -> None:
     await with_known_keys(rig, "spotify")
 
 
-async def test_no_known_keys_is_a_422_with_a_sentence(rig: Rig) -> None:
+NO_KEYS = {
+    "spotify": "Segue doesn't know the client ID of your Spotify app. Paste it first.",
+    "youtube": "Segue doesn't know the client ID and secret of your Google app. Paste them first.",
+}
+
+
+async def post_connect(rig: Rig, service: Service, **request: Any) -> httpx.Response:
+    """What the running app answers, with the sign-ins of `rig`."""
     app = create_app(rig.settings, clock=rig.clock, http=rig.http)
+    app.state.sign_ins = rig.sign_ins
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8321"
     ) as client:
-        answers = [await client.post(f"/api/connect/{one}", json={}) for one in SERVICES]
+        response = await client.post(f"/api/connect/{service}", **request)
     app.state.sessions.kw["bind"].dispose()
-    assert [one.status_code for one in answers] == [422, 422]
-    assert [one.json()["detail"] for one in answers] == [
-        "Segue doesn't know the client ID of your Spotify app. Paste it first.",
-        "Segue doesn't know the client ID and secret of your Google app. Paste them first.",
-    ]
+    return response
+
+
+WITHOUT_KEYS: list[dict[str, Any]] = [
+    {},
+    {"headers": {"Content-Type": "application/json"}},
+    {"json": {}},
+    {"json": {"client_id": None}},
+    {"json": {"client_id": None, "client_secret": None}},
+]
+
+
+@pytest.mark.parametrize("service", SERVICES)
+@pytest.mark.parametrize("request_", WITHOUT_KEYS, ids=str)
+async def test_a_request_without_keys_uses_the_known_ones(
+    rig: Rig, service: Service, request_: dict[str, Any]
+) -> None:
+    refused = await post_connect(rig, service, **request_)
+    assert (refused.status_code, refused.json()) == (422, {"detail": NO_KEYS[service]})
+    started = query_of(rig.start(service))
+    answer = await post_connect(rig, service, **request_)
+    assert answer.status_code == 200
+    assert query_of(answer.json()["open"])["client_id"] == started["client_id"]
+
+
+@pytest.mark.parametrize("more", [{}, {"client_id": None}])
+async def test_a_secret_without_an_id_is_refused_also_with_known_keys(
+    rig: Rig, more: dict[str, Any]
+) -> None:
+    rig.start("youtube")
+    answer = await post_connect(rig, "youtube", json={"client_secret": "TOP-SECRET-VALUE", **more})
+    assert answer.status_code == 422
+    assert answer.json() == {"detail": "Something in this request is missing or not valid."}
+    assert query_of(rig.sign_ins.begin("youtube"))["client_id"] == GOOGLE_CLIENT_ID

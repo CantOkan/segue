@@ -33,12 +33,16 @@ def hide_callback_queries() -> None:
 
 @router.post("/connect/{service}", responses=refusals(409, 422))
 def connect(
-    service: Service, body: SignInStart, sign_ins: SignInsDep, sessions: SessionsDep
+    service: Service,
+    sign_ins: SignInsDep,
+    sessions: SessionsDep,
+    body: SignInStart | None = None,
 ) -> SignInAddress:
     # Otherwise Google would keep a new permission that Segue never stores.
     refuse_after_clean_up(sessions)
+    keys = body or SignInStart()
     try:
-        address = sign_ins.begin(service, body.client_id, body.client_secret)
+        address = sign_ins.begin(service, keys.client_id, keys.client_secret)
     except InvalidSignInInput as problem:
         raise Unusable(str(problem)) from None
     return SignInAddress(open=address)

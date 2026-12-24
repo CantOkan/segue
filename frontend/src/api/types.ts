@@ -830,9 +830,9 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody: {
+        requestBody?: {
             content: {
-                "application/json": components["schemas"]["SignInStart"];
+                "application/json": components["schemas"]["SignInStart"] | null;
             };
         };
         responses: {
