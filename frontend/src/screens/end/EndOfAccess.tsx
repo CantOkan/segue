@@ -13,7 +13,12 @@ import "./end.css";
 
 const REMOVE = "Remove access and data";
 const GOOGLE_PAGE = "https://security.google.com/settings/security/permissions";
-const ACTIVE: Move["state"][] = ["testing", "running", "checking"];
+/** Nothing can be removed while songs are moving. The test has no button to pause it. */
+const FIRST: Partial<Record<Move["state"], string>> = {
+  testing: "Wait until the test is over.",
+  running: "Pause the move first.",
+  checking: "Pause the move first.",
+};
 
 interface Props {
   move: Move;
@@ -42,7 +47,7 @@ export function EndOfAccess({ move, isNext = false }: Props) {
       </section>
     );
   }
-  const isActive = ACTIVE.includes(move.state);
+  const first = FIRST[move.state];
   return (
     <section className="part end">
       <h2>End Segue’s access</h2>
@@ -51,10 +56,10 @@ export function EndOfAccess({ move, isNext = false }: Props) {
         Segue delete it and sign out. Your songs on YouTube Music stay.
       </p>
       <div className="decide">
-        {isActive && <p>Pause the move first.</p>}
+        {first !== undefined && <p>{first}</p>}
         <Button
           kind={isNext ? "main" : "plain"}
-          isWaiting={isActive}
+          isWaiting={first !== undefined}
           onClick={() => {
             setIsAsking(true);
           }}

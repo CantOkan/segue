@@ -266,7 +266,7 @@ test("a new page gets the title, and the focus on its heading", async () => {
   server("running");
   const { user } = open("/settings");
   expect(await screen.findByRole("heading", { level: 1 })).not.toHaveFocus();
-  expect(document.title).toBe("Settings – Segue");
+  expect(document.title).toBe("Segue is signed in to Spotify and Google – Segue");
   await user.click(screen.getByRole("link", { name: "Privacy" }));
   const heading = screen.getByRole("heading", { level: 1 });
   expect(heading).toHaveFocus();

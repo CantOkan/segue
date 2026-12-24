@@ -10,6 +10,7 @@ import { Finished } from "./screens/Finished";
 import { Home } from "./screens/Home";
 import { NeedsYou } from "./screens/NeedsYou";
 import { Privacy } from "./screens/Privacy";
+import { Settings } from "./screens/Settings";
 import { Setup } from "./screens/Setup";
 import { Start } from "./screens/Start";
 import { Test } from "./screens/Test";
@@ -44,7 +45,7 @@ export function App() {
         <Route path="/finished" element={<Finished />} />
         <Route path="/needs-you" element={<NeedsYou />} />
         <Route path="/by-hand" element={<ByHand />} />
-        <Route path="/settings" element={<Page title="Settings" />} />
+        <Route path="/settings" element={<Settings />} />
         <Route path="/privacy" element={<Privacy />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

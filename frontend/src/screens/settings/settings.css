@@ -1,0 +1,33 @@
+.accounts {
+  margin-top: 28px;
+}
+
+.accounts > li {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr) auto;
+  gap: 0 24px;
+  align-items: center;
+  min-height: 60px;
+  padding: 6px 0;
+  overflow-wrap: anywhere;
+}
+
+.accounts .service {
+  font-weight: 600;
+}
+
+.accounts .notice {
+  grid-column: 1 / -1;
+  padding-bottom: 8px;
+}
+
+.usage {
+  text-wrap: balance;
+}
+
+@media (max-width: 640px) {
+  .accounts > li {
+    grid-template-columns: 58px minmax(0, 1fr) auto;
+    column-gap: 16px;
+  }
+}

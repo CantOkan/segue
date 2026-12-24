@@ -58,6 +58,25 @@ describe("waiting", () => {
     );
   });
 
+  test("usage", () => {
+    const limits = {
+      searches_per_day: 100,
+      writes_per_day: 196,
+      songs_per_day: 84,
+      searches_left: 39,
+      writes_left: 76,
+      next_reset: "2026-12-24T08:00:00Z",
+      list_size: 5000,
+    };
+    expect(copy.usage(limits, "Europe/Istanbul")).toBe(
+      "61 of 100 searches and 120 of 196 likes and additions used today. Both start again at 11:00.",
+    );
+    const one = { ...limits, searches_per_day: 1, writes_per_day: 1, searches_left: 1 };
+    expect(copy.usage({ ...one, writes_left: 0 }, "Europe/Istanbul")).toBe(
+      "0 of 1 search and 1 of 1 like or addition used today. Both start again at 11:00.",
+    );
+  });
+
   test("the time as the browser’s language wants it, in English", () => {
     browserSpeaks("en-US");
     expect(copy.waiting(new Date("2026-12-24T08:00Z"), 1000, "America/New_York")).toBe(

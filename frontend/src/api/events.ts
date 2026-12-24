@@ -4,8 +4,8 @@ import { rememberArrival } from "./arrivals";
 import type { Board, MoveEvent, Shelf, ShelfSong } from "./client";
 import { SONG_TEST, queries } from "./queries";
 
-/** The songs that need the user. */
-const NEED_USER = [queries.review, queries.failures];
+/** What every song can change: those that need the user, and what is left of the day. */
+const WITH_EACH_SONG = [queries.review, queries.failures, queries.limits];
 
 /** Keeps what the page shows up to date while the move goes on. Used once, in `App`.
  *
@@ -35,7 +35,7 @@ function apply(client: QueryClient, askAgain: AskAgain, event: MoveEvent): void 
       queries.shelf,
       queries.connections,
       queries.byHand,
-      ...NEED_USER,
+      ...WITH_EACH_SONG,
     ]) {
       askAgain(queryKey);
     }
@@ -49,8 +49,10 @@ function apply(client: QueryClient, askAgain: AskAgain, event: MoveEvent): void 
     if (client.isFetching(queries.shelf) > 0 || changesMore(before, event)) {
       askAgain(queries.shelf.queryKey);
     }
-    for (const { queryKey } of NEED_USER) askAgain(queryKey);
+    for (const { queryKey } of WITH_EACH_SONG) askAgain(queryKey);
     askAgain(SONG_TEST); // another song may take its place; costs nothing outside the test
+  } else {
+    askAgain(queries.limits.queryKey);
   }
 }
 

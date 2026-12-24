@@ -66,6 +66,15 @@ export function checkGoesOn(next: Date): string {
   return `YouTube’s limit for today is used up. The check goes on ${start(next)}.`;
 }
 
+/** How much of the day's limits is used, by this move and by the test before it. */
+export function usage(limits: DailyLimits, timeZone?: string): string {
+  const { searches_per_day: searches, writes_per_day: writes } = limits;
+  const searched = `${number(searches - limits.searches_left)} of ${count(searches, "search", "searches")}`;
+  const written = `${number(writes - limits.writes_left)} of ${count(writes, "like or addition", "likes and additions")}`;
+  const again = start(new Date(limits.next_reset), timeZone);
+  return `${searched} and ${written} used today. Both start again ${again}.`;
+}
+
 /** "at 11:00", or "on Sat 26 Dec at 11:00" if that is later than tomorrow. */
 function start(moment: Date, timeZone?: string): string {
   const time = timeOf(moment, timeZone);
