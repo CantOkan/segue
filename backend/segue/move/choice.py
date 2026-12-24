@@ -12,6 +12,7 @@ from segue.move.again import start_list_over
 from segue.move.existing import with_same_name
 from segue.move.forecast import Forecaster
 from segue.move.state import allow_choice, locked_move
+from segue.move.version import version_of
 from segue.planner.order import CHOSEN
 from segue.planner.writes import song_costs, sync_writes
 from segue.targets.base import TargetPlaylist
@@ -108,4 +109,5 @@ def _plan(session: Session, forecaster: Forecaster) -> Plan:
         likes=likes,
         new_playlists=to_make,
         existing_playlists=len(playlists) - to_make,
+        version=version_of(session, costs),
     )

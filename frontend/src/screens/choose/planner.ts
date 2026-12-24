@@ -15,6 +15,8 @@ export function newPlanner(
   onPlan: (plan: Plan, choice: PlanRequest) => void,
   /** Also called when the problem is over. */
   onProblem: (message: string | undefined) => void,
+  /** Gets a promise that ends when everything is saved, or could not be. */
+  onSave: (save: Promise<void>) => void = () => undefined,
 ): Planner {
   let last: PlanRequest | undefined;
   let answered: PlanRequest | undefined; // the choice that the server has answered to last
@@ -47,17 +49,23 @@ export function newPlanner(
     work = undefined;
   }
 
+  function startWork() {
+    if (work !== undefined || last === answered) return;
+    work = catchUp();
+    onSave(work);
+  }
+
   return {
     save(choice) {
       last = choice;
-      work ??= catchUp();
+      startWork();
     },
     async settled() {
       await work;
       if (isSaved) return true;
       onProblem(undefined);
       answered = undefined;
-      work ??= catchUp();
+      startWork();
       await work;
       return isSaved;
     },

@@ -1,8 +1,8 @@
 """A whole move over HTTP, and the states it goes through."""
 
-import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
+from unittest.mock import ANY
 
 import httpx
 import pytest
@@ -86,6 +86,7 @@ async def test_full_move_over_three_days(rig: AppRig) -> None:
         "likes": 250,
         "new_playlists": 1,
         "existing_playlists": 1,
+        "version": ANY,
     }
     assert await rig.state() == "choosing"
 
@@ -225,8 +226,8 @@ async def test_double_start_runs_one_worker(rig: AppRig) -> None:
             asked.remove(request)
 
     rig.internet.handle_async_request = watched  # type: ignore[method-assign]
-    answers = await asyncio.gather(*(rig.client.post("/api/migration/start") for _ in range(10)))
-    assert {(a.status_code, a.json()["state"]) for a in answers} == {(200, "running")}
+    answers = await rig.at_once(*[("/migration/start", None)] * 10)
+    assert {(status, move["state"]) for status, move in answers} == {(200, "running")}
     await rig.until_state("finished")
     assert rig.sent_likes() == videos(titles)
     assert max(overlap) == 1  # never two requests to YouTube at a time

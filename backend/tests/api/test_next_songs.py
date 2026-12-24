@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import AsyncIterator, Sequence
 from typing import Any
+from unittest.mock import ANY
 
 import httpx
 import pytest
@@ -42,7 +43,8 @@ def place(rig: AppRig, name: str, titles: Sequence[str], on_youtube: str | None 
 
 
 def answer(rig: AppRig, titles: Sequence[str], *places: Any) -> dict[str, Any]:
-    return {"songs": [rig.track_id(title) for title in titles], "places": list(places)}
+    songs = [rig.track_id(title) for title in titles]
+    return {"songs": songs, "places": list(places), "version": ANY}
 
 
 async def test_the_next_songs_with_every_place_they_go_to(rig: AppRig) -> None:
@@ -176,7 +178,7 @@ async def test_songs_that_were_begun_are_finished_too(rig: AppRig) -> None:
 
 
 async def test_nothing_to_add(rig: AppRig) -> None:
-    nothing: dict[str, Any] = {"songs": [], "places": []}
+    nothing = answer(rig, [])
     assert await rig.get("/migration/test") == nothing
     rig.likes(tunes(3))
     await rig.ready_to_choose()

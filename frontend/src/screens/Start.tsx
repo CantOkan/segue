@@ -1,7 +1,8 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Navigate } from "react-router";
 import { type Plan, api } from "../api/client";
 import { queries } from "../api/queries";
+import { whenSaved } from "../api/saving";
 import {
   changesDuringTheMove,
   consent,
@@ -44,10 +45,14 @@ export function Start() {
   const hasGoogle = connections.data.some(
     (one) => one.service === "youtube" && one.status === "connected",
   );
+  const { version } = plan.data;
   const start = () => {
-    run(async () => {
-      client.setQueryData(queries.move.queryKey, await api.start());
-    });
+    run(
+      async () => {
+        client.setQueryData(queries.move.queryKey, await api.start({ version }));
+      },
+      { askAgain: plan.refetch },
+    );
   };
   return (
     <Page
@@ -83,7 +88,8 @@ export function Start() {
 /** The plan for the choice that the server has saved, worked out anew on every visit. */
 const savedPlan = {
   queryKey: ["saved-plan"],
-  queryFn: async () => {
+  queryFn: async ({ client }: { client: QueryClient }) => {
+    await whenSaved(client);
     const library = await api.library();
     return api.plan(requestFor(library.lists, startingChoice(library)));
   },

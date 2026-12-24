@@ -99,7 +99,7 @@ async def test_the_stream_begins_with_the_state_and_goes_on(rig: AppRig) -> None
         assert response.headers["cache-control"] == "no-store"
         page = Page(response)
         assert await page.event() == {"type": "state", "state": "choosing", "reason": None}
-        assert (await client.post("/api/migration/test")).status_code == 200
+        await rig.post("/migration/test")
         assert await page.event() == {"type": "state", "state": "testing", "reason": None}
         seen = []
         while (event := await page.event()) != {

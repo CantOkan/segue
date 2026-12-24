@@ -136,6 +136,7 @@ class AppRig:
         return response.json()
 
     async def post(self, path: str, body: Any = None, status: int = 200) -> Any:
+        body = await self._agreed(path, body)
         response = await self.client.post(f"/api{path}", json=body)
         assert response.status_code == status, response.text
         return response.json()
@@ -146,6 +147,12 @@ class AppRig:
         assert set(answer) == {"detail"}
         assert isinstance(answer["detail"], str)
         return answer["detail"]
+
+    async def _agreed(self, path: str, body: Any) -> Any:
+        """Unless the test says otherwise, the user has just read what starts now."""
+        if body is None and path in ("/migration/test", "/migration/start"):
+            return {"version": (await self.get("/migration/test"))["version"]}
+        return body
 
     async def connect(self, service: str) -> None:
         """Sign in the way a browser does."""
@@ -175,8 +182,9 @@ class AppRig:
 
     async def at_once(self, *requests: tuple[str, Any]) -> list[tuple[int, Any]]:
         """Post all of these at the same time. The status and the answer of each."""
+        agreed = [(path, await self._agreed(path, body)) for path, body in requests]
         answers = await asyncio.gather(
-            *(self.client.post(f"/api{path}", json=body) for path, body in requests)
+            *(self.client.post(f"/api{path}", json=body) for path, body in agreed)
         )
         return [(answer.status_code, answer.json()) for answer in answers]
 

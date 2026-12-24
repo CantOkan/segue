@@ -201,7 +201,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Start */
+        /**
+         * Start
+         * @description To check a finished move again, nothing has to be sent.
+         */
         post: operations["start_api_migration_start_post"];
         delete?: never;
         options?: never;
@@ -473,6 +476,11 @@ export interface components {
             /** Has Keys */
             has_keys: boolean;
         };
+        /** Consent */
+        Consent: {
+            /** Version */
+            version: string;
+        };
         /** DailyLimits */
         DailyLimits: {
             /** Searches Per Day */
@@ -640,6 +648,8 @@ export interface components {
             new_playlists: number;
             /** Existing Playlists */
             existing_playlists: number;
+            /** Version */
+            version: string;
         };
         /** PlanRequest */
         PlanRequest: {
@@ -784,6 +794,8 @@ export interface components {
             songs: number[];
             /** Places */
             places: components["schemas"]["TestPlace"][];
+            /** Version */
+            version: string;
         };
         /** StateEvent */
         StateEvent: {
@@ -1126,7 +1138,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Consent"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -1139,6 +1155,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1197,7 +1222,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["Consent"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -1210,6 +1239,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

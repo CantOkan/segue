@@ -133,6 +133,7 @@ class Plan(Answer):
     likes: int
     new_playlists: int
     existing_playlists: int
+    version: str  # of all this. The start has to carry it.
 
 
 # ---- the move
@@ -172,6 +173,11 @@ class SongTest(Answer):
 
     songs: list[int]  # the IDs that the shelf uses, in the order in which they are moved
     places: list[TestPlace]  # a song can be in several
+    version: str  # of all this. The start of the test has to carry it.
+
+
+class Consent(Body):
+    version: str  # of what the user has read: a `Plan` or a `SongTest`
 
 
 class AppearedAnswer(Body):

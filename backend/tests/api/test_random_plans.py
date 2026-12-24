@@ -114,10 +114,10 @@ class RandomMove:
 
     async def test(self, *, appeared: bool) -> None:
         self.make_trouble()
-        response = await self.rig.client.post("/api/migration/test")
-        if response.status_code == 409:  # these lists are finished
+        ((status, _),) = await self.rig.at_once(("/migration/test", None))
+        if status == 409:  # these lists are finished
             return
-        assert response.status_code == 200
+        assert status == 200
         await self.settled("test_check")
         if self.random.random() < 0.3:
             self.log.append("retry")

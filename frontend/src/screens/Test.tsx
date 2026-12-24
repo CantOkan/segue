@@ -48,11 +48,15 @@ export function Test() {
   const show = (next: Move) => {
     client.setQueryData(queries.move.queryKey, next);
   };
+  const { version } = songTest.data;
   const startTest = () => {
-    run(async () => {
-      show(await api.startTest());
-      setSaidNo(undefined);
-    });
+    run(
+      async () => {
+        show(await api.startTest({ version }));
+        setSaidNo(undefined);
+      },
+      { askAgain: () => Promise.all([songTest.refetch(), shelf.refetch(), library.refetch()]) },
+    );
   };
   const resume = () => {
     run(async () => {

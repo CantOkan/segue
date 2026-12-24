@@ -1,5 +1,6 @@
 import { QueryClient, keepPreviousData, queryOptions } from "@tanstack/react-query";
-import { type MoveState, api } from "./client";
+import { type Library, type MoveState, api } from "./client";
+import { whenSaved } from "./saving";
 
 /** Begins the key of `queries.songTest` in every state. */
 export const SONG_TEST = ["song-test"] as const;
@@ -8,24 +9,32 @@ export const queries = {
   connections: queryOptions({ queryKey: ["connections"], queryFn: api.connections }),
   library: queryOptions({
     queryKey: ["library"],
-    queryFn: api.library,
+    queryFn: afterSaving<Library>(api.library),
     // The server tells how a read is going only when it is asked.
     refetchInterval: ({ state }) => (state.data?.reading ? 1000 : false),
   }),
   byHand: queryOptions({ queryKey: ["by-hand"], queryFn: api.byHand }),
   limits: queryOptions({ queryKey: ["limits"], queryFn: api.limits }),
   move: queryOptions({ queryKey: ["move"], queryFn: api.move }),
-  shelf: queryOptions({ queryKey: ["shelf"], queryFn: api.shelf }),
+  shelf: queryOptions({ queryKey: ["shelf"], queryFn: afterSaving(api.shelf) }),
   /** Which songs these are depends on the state of the move. The answer says which state it is
    * for, so that a page can keep what it shows until the songs for the next one are there. */
   songTest: (state: MoveState) =>
     queryOptions({
       queryKey: [...SONG_TEST, state],
-      queryFn: async () => ({ ...(await api.songTest()), state }),
+      queryFn: afterSaving(async () => ({ ...(await api.songTest()), state })),
       placeholderData: keepPreviousData,
       gcTime: 0, // a consent button never shows what was chosen before
     }),
 };
+
+/** For what depends on the choice. */
+function afterSaving<T>(read: () => Promise<T>) {
+  return async ({ client }: { client: QueryClient }) => {
+    await whenSaved(client);
+    return read();
+  };
+}
 
 export function newQueryClient(): QueryClient {
   return new QueryClient({

@@ -10,6 +10,8 @@ from segue.api.shapes import SongTest, TestPlace
 from segue.db import snapshot
 from segue.models import Migration, SourceList, Write, WriteState
 from segue.move.shelf import plan_what_was_read
+from segue.move.version import version_of
+from segue.planner.estimate import SongCost
 from segue.planner.order import CHOSEN, song_order
 from segue.planner.writes import song_costs
 from segue.worker.runner import TEST_SONGS, TEST_SONGS_LOOKED_AT
@@ -23,6 +25,7 @@ def read_song_test(sessions: sessionmaker[Session]) -> SongTest:
     plan_what_was_read(sessions)
     with snapshot(sessions) as session:
         move = session.get_one(Migration, 1)
+        costs = song_costs(session)
         if move.state == "test_check":
             begun = begun_songs(session)
             songs = [track_id for track_id in song_order(session) if track_id in begun]
@@ -30,17 +33,18 @@ def read_song_test(sessions: sessionmaker[Session]) -> SongTest:
             there = {track_id for place in places for track_id in place.songs}
             songs = [track_id for track_id in songs if track_id in there]
         else:
-            songs = _next_songs(session, move.test_goal)
+            songs = _next_songs(session, costs, move.test_goal)
             places = _places(session, songs, UNFINISHED)
-    return SongTest(songs=songs, places=places)
+        version = version_of(session, costs)
+    return SongTest(songs=songs, places=places, version=version)
 
 
-def _next_songs(session: Session, goal: int | None) -> list[int]:
+def _next_songs(session: Session, costs: Sequence[SongCost], goal: int | None) -> list[int]:
     """The songs that the worker takes if YouTube has all of them. `goal`: see `Migration`."""
     begun = begun_songs(session)
     new = TEST_SONGS if goal is None else goal - len(begun)
     songs: list[int] = []
-    for song in song_costs(session):
+    for song in costs:
         if song.track_id in begun:  # it is finished in any case
             songs.append(song.track_id)
         elif new > 0:

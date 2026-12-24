@@ -112,4 +112,7 @@ test("the same choice is not sent twice", async () => {
   planner.save(same);
   await vi.runAllTimersAsync();
   expect(sent).toHaveLength(1);
+  planner.save(choice(2));
+  await vi.runAllTimersAsync();
+  expect(sent.map((one) => one.ids[0])).toEqual([1, 2]);
 });

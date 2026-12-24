@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
+from unittest.mock import ANY
 
 import httpx
 import pytest
@@ -85,6 +86,7 @@ async def test_a_plan_is_saved_and_survives_a_restart(rig: AppRig) -> None:
         "likes": 2,
         "new_playlists": 1,
         "existing_playlists": 0,
+        "version": ANY,
     }
     assert rig.app.state.youtube.country == "TR"
     await rig.restart()
@@ -221,10 +223,11 @@ async def test_a_plan_and_a_start_at_the_same_time(rig: AppRig) -> None:
     await rig.post("/migration/test/answer", {"appeared": True})
     body = {"lists": [{"id": rig.list_id("Mix"), "mode": "new"}], "first": [], "country": None}
     (started, _), (planned, _) = await rig.at_once(("/migration/start", None), ("/plan", body))
-    assert started == 200
+    # Whichever came first holds, and the other was refused: nobody agreed to start the new plan.
+    assert (started, planned) in [(200, 409), (409, 200)]
+    if started == 409:
+        await rig.post("/migration/start")
     await rig.until_state("finished")
-    # Either the plan came first and holds, or it was refused and nothing of it holds.
-    assert planned in (200, 409)
     assert [one[1] for one in choices(rig)] == ([False, True] if planned == 200 else [True, True])
     assert len(rig.youtube.likes) == (5 if planned == 200 else 8)
     assert rig.on_youtube("Mix") == [video_id("Other")]

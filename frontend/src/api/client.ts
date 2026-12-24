@@ -7,6 +7,7 @@ export type Connection = Shapes["ConnectionInfo"];
 export type Service = Connection["service"];
 export type Keys = Shapes["SignInStart"];
 export type ByHandItem = Shapes["ByHandEntry"];
+export type Consent = Shapes["Consent"];
 export type DailyLimits = Shapes["DailyLimits"];
 export type Library = Shapes["LibraryInfo"];
 export type Move = Shapes["MoveInfo"];
@@ -69,9 +70,9 @@ export const api = {
   move: () => request<Move>("GET", "/migration"),
   shelf: () => request<Shelf>("GET", "/migration/shelf"),
   songTest: () => request<SongTest>("GET", "/migration/test"),
-  startTest: () => request<Move>("POST", "/migration/test"),
+  startTest: (consent: Consent) => request<Move>("POST", "/migration/test", consent),
   answerTest: (appeared: boolean) => request<Move>("POST", "/migration/test/answer", { appeared }),
-  start: () => request<Move>("POST", "/migration/start"),
+  start: (consent: Consent) => request<Move>("POST", "/migration/start", consent),
   resume: () => request<Move>("POST", "/migration/resume"),
 };
 

@@ -1,6 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import type { Library, PlanRequest } from "../api/client";
+import type { Library, MoveState, PlanRequest } from "../api/client";
 import {
   FakeEventSource,
   aLibrary,
@@ -379,6 +379,75 @@ describe("going on", () => {
       expect(window.location.pathname).toBe("/test");
     });
     expect(plans()[1]?.lists.map((one) => one.id)).toEqual([1, 2]);
+  });
+
+  /** A server that takes 100 ms to save, and describes what is saved. */
+  function slowServer(state: MoveState) {
+    const names = new Map(everything.lists.map((one) => [one.id, one.name]));
+    let saved: PlanRequest = { lists: [{ id: 1, mode: "new" }], first: [], country: null };
+    const has = (id: number) => saved.lists.some((one) => one.id === id);
+    return server(everything, {
+      "GET /migration": aMove({ state, account_name: "Jane Doe" }),
+      "GET /library": () => ({
+        ...everything,
+        lists: everything.lists.map((one) => ({ ...one, selected: has(one.id) })),
+        chosen: true,
+      }),
+      "GET /migration/test": () => ({
+        songs: [1],
+        places: saved.lists.map(({ id }) => ({
+          kind: id === 1 ? "liked" : "playlist",
+          name: names.get(id),
+          playlist_id: null,
+          songs: [1],
+        })),
+        version: "test-1",
+      }),
+      "POST /plan": async (request: PlanRequest) => {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        saved = request;
+        return planner(everything)(request);
+      },
+    });
+  }
+
+  test.each([
+    [
+      "/test",
+      "choosing",
+      "Like 1 song on YouTube",
+      "Create “Sunday morning” with 1 song on YouTube",
+    ],
+    ["/start", "ready", "Like 1,000 songs on Jane Doe", "Create 1 playlist on Jane Doe"],
+  ] as const)(
+    "back to %s right after a change: it never shows the choice before",
+    async (address, state, before, after) => {
+      slowServer(state);
+      const { user } = open(address);
+      const consent = () => screen.findByRole("button", { name: / on (YouTube|Jane Doe)$/ });
+      expect(await consent()).toHaveTextContent(before);
+      await user.click(screen.getByRole("link", { name: "Change what to move" }));
+      await user.click(await box(/^Sunday morning/));
+      await user.click(await box(/^Liked songs/));
+      window.history.back();
+      await waitFor(() => {
+        expect(window.location.pathname).toBe(address);
+      });
+      expect(await consent()).toHaveTextContent(after);
+    },
+  );
+
+  test("back to the choice right after a change: the change is there", async () => {
+    slowServer("choosing");
+    const { user } = open("/test");
+    await user.click(await screen.findByRole("link", { name: "Change what to move" }));
+    await user.click(await box(/^Sunday morning/));
+    window.history.back();
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/test");
+    });
+    window.history.forward();
+    expect(await box(/^Sunday morning/)).toBeChecked();
   });
 
   test("if saving fails, the message stands in the estimate, the choice stays and nobody goes on", async () => {

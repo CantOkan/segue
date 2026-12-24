@@ -3,6 +3,7 @@
 import { vi } from "vitest";
 import type {
   Connection,
+  Consent,
   DailyLimits,
   Library,
   Move,
@@ -155,6 +156,7 @@ export function aPlan(changes: Partial<Plan> = {}): Plan {
     likes: 1000,
     new_playlists: 0,
     existing_playlists: 0,
+    version: "plan-1",
     ...changes,
   };
 }
@@ -183,7 +185,15 @@ export function planner({ lists }: Library): (request: PlanRequest) => Plan {
 export function aSongTest(songs: number, places?: SongTest["places"]): SongTest {
   const ids = Array.from({ length: songs }, (_, index) => index + 1);
   const liked = { kind: "liked" as const, name: "Liked Songs", playlist_id: null, songs: ids };
-  return { songs: ids, places: places ?? (songs > 0 ? [liked] : []) };
+  return { songs: ids, places: places ?? (songs > 0 ? [liked] : []), version: "test-1" };
+}
+
+/** The server when what it is to start is not what the page has described. */
+export const CHANGED = "What will be moved has changed. Read it again, then decide.";
+
+/** Starts only what has this version. */
+export function onlyWith(version: string, move: Move): (consent: Consent) => unknown {
+  return (consent) => (consent.version === version ? move : refuse(409, CHANGED));
 }
 
 type Song = Shelf["boards"][number]["songs"][number];

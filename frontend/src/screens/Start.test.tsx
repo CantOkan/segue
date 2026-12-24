@@ -3,6 +3,7 @@ import { expect, test } from "vitest";
 import type { Library } from "../api/client";
 import * as copy from "../copy/limits";
 import {
+  CHANGED,
   aMove,
   aPlan,
   aPlaylist,
@@ -13,6 +14,7 @@ import {
   google,
   likes,
   limits,
+  onlyWith,
   refuse,
   spotify,
 } from "../test/fakeApi";
@@ -146,6 +148,30 @@ test("a refusal stands above the button", async () => {
   await user.click(await consent(EVERYTHING));
   expect(await screen.findByRole("alert")).toHaveTextContent("The move is paused.");
   expect(await consent(EVERYTHING)).toBeEnabled();
+});
+
+test("what another window has chosen is shown before anything starts", async () => {
+  const { asked, routes } = server();
+  const { user } = open("/start");
+  const button = await consent(EVERYTHING);
+  const other = { ...saved, lists: [{ ...likes, selected: false }, ...saved.lists.slice(1)] };
+  routes["GET /library"] = other;
+  routes["POST /plan"] = aPlan({ songs: 104, likes: 0, new_playlists: 2, version: "plan-2" });
+  routes["POST /migration/start"] = onlyWith("plan-2", { ...ready, state: "running" });
+  await user.click(button);
+  expect(await screen.findByRole("alert")).toHaveTextContent(CHANGED);
+  // Together with the sentence, not after it.
+  await user.click(screen.getByRole("button", { name: "Create 2 playlists on Jane Doe" }));
+  await waitFor(() => {
+    expect(window.location.pathname).toBe("/");
+  });
+  const sent = (route: string) => asked.filter((one) => one.route === route);
+  expect(sent("POST /migration/start").map((one) => one.body)).toEqual([
+    { version: "plan-1" },
+    { version: "plan-2" },
+  ]);
+  // The other choice is described, not taken back.
+  expect(sent("POST /plan").at(-1)?.body).toMatchObject({ lists: [{ id: 2 }, { id: 4 }] });
 });
 
 test("an ended access is asked for before the consent", async () => {

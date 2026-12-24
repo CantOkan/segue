@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from segue.errors import NotPossible
 from segue.library import library_is_read
 from segue.models import Connection, Migration, MigrationState
+from segue.move.version import need_version
 from segue.planner.order import song_order
 from segue.planner.writes import song_costs, sync_writes
 from segue.signin import Service
@@ -70,8 +71,11 @@ def refuse_while_active(sessions: sessionmaker[Session]) -> None:
             raise NotPossible(PAUSE_FIRST)
 
 
-def start_test(sessions: sessionmaker[Session]) -> None:
-    """Test again after a "no", too. If all songs were sent already, there is only the question."""
+def start_test(sessions: sessionmaker[Session], version: str) -> None:
+    """Test again after a "no", too. If all songs were sent already, there is only the question.
+
+    `version`: of what the user has read about it.
+    """
     with sessions.begin() as session:
         move = locked_move(session)
         _allow(move, ("choosing",), "The test can only start while you choose what to move.")
@@ -80,6 +84,7 @@ def start_test(sessions: sessionmaker[Session]) -> None:
         _need_library(session)
         sync_writes(session)  # the user may have read the library again since the last plan
         _need_songs(session)
+        need_version(session, version)
         _change(move, "testing" if song_costs(session) else "test_check")
         move.test_goal = None  # a new test counts its five songs from here
 
@@ -92,8 +97,11 @@ def answer_test(sessions: sessionmaker[Session], appeared: bool) -> None:
         move.test_passed = appeared
 
 
-def start(sessions: sessionmaker[Session], now: datetime) -> None:
-    """Start the full move, or the final check once more. Does nothing if either is on."""
+def start(sessions: sessionmaker[Session], now: datetime, version: str | None) -> None:
+    """Start the full move, or the final check once more. Does nothing if either is on.
+
+    `version`: of the plan that the user has read. Only the full move needs it.
+    """
     with sessions.begin() as session:
         move = locked_move(session)
         if move.state in ("running", "checking"):
@@ -103,6 +111,7 @@ def start(sessions: sessionmaker[Session], now: datetime) -> None:
         _need_connection(session, "youtube")
         if move.state == "ready":
             _need_songs(session)  # if all of them were sent already, the final check follows
+            need_version(session, version)
             move.started_at = now
             _change(move, "running")
         else:  # finished

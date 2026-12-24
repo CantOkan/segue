@@ -20,6 +20,7 @@ from segue.api.deps import (
 )
 from segue.api.shapes import (
     AppearedAnswer,
+    Consent,
     FinishResult,
     MoveEvent,
     MoveInfo,
@@ -56,9 +57,9 @@ def song_test(sessions: SessionsDep) -> SongTest:
     return read_song_test(sessions)
 
 
-@router.post("/migration/test", responses=refusals(409))
-async def test(sessions: SessionsDep, runner: RunnerDep) -> MoveInfo:
-    state.start_test(sessions)
+@router.post("/migration/test", responses=refusals(409, 422))
+async def test(body: Consent, sessions: SessionsDep, runner: RunnerDep) -> MoveInfo:
+    state.start_test(sessions, body.version)
     return _changed(sessions, runner)
 
 
@@ -68,9 +69,12 @@ async def answer(body: AppearedAnswer, sessions: SessionsDep, runner: RunnerDep)
     return _changed(sessions, runner)
 
 
-@router.post("/migration/start", responses=refusals(409))
-async def start(sessions: SessionsDep, runner: RunnerDep, clock: ClockDep) -> MoveInfo:
-    state.start(sessions, clock())
+@router.post("/migration/start", responses=refusals(409, 422))
+async def start(
+    sessions: SessionsDep, runner: RunnerDep, clock: ClockDep, body: Consent | None = None
+) -> MoveInfo:
+    """To check a finished move again, nothing has to be sent."""
+    state.start(sessions, clock(), body.version if body else None)
     return _changed(sessions, runner)
 
 

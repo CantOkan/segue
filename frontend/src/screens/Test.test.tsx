@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 import type { Move, Shelf, SongTest } from "../api/client";
 import {
+  CHANGED,
   FakeEventSource,
   aMove,
   aPlaylist,
@@ -11,6 +12,7 @@ import {
   fakeApi,
   google,
   limits,
+  onlyWith,
   refuse,
   spotify,
 } from "../test/fakeApi";
@@ -142,6 +144,29 @@ describe("before the test", () => {
     await user.click(await button("Like 5 songs on YouTube"));
     expect(await screen.findByRole("alert")).toHaveTextContent("Read your Spotify library first.");
     expect(await button("Like 5 songs on YouTube")).toHaveFocus();
+  });
+
+  test("what another window has chosen is shown before anything starts", async () => {
+    const { asked, routes } = server();
+    const { user } = open("/test");
+    const consent = await button("Like 5 songs on YouTube");
+    const gym = { kind: "playlist", name: "Gym", playlist_id: null, songs: [6] } as const;
+    routes["GET /migration/test"] = { songs: [6], places: [gym], version: "test-2" };
+    routes["GET /library"] = aReadLibrary(aPlaylist(2, "Gym", { selected: true }));
+    routes["POST /migration/test"] = onlyWith("test-2", aMove({ account_name, state: "testing" }));
+    await user.click(consent);
+    expect(await screen.findByRole("alert")).toHaveTextContent(CHANGED);
+    // Together with the sentence, not after it.
+    const other = screen.getByRole("button", { name: "Create “Gym” with 1 song on YouTube" });
+    expect(rows()).toEqual(["Tune 6 / Paper Lanterns"]);
+    expect(title()).toBe("Test with 1 song first");
+    await user.click(other);
+    await waitFor(() => {
+      expect(title()).toBe("Adding the test songs to YouTube");
+    });
+    expect(
+      asked.filter((one) => one.route === "POST /migration/test").map((one) => one.body),
+    ).toEqual([{ version: "test-1" }, { version: "test-2" }]);
   });
 
   test("an ended access is asked for before the consent", async () => {
