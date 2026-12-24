@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 import type { Move, Report, Shelf } from "../api/client";
 import { queries } from "../api/queries";
@@ -98,31 +98,32 @@ test("Finished shows songs moved, songs left with reasons, and whether Spotify w
   expect(left.getByRole("link", { name: "Tune 5" })).toHaveAttribute("href", "/needs-you#song-5");
 });
 
-describe("Finished says Spotify can be cancelled only when nothing is waiting, in review or failed", () => {
-  test("all moved", async () => {
-    server(aShelf(["moved", "moved", "moved"]));
-    open("/finished");
-    expect(await title()).toHaveTextContent("All 3 songs are in YouTube Music.");
-    expect(verdict(CANCEL)).toBeVisible();
-    expect(screen.getByText(/read Spotify once more and found nothing new/)).toBeVisible();
-    expect(screen.queryByText(KEEP)).not.toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: /left/ })).not.toBeInTheDocument();
-  });
+test("Finished says Spotify can be cancelled only when nothing is waiting, in review or failed", async () => {
+  server(aShelf(["moved", "moved", "moved"]));
+  open("/finished");
+  expect(await title()).toHaveTextContent("All 3 songs are in YouTube Music.");
+  expect(verdict(CANCEL)).toBeVisible();
+  expect(screen.getByText(/read Spotify once more and found nothing new/)).toBeVisible();
+  expect(screen.queryByText(KEEP)).not.toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: /left/ })).not.toBeInTheDocument();
 
-  test.each([
+  for (const [status, reason] of [
     ["waiting", "1 song has not been moved yet."],
     ["review", "1 song needs your choice."],
     ["failed", "1 song could not be moved."],
-  ] as const)("one is %s", async (status, reason) => {
+  ] as const) {
+    cleanup();
     server(aShelf(["moved", "moved", status]));
     open("/finished");
-    await title();
+    expect(await title()).toHaveTextContent("2 of 3 songs are in YouTube Music.");
     expect(verdict(KEEP)).toBeVisible();
     expect(screen.getByText(reason)).toBeVisible();
     expect(screen.queryByText(CANCEL)).not.toBeInTheDocument();
-  });
+  }
+});
 
-  test("the user has skipped the others", async () => {
+describe("Spotify can be cancelled", () => {
+  test("if the user has skipped all that is left", async () => {
     server(aShelf(["moved", "moved", "skipped"]));
     open("/finished");
     expect(await title()).toHaveTextContent("2 of 3 songs are in YouTube Music.");
@@ -130,7 +131,7 @@ describe("Finished says Spotify can be cancelled only when nothing is waiting, i
     expect(screen.getByText("The song that is left is one you skipped.")).toBeVisible();
   });
 
-  test("an older answer is never enough", async () => {
+  test("but an older answer is not enough to say so", async () => {
     const all = aShelf(["moved", "moved", "moved"]);
     const { routes } = server(all);
     const { user, queries: client } = open("/finished");
@@ -216,10 +217,10 @@ describe("Check again", () => {
   });
 });
 
-describe("Remove access and data asks first and says what is deleted", () => {
+describe("the end of the access", () => {
   const dialog = async () => within(await screen.findByRole("dialog"));
 
-  test("and does nothing without a yes", async () => {
+  test("Remove access and data asks first and says what is deleted", async () => {
     const { asked } = server(aShelf(["moved", "moved", "skipped"]));
     const { user } = open("/finished");
     await title();
@@ -227,6 +228,8 @@ describe("Remove access and data asks first and says what is deleted", () => {
     await user.click(button(REMOVE));
     const ask = await dialog();
     expect(ask.getByRole("heading")).toHaveTextContent("Remove access and data?");
+    // The focus is on a button, so a screen reader needs to know that there is more to read.
+    expect(screen.getByRole("dialog")).toHaveAccessibleDescription(/ends the move.*Deleted.*Kept/);
     expect(ask.getByText(/^This ends the move for good/)).toBeVisible();
     expect(ask.getByText(/The song that is left goes onto your list/)).toBeVisible();
     expect(ask.getByText(/your sign-ins.*everything that came from YouTube/)).toBeVisible();
@@ -239,7 +242,7 @@ describe("Remove access and data asks first and says what is deleted", () => {
     expect(asked.map((one) => one.route)).not.toContain("POST /finish");
   });
 
-  test("and then says that it is done", async () => {
+  test("after a yes the page says that it is done", async () => {
     const { routes, asked } = server(aShelf(["moved", "moved", "skipped"]));
     routes["POST /finish"] = () => {
       Object.assign(routes, cleanedUp(2, 3, { songs_skipped: 1 }));
@@ -264,7 +267,7 @@ describe("Remove access and data asks first and says what is deleted", () => {
     expect(screen.queryByRole("link", { name: /^Needs you/ })).not.toBeInTheDocument();
   });
 
-  test("and says so if it is refused", async () => {
+  test("a refusal is shown in the dialog", async () => {
     const busy = "The worker is still finishing its last step. Try again in a minute.";
     server(aShelf(["moved"]), {}, { "POST /finish": refuse(409, busy) });
     const { user } = open("/finished");
@@ -275,7 +278,7 @@ describe("Remove access and data asks first and says what is deleted", () => {
     expect(await ask.findByRole("alert")).toHaveTextContent(busy);
   });
 
-  test("and asks the server only once", async () => {
+  test("a second click asks for nothing", async () => {
     const { routes, asked } = server(aShelf(["moved"]));
     routes["POST /finish"] = () => new Promise(() => undefined);
     const { user } = open("/finished");
@@ -324,10 +327,15 @@ describe("after the clean-up", () => {
   });
 
   test("Segue was never signed in to Google", async () => {
-    server(aShelf(), {}, cleanedUp(0, 3, { access_revoked: null }));
-    open("/finished");
+    const cleaned = cleanedUp(0, 3, { access_revoked: null });
+    cleaned["GET /migration"].test_passed = false;
+    server(aShelf(), {}, cleaned);
+    const { user } = open("/finished");
     expect(await screen.findByText(/had no access to Google/)).toBeVisible();
     expect(screen.queryByText(/confirmed/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("link", { name: "Settings" }));
+    await user.click(screen.getByRole("link", { name: "Result" }));
+    expect(await title()).toHaveTextContent("None of the 3 songs are in YouTube Music.");
   });
 
   test("a restart finishes it", async () => {

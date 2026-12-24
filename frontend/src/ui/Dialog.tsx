@@ -6,11 +6,14 @@ interface Props {
   firstFocus: RefObject<HTMLElement | null>;
   /** Also for the Escape key. */
   onClose: () => void;
+  /** Read out together with the title. */
+  text: ReactNode;
+  /** The answers. */
   children: ReactNode;
 }
 
 /** A question that has to be answered before anything else. It is open as long as it is drawn. */
-export function Dialog({ title, firstFocus, onClose, children }: Props) {
+export function Dialog({ title, firstFocus, onClose, text, children }: Props) {
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
 
@@ -27,11 +30,13 @@ export function Dialog({ title, firstFocus, onClose, children }: Props) {
     <dialog
       ref={dialog}
       aria-labelledby={id}
+      aria-describedby={`${id}-text`}
       onClose={(event) => {
         if (!event.currentTarget.open) onClose(); // the event comes late, maybe after a new start
       }}
     >
       <h2 id={id}>{title}</h2>
+      <div id={`${id}-text`}>{text}</div>
       {children}
     </dialog>
   );

@@ -61,12 +61,15 @@ describe("the final check", () => {
   });
 
   test("what is new, missing and refused", () => {
-    const report = aReport({ new_from_spotify: 3, repeats_refused: 2 });
+    const report = aReport({ new_from_spotify: 3, repeats_refused: 2, missing: 2 });
     expect(say({ moved: 998, missing: 2 }, report)).toBe(
       "On Sat 2 Jan at 15:05, Segue read Spotify once more and found 3 new songs, which are counted here too. Then it compared YouTube with your list: 2 songs that it had moved are not there any more. YouTube refused 2 repeats of songs in playlists.",
     );
     expect(
-      say({ moved: 999, missing: 1 }, aReport({ new_from_spotify: 1, repeats_refused: 1 })),
+      say(
+        { moved: 999, missing: 0, skipped: 1 }, // the user has skipped it since then
+        aReport({ new_from_spotify: 1, repeats_refused: 1, missing: 1 }),
+      ),
     ).toBe(
       "On Sat 2 Jan at 15:05, Segue read Spotify once more and found 1 new song, which is counted here too. Then it compared YouTube with your list: 1 song that it had moved is not there any more. YouTube refused 1 repeat of a song in a playlist.",
     );

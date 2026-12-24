@@ -90,7 +90,7 @@ function Account({ connection }: { connection: Connection }) {
       <span className="service">{name}</span>
       <bdi>
         {status === "connected"
-          ? account
+          ? (account ?? "Connected")
           : status === "expired"
             ? "Access has ended"
             : "Not connected"}

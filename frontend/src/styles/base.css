@@ -135,6 +135,14 @@ a:hover {
   border-top: 4px solid var(--ink);
 }
 
+.part h2 + * {
+  margin-top: 6px;
+}
+
+.part > .notice {
+  margin-top: 16px;
+}
+
 /* A list of rows, under a line of the same kind */
 .rows {
   max-width: 860px;
@@ -162,6 +170,11 @@ a:hover {
 
 .decide > .button {
   margin: 14px 22px 0 0;
+}
+
+/* A link to one more thing, at the end of a page or part */
+.also {
+  margin-top: 48px;
 }
 
 /* Never split over two lines */

@@ -103,19 +103,27 @@ function Question({ move, onClose }: { move: Move; onClose: () => void }) {
 
   const left = shelf.data === undefined ? 0 : shelf.data.total - shelf.data.moved;
   return (
-    <Dialog title={`${REMOVE}?`} firstFocus={keep} onClose={onClose}>
-      <p>
-        This ends the move for good: after it, Segue can’t add or check anything.
-        {left > 0 && ` ${goToByHand(left)}`}
-      </p>
-      <p>
-        <strong>Deleted:</strong> your sign-ins, the client IDs and the client secret, and
-        everything that came from YouTube, such as which video belongs to which song.
-      </p>
-      <p>
-        <strong>Kept:</strong> your list of songs from Spotify, the list of what to add yourself,
-        and the download of your library. What is on YouTube Music stays there.
-      </p>
+    <Dialog
+      title={`${REMOVE}?`}
+      firstFocus={keep}
+      onClose={onClose}
+      text={
+        <>
+          <p>
+            This ends the move for good: after it, Segue can’t add or check anything.
+            {left > 0 && ` ${goToByHand(left)}`}
+          </p>
+          <p>
+            <strong>Deleted:</strong> your sign-ins, the client IDs and the client secret, and
+            everything that came from YouTube, such as which video belongs to which song.
+          </p>
+          <p>
+            <strong>Kept:</strong> your list of songs from Spotify, the list of what to add
+            yourself, and the download of your library. What is on YouTube Music stays there.
+          </p>
+        </>
+      }
+    >
       {problem !== undefined && <Notice>{problem}</Notice>}
       <div className="decide">
         <Button kind="main" isWaiting={isRemoving} onClick={remove}>

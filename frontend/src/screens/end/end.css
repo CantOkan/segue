@@ -1,8 +1,3 @@
-.end > p,
-.end .decide > p {
-  margin-top: 8px;
-}
-
 dialog {
   width: min(620px, calc(100vw - 32px));
   max-width: none;
@@ -19,7 +14,7 @@ dialog::backdrop {
   background: color-mix(in srgb, var(--background) 86%, transparent);
 }
 
-dialog h2 + p {
+dialog h2 + div {
   margin-top: 10px;
 }
 

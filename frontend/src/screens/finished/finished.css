@@ -1,16 +1,10 @@
 .reasons {
-  margin-top: 8px;
   padding: 0;
   list-style: none;
 }
 
-.reasons + p,
-.part h2 + p {
+.reasons + p {
   margin-top: 8px;
-}
-
-.part > .notice {
-  margin-top: 16px;
 }
 
 .left {
@@ -39,4 +33,11 @@
 
 .left a {
   justify-self: start;
+}
+
+@media (max-width: 640px) {
+  .left li {
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+    column-gap: 16px;
+  }
 }

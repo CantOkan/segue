@@ -203,10 +203,6 @@
   margin-top: 14px;
 }
 
-.also {
-  margin-top: 48px;
-}
-
 @media (max-width: 640px) {
   .needs {
     --columns: 21px minmax(0, 1fr) auto;

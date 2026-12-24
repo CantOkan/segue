@@ -47,7 +47,7 @@ export function checkText({ result, report, when, timeZone }: Check): string {
   if (!isYouTubeChecked) {
     return `Segue has not looked whether the songs are really on YouTube. ${moment}, it ${news}`;
   }
-  const found = onYouTube(result);
+  const found = onYouTube(result.moved, report?.missing ?? 0);
   const sentences = isSpotifyChecked
     ? [`${moment}, Segue ${news}`, found && `Then it ${found}`]
     : [
@@ -62,7 +62,8 @@ function newSongs(songs: number): string {
   return `${count(songs, "new song")}, which ${songs === 1 ? "is" : "are"} counted here too`;
 }
 
-function onYouTube({ moved, missing }: Result): string {
+/** `missing`: when it looked. The user can have skipped these songs since then. */
+function onYouTube(moved: number, missing: number): string {
   if (moved + missing === 0) return "";
   const songs = count(missing, "song that it had moved is", "songs that it had moved are");
   const outcome = missing > 0 ? `${songs} not there any more` : "everything it moved is there";

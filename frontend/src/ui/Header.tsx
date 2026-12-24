@@ -31,9 +31,10 @@ export function Header() {
   );
 }
 
-/** The 5-song test comes before the move, even if it is paused. */
+/** The 5-song test comes before the move, even if it is paused. The user can end both. */
 function hasStarted({ state, test_passed }: Move): boolean {
-  return test_passed && ["running", "checking", "paused", "finished"].includes(state);
+  if (state === "finished") return true;
+  return test_passed && ["running", "checking", "paused"].includes(state);
 }
 
 function needsUser(shelf: Shelf): number {

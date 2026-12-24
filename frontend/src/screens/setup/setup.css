@@ -1,4 +1,3 @@
-.part h2 + *,
 .connected form {
   margin-top: 6px;
 }
@@ -78,10 +77,6 @@ form .field {
 
 .copy-line + .actions {
   margin-top: 24px;
-}
-
-.part > .notice {
-  margin-top: 16px;
 }
 
 .connected > .notice {
