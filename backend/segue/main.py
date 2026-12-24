@@ -62,6 +62,7 @@ def create_app(
     reading = LibraryReading(sessions, spotify, sign_ins, existing)
     events = Events()
     runner = Runner(sessions, youtube, allowance, clock, sleep, events, source=spotify)
+    clean_ups = CleanUps(sessions, sign_ins, clock)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -76,6 +77,7 @@ def create_app(
                     await worker
             finally:
                 await reading.aclose()
+                await clean_ups.aclose()  # it still needs the sign-ins and the client
                 await sign_ins.aclose()
                 if own_http:
                     await client.aclose()
@@ -95,7 +97,7 @@ def create_app(
     app.state.events = events
     app.state.runner = runner
     app.state.existing = existing
-    app.state.clean_ups = CleanUps(sessions, sign_ins, clock)
+    app.state.clean_ups = clean_ups
     app.state.forecaster = Forecaster(youtube.limits, allowance, clock)
     app.add_middleware(Guard, port=settings.port)
     add_routes(app)

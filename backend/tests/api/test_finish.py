@@ -3,6 +3,7 @@
 import asyncio
 import time
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 from unittest.mock import patch
 
@@ -18,6 +19,7 @@ from sqlalchemy import Engine
 from segue.api import migration
 from segue.config import Settings
 from segue.db import erase_deleted
+from segue.worker import clean_up
 
 pytestmark = pytest.mark.anyio
 
@@ -191,3 +193,115 @@ async def test_open_pages_hear_about_the_end(rig: AppRig) -> None:
     async with asyncio.timeout(5):
         event = await anext(stream)
     assert event == {"type": "state", "state": "finished", "reason": None}
+
+
+async def begin_the_end(rig: AppRig) -> "asyncio.Task[Any]":
+    """A request that ends the move, once its clean-up runs. To cancel it is what the server does
+    when it stops, or when the page is closed."""
+    ending = asyncio.create_task(rig.client.post("/api/finish"))
+    await until(lambda: len(rig.app.state.clean_ups._running) > 0)
+    return ending
+
+
+@asynccontextmanager
+async def google_thinks(rig: AppRig) -> AsyncIterator[tuple[asyncio.Event, asyncio.Event]]:
+    """Google has the request to take back the access, but its answer waits for the second event."""
+    asked, answer = asyncio.Event(), asyncio.Event()
+
+    async def hold() -> None:
+        asked.set()
+        await answer.wait()
+
+    rig.at_next("/revoke", hold, "POST")
+    try:
+        yield asked, answer
+    finally:
+        answer.set()
+
+
+async def test_stopping_waits_for_a_clean_up(rig: AppRig) -> None:
+    """Without that, the HTTP client closes under it and Google's sign-in stays stored."""
+    rig.likes(tunes(6))
+    await rig.finished()
+    async with google_thinks(rig) as (asked, answer):
+        ending = await begin_the_end(rig)
+        await asked.wait()
+        ending.cancel()
+        stopping = asyncio.create_task(rig.stop())
+        await asyncio.sleep(0.05)
+        assert not stopping.done()
+        answer.set()
+        await stopping
+    await rig.start()
+    move = await rig.get("/migration")
+    assert (move["cleaned_up"], move["report"]["access_revoked"]) == (True, True)
+    assert await rig.get("/connections") == []
+
+
+async def test_stopping_does_not_wait_for_ever(
+    rig: AppRig, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig.likes(tunes(6))
+    await rig.finished()
+    async with google_thinks(rig) as (asked, _):
+        ending = await begin_the_end(rig)
+        await asked.wait()
+        ending.cancel()
+        with patch.object(clean_up, "STOP_WITHIN", 0.02):
+            async with asyncio.timeout(5):
+                await rig.stop()
+        assert not rig.app.state.clean_ups._running
+    assert "the app stopped before a clean-up was done" in caplog.messages
+    await rig.start()
+    assert (await rig.get("/migration"))["cleaned_up"] is False
+    assert await rig.post("/finish") == {"google_access_revoked": True, "restart_needed": False}
+
+
+async def test_stopping_drops_clean_ups_that_have_not_begun(rig: AppRig) -> None:
+    rig.likes(tunes(6))
+    await rig.finished()
+    clean_ups = rig.app.state.clean_ups
+    begun: list[None] = []
+    go_on = asyncio.Event()
+
+    async def one_clean_up(*_: Any) -> bool:
+        begun.append(None)
+        await go_on.wait()
+        return True
+
+    with patch.object(clean_up, "clean_up", one_clean_up):
+        runs = [asyncio.create_task(clean_ups.run()) for _ in range(3)]
+        await until(lambda: len(clean_ups._running) == 3 and len(begun) == 1)
+        stopping = asyncio.create_task(rig.stop())
+        await until(lambda: len(clean_ups._running) == 1)
+        go_on.set()
+        await stopping
+        results = await asyncio.gather(*runs, return_exceptions=True)
+    assert results[0] is True
+    assert [type(one) for one in results[1:]] == [asyncio.CancelledError] * 2
+    assert len(begun) == 1
+    await rig.start()
+
+
+async def test_a_lost_clean_up_leaves_a_trace_without_data(
+    rig: AppRig, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig.likes(tunes(6))
+    await rig.finished()
+    go_on = asyncio.Event()
+
+    async def fails(*_: Any) -> bool:
+        await go_on.wait()
+        raise RuntimeError("Tune 1 of jane@example.com")
+
+    with patch.object(clean_up, "clean_up", fails):
+        ending = await begin_the_end(rig)
+        ending.cancel()
+        await asyncio.wait([ending])
+        go_on.set()
+        await rig.stop()
+    assert [one.getMessage() for one in caplog.records if one.levelname == "ERROR"] == [
+        "a clean-up ended after its request was gone: RuntimeError"
+    ]
+    assert "Tune 1" not in caplog.text and "jane" not in caplog.text
+    await rig.start()

@@ -1,6 +1,7 @@
 """Cleaning up: ending the move, signing out and removing everything that came from YouTube."""
 
 import asyncio
+import logging
 from collections.abc import Sequence
 from dataclasses import asdict, replace
 from datetime import datetime
@@ -36,6 +37,10 @@ from segue.worker.status import (
     failures_of_songs,
     song_statuses,
 )
+
+log = logging.getLogger(__name__)
+
+STOP_WITHIN = 10  # seconds that a clean-up gets to end when the app stops
 
 # Failures whose sentence names the playlist itself.
 _ABOUT_A_PLAYLIST: tuple[ErrorKind, ...] = ("playlist_full", "playlist_gone")
@@ -76,6 +81,7 @@ class CleanUps:
         self._clock = clock
         self._lock = asyncio.Lock()
         self._running: set[asyncio.Task[bool]] = set()
+        self._under_way: asyncio.Task[bool] | None = None
 
     async def run(self) -> bool:
         """`clean_up`, as soon as no other one is under way. See there.
@@ -85,17 +91,37 @@ class CleanUps:
         """
         task = asyncio.create_task(self._in_turn())
         self._running.add(task)
-        task.add_done_callback(self._ended)
-        return await asyncio.shield(task)
+        task.add_done_callback(self._running.discard)
+        try:
+            await asyncio.wait([task])  # goes on without this caller, unlike an awaited task
+        except asyncio.CancelledError:
+            task.add_done_callback(_tell_the_log)
+            raise
+        return task.result()
+
+    async def aclose(self) -> None:
+        """Let the clean-up that is under way end, for a limited time, and drop the others."""
+        for task in self._running - {self._under_way}:
+            task.cancel()
+        if not self._running:
+            return
+        _, stuck = await asyncio.wait(self._running, timeout=STOP_WITHIN)
+        for task in stuck:
+            log.error("the app stopped before a clean-up was done")
+            task.cancel()
+        await asyncio.gather(*stuck, return_exceptions=True)
 
     async def _in_turn(self) -> bool:
         async with self._lock:
+            self._under_way = asyncio.current_task()
             return await clean_up(self._sessions, self._sign_ins, self._clock)
 
-    def _ended(self, task: asyncio.Task[bool]) -> None:
-        self._running.discard(task)
-        if not task.cancelled():
-            task.exception()  # looked at, so a caller that left cannot cause a warning
+
+def _tell_the_log(task: asyncio.Task[bool]) -> None:
+    """The request that asked for this clean-up is gone, so nobody else hears how it ended."""
+    error = None if task.cancelled() else task.exception()
+    if error is not None:  # only its type: the text can hold account details
+        log.error("a clean-up ended after its request was gone: %s", type(error).__name__)
 
 
 async def clean_up(sessions: sessionmaker[Session], signins: SignIns, clock: Clock) -> bool:
