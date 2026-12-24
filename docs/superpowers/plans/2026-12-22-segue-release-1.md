@@ -791,6 +791,16 @@ async def test_clean_up_when_google_is_unreachable(): ...          # local data 
 
 ---
 
+### Task 12b: YouTube's daily search limit (added after the live check of 2026-12-24)
+
+YouTube reports the end of the day's searches as HTTP 429 `rateLimitExceeded`; only the error details (`quota_unit` `1/d/…`) name the daily limit. The first refusals come before the limit, and some searches still get through between them.
+
+- The adapter raises `busy` with `daily_limit=True` for such a search.
+- The worker waits 60, 120, 240 and 480 seconds. If the last try is refused as well, the day's searches count as spent and the pass ends with "allowance". No song fails because of it.
+- The estimate plans with 8 refused searches a day and a second search for 1 song in 10: 4, 12, 12 and 13 days for the four libraries in the design. This replaces the numbers in Task 9.
+
+---
+
 ### Task 13: The app's API
 
 **Files:**
@@ -856,14 +866,14 @@ Before Task 14, load the `frontend-design` skill and reread section 9 of the spe
 
 **Interfaces:**
 - Consumes: `openapi.json`, turned into `src/api/types.ts` with `openapi-typescript`.
-- Produces: `copy.*` functions for every row of section 10 (`copy.length(days, searches)`, `copy.waiting(next, count)`, `copy.whyLimit(limitedBy, limits)` and so on); `<Page title>`; `useEvents()`, which updates TanStack Query data.
+- Produces: `copy.*` functions for every row of section 10 (`copy.length(days, searches, songsPerDay)`, `copy.waiting(next, count)`, `copy.whyLimit(limitedBy, limits)` and so on); `<Page title>`; `useEvents()`, which updates TanStack Query data.
 - Routes: `/setup`, `/choose`, `/test`, `/start`, `/`, `/needs-you`, `/by-hand`, `/finished`, `/settings`, `/privacy`. `App` sends people to the screen that fits `Migration.state`.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```ts
-test("length", () => expect(copy.length(10, 100)).toBe("This will take about 10 days. YouTube lets each person search 100 times a day, so about 100 songs move each day."))
-test("one day", () => expect(copy.length(1, 100)).toBe("This will take one day."))
+test("length", () => expect(copy.length(12, 100, 84)).toBe("This will take about 12 days. YouTube lets each person search 100 times a day, and some songs need two searches, so about 84 songs move each day."))
+test("one day", () => expect(copy.length(1, 100, 84)).toBe("This will take one day."))
 test("waiting", () => expect(copy.waiting(new Date("2026-12-24T08:00Z"), 100, "Europe/Istanbul")).toBe("Today's songs are done. The next 100 start at 11:00."))
 // one test per remaining row of section 10, with its exact text
 test("Setup shows both redirect addresses with a copy button")

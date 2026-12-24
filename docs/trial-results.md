@@ -40,17 +40,17 @@ The README needs these. Write what you actually clicked, in order.
 
 | Question | Needed | Answer |
 |---|---|---|
-| Are both songs in Liked Music, with the second one on top? | Yes | |
+| Are both songs in Liked Music, with the second one on top? | Yes | Both are there (seen by the owner); which one was on top was not noted |
 | Does this depend on a YouTube Music setting for likes from YouTube? | Record the answer | |
-| Is "Segue trial" there, in the order A, C, B? | Yes | |
-| Was the repeated A accepted? | Record the answer | |
+| Is "Segue trial" there, in the order A, C, B? | Yes | It is there (seen by the owner); the order was checked through the API |
+| Was the repeated A accepted? | Record the answer | Yes |
 | Does usage in Google Cloud match the script's count? | Yes, or record the real costs | |
 
 ## Cleanup (Step 6)
 
 | Question | Answer |
 |---|---|
-| Did `--undo` remove both likes and the playlist? | |
+| Did `--undo` remove both likes and the playlist? | Yes, checked through the API |
 | Real cost per call, if different from 50 / 50 / 50 / 50 / 1 / 100 searches | |
 
 ## Token check after 8 days
@@ -69,15 +69,15 @@ Run `cd trial && uv run search.py`, open `trial/out/review.csv`, mark wrong ones
 
 | Question | Answer |
 |---|---|
-| Searches used (total over all runs) | 98 saved, 2 refused for now |
-| Accepted (needs at least 80 of 100) | 95 of 98 after the rule adjustment (96 before) |
-| Wrong among accepted (needs at most 1) | |
+| Searches used (total over all runs) | 100 saved, a few more refused |
+| Accepted (needs at least 80 of 100) | 95 of 100 with the final rules |
+| Wrong among accepted (needs at most 1) | 0 with the final rules, by reading every pair. The owner had rejected 2 matches of an earlier run; both now go to review |
 | Not accepted: score below 0.80 | 0 |
-| Not accepted: version words differ | 2 |
+| Not accepted: version words differ | 4 |
 | Not accepted: no results | 1 |
-| Accepted from a Topic channel / the artist's own channel / another channel | 47 / 23 / 25 |
-| Did the test pass? | |
-| If rules were adjusted: how many songs were added to `CASES`, and the counts after rerunning with `--offline` | |
+| Accepted from a Topic channel / the artist's own channel / another channel | 47 / 24 / 24 |
+| Did the test pass? | Yes |
+| If rules were adjusted: how many songs were added to `CASES`, and the counts after rerunning with `--offline` | Adjusted twice; the counts above are from the final rules |
 
 ## Search trial, second sample (likes 101 to 200, artist-first)
 
@@ -85,15 +85,44 @@ Run `cd trial && uv run search.py --older`, open `trial/out/older/review.csv`, m
 
 | Question | Answer |
 |---|---|
-| Searches used (total over all runs) | |
-| Songs scored | 81 of 100 so far; the rest wait for the next day's allowance |
-| Accepted | 77 (95%) |
-| Accepted from search 1 / needed search 2 | 77 / 0 |
-| Average searches per scored song | 1.05 |
-| Wrong among accepted | |
-| Not accepted: score below 0.80 | 4 |
+| Searches used (total over all runs) | 108 successful, some more refused |
+| Songs scored | 100 of 100 |
+| Accepted | 96 |
+| Accepted from search 1 / needed search 2 | 95 / 1 |
+| Average searches per scored song | 1.08 |
+| Wrong among accepted | 0 with the final rules, by reading every pair. The owner had rejected 2 matches of an earlier run |
+| Not accepted: score below 0.80 | 3 |
+| Not accepted: other channel below 0.90 | 1 |
 | Not accepted: version words differ | 0 |
 | Not accepted: no results | 0 |
-| Accepted from a Topic channel / the artist's own channel / another channel | 65 / 5 / 7 |
-| Did YouTube refuse searches for now (429)? How many times? | Yes, 9 of 94 attempts. Each worked after a short wait |
-| Did the test pass? | |
+| Accepted from a Topic channel / the artist's own channel / another channel | 79 / 8 / 9 |
+| Did the test pass? | Yes |
+
+## Search trial, third sample (likes 201 to 259, artist-first)
+
+Songs the rules had never seen, searched on 2026-12-24 until the day's searches ran out.
+
+| Question | Answer |
+|---|---|
+| Songs scored | 59 |
+| Accepted | 59 |
+| Accepted from search 1 / needed search 2 | 53 / 6 |
+| Average searches per scored song | 1.10 |
+| Wrong among accepted | 0, by reading every pair |
+| Accepted from a Topic channel / the artist's own channel / another channel | 43 / 4 / 12 |
+
+Over samples two and three, 14 of 159 songs needed a second search: 1 in 11.
+
+## How the daily search limit really behaves
+
+YouTube reports it as HTTP 429 with the reason `rateLimitExceeded`, the same words as for a short overload. Only the error details name it: `quota_unit` is `1/d/{project}` and the limit is `defaultSearchListPerDayPerProject`, 100.
+
+| Day | Successful searches | First refusal after |
+|---|---|---|
+| 2026-12-22 | 98 | 5, then 92 |
+| 2026-12-23 | 85, stopped by the script's own count | 76 |
+| 2026-12-24 | 90, then 13 refusals in a row over 18 minutes | 79 |
+
+- Near the end, some searches still get through between refusals.
+- On 2026-12-24 the 90th success was about the 104th attempt, so refused attempts seem to count as well.
+- The estimate therefore plans with 92 searches a day that work, and a second search for 1 song in 10.

@@ -55,7 +55,7 @@ These would make the project a failure even if it technically worked:
 
 | Fact | Effect on the design |
 |---|---|
-| 100 searches a day, in their own allowance | About 95 new songs a day, because about 1 song in 20 needs a second search. This is what sets the length of the move. |
+| 100 searches a day, in their own allowance | About 84 new songs a day: near the limit YouTube refuses some searches, which count too, and about 1 song in 10 needs a second search. This is what sets the length of the move. |
 | 10,000 units a day for everything else. A like, a new playlist and a playlist entry cost 50 each. Reading 50 items costs 1. | With 200 units kept for reads, 196 writes a day. |
 | Allowances reset at midnight Pacific Time | Show the reset in the user's local time. |
 | No way to save an album or podcast was found in the API | Goes on the by-hand list. |
@@ -92,7 +92,7 @@ Both brands restrict names. YouTube forbids "YT" and similar in an app's name, a
 | Approach | Trade-off |
 |---|---|
 | Browser helper that passes the user's session to the app | No daily limits. Needs an extension and relies on an unofficial API. |
-| **Official YouTube Data API: picked by the owner** | A real Google sign-in and a documented API. Limited to about 100 songs a day. |
+| **Official YouTube Data API: picked by the owner** | A real Google sign-in and a documented API. Limited to about 85 songs a day. |
 | Unofficial TV sign-in | No daily limits known. Relies on one contributor's unmerged patch. |
 
 ### Finding each song on YouTube
@@ -101,7 +101,7 @@ The owner's choice of the official API leaves this question open.
 
 | Approach | Trade-off |
 |---|---|
-| **Official search (proposed)** | Follows YouTube's rules. 1,000 songs take about 11 days. |
+| **Official search (proposed)** | Follows YouTube's rules. 1,000 songs take about 12 days. |
 | Signed-out YouTube Music search | Fast, and worked in a test of 20 songs. It is undocumented, so it breaks YouTube's rules and could cost users their API access. |
 | Odesli link lookup | Ruled out. Its public API now returns `PUBLIC_API_ACCESS_DEPRECATED`. |
 
@@ -139,11 +139,11 @@ Liked songs go first, oldest to newest, then songs that are only in playlists. T
 | Library | Days |
 |---|---|
 | 300 songs, all liked, plus 200 playlist entries | 4 |
-| 1,000 songs, all liked | 11 |
-| 1,000 songs, all liked, plus 600 playlist entries | 11 |
+| 1,000 songs, all liked | 12 |
+| 1,000 songs, all liked, plus 600 playlist entries | 12 |
 | 1,000 songs, all liked, plus 1,500 playlist entries | 13 |
 
-These estimates assume a second search for 1 song in 20, as in the trial. Two things can move them. One search returns up to 50 videos, and every result is compared with all unmatched songs, so a single search can settle several. YouTube also refuses some searches for a moment, and each refused attempt is counted as used.
+These estimates assume a second search for 1 song in 10 and 92 successful searches a day, as in the trial. A search returns up to 50 videos, and every result is compared with all unmatched songs, so a single search can settle several and make the move shorter.
 
 If the day's writes run out first, the app keeps searching for songs further down the plan until the day's searches are used too. Without this, songs in many playlists would waste searches and add a day.
 
@@ -190,7 +190,7 @@ The earlier 20-song test used YouTube Music's own search, which returns clean so
 | Failure | Response |
 |---|---|
 | Rate limit, timeout or server error | Retry after 2, 4, 8, 16 and 32 seconds, then mark as failed |
-| Daily allowance used up | Wait for the reset. Not a failure. |
+| Daily allowance used up | Wait for the reset. Not a failure. YouTube reports the end of the day's searches like a short overload (429), and refuses only some at first, so the app waits 1, 2, 4 and 8 minutes before it believes it. |
 | Sign-in expired or revoked | Pause and ask the user to sign in again |
 | Video removed, blocked, or rating disabled | Mark as failed and offer "Choose another match" |
 | Playlist full or deleted | Mark the remaining entries as failed and name the playlist |
@@ -286,9 +286,9 @@ New sign-in methods or services are added as new sources or targets. The UI read
 
 ### The idea
 
-A move takes about ten days, so the main screen has to make waiting understandable. A progress bar stuck at 12% cannot do that.
+A move takes about twelve days, so the main screen has to make waiting understandable. A progress bar stuck at 12% cannot do that.
 
-The main screen is **a record shelf with one board per day**. Each song is a thin spine, and each board holds about 100 of them because that is YouTube's daily search limit. The limit becomes the layout: people see what moves today, what moves tomorrow and which day it ends.
+The main screen is **a record shelf with one board per day**. Each song is a thin spine, and each board holds about 85 of them because of YouTube's daily search limit. The limit becomes the layout: people see what moves today, what moves tomorrow and which day it ends.
 
 Songs that need attention stick up from the shelf, like a record pulled halfway out. This shelf is the one expressive element. Everything around it stays quiet.
 
@@ -296,7 +296,7 @@ Rules for the shelf:
 
 - One spine is one unique song, however many playlists it is in.
 - Past boards show the songs handled that day. Future boards show the plan.
-- When songs are in many playlists, the daily write limit is reached first and boards hold fewer than 100. The text under the shelf then names that limit instead.
+- When songs are in many playlists, the daily write limit is reached first and boards hold fewer songs. The text under the shelf then names that limit instead.
 - A song that was liked but failed in one playlist sticks up as failed, and its reason names the playlist. Retry sends only the missing part.
 - A spine is as wide as its song is long, on one scale for all boards. The last board is therefore visibly part-filled, like a real shelf.
 - Moved spines come in three close shades of Petrol, chosen by artist, so songs by one artist stand together. The shade carries no state.
@@ -326,28 +326,28 @@ Rules for the shelf:
 ```
 Segue                                            Needs you (7)   Settings
 
-Today's songs are done. The next 100 start at 09:00.
-293 of 1,000 songs moved. Expected to finish on Thu 31 Dec.
+Today's songs are done. The next 84 start at 11:00.
+244 of 1,000 songs moved. Expected to finish on Sat 2 Jan.
 
                         '              '
-Tue 22 Dec    ||||||||||||||||||||||||||||||||||||||||||||||||||  98 moved
+Tue 22 Dec    ||||||||||||||||||||||||||||||||||||||||||||||||||  82 moved
                                                                   2 to review
 
-Wed 23 Dec    ||||||||||||||||||||||||||||||||||||||||||||||||||  100 moved
+Wed 23 Dec    ||||||||||||||||||||||||||||||||||||||||||||||||||  84 moved
 
                    '   '         '            v    v
-Today         ||||||||||||||||||||||||||||||||||||||||||||||||||  95 moved
+Today         ||||||||||||||||||||||||||||||||||||||||||||||||||  78 moved
                                                                   3 to review
                                                                   2 failed
 
-Fri 25 Dec    ::::::::::::::::::::::::::::::::::::::::::::::::::  100 waiting
+Fri 25 Dec    ::::::::::::::::::::::::::::::::::::::::::::::::::  84 waiting
 
-Why 100 a day?  YouTube lets each person search 100 times a day.
+Why 84 a day?  YouTube lets each person search 100 times a day, and some songs need two searches.
 
 Show as a list                          Pause
 ```
 
-On a phone each board still holds 100 spines at about 3 px each, and tapping a board opens it as a list. Every screen works by keyboard, and "Show as a list" gives the same information as a table.
+On a phone each board still holds about 85 spines at about 3 px each, and tapping a board opens it as a list. Every screen works by keyboard, and "Show as a list" gives the same information as a table.
 
 ### Needs you
 
@@ -384,9 +384,9 @@ Each restriction appears where it affects a decision, not on a separate help pag
 
 | Restriction | Where | Text |
 |---|---|---|
-| Length of the move | Choose, Before you start | "This will take about 10 days. YouTube lets each person search 100 times a day, so about 100 songs move each day." |
+| Length of the move | Choose, Before you start | "This will take about 12 days. YouTube lets each person search 100 times a day, and some songs need two searches, so about 84 songs move each day." |
 | Daily writes | Before you start | "YouTube also allows about 196 likes and playlist additions a day." |
-| Waiting | Shelf | "Today's songs are done. The next 100 start at 09:00." |
+| Waiting | Shelf | "Today's songs are done. The next 84 start at 11:00." |
 | App must run daily | Before you start, Shelf | "Open Segue once a day. If you miss a day, the move takes a day longer." |
 | Albums and podcasts | Choose | "YouTube doesn't let apps save albums or podcasts. You'll get a list with links so you can add them yourself." |
 | Other people's playlists | Choose, next to each one | "Made by Spotify, so it can't be moved." or "Made by someone else, so it can't be moved." |
