@@ -1,4 +1,4 @@
-import { type QueryClient, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, type QueryKey, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import type { MoveEvent, Shelf } from "./client";
 import { queries } from "./queries";
@@ -23,15 +23,21 @@ export function useEvents(): void {
 function apply(client: QueryClient, event: MoveEvent): void {
   if (event.type === "state") {
     for (const { queryKey } of [queries.move, queries.shelf, queries.connections]) {
-      void client.invalidateQueries({ queryKey });
+      void askAgain(client, queryKey);
     }
   } else if (event.type === "song") {
     client.setQueryData(queries.shelf.queryKey, (shelf) =>
       shelf === undefined ? undefined : withStatus(shelf, event.id, event.status),
     );
-    // An answer that is on its way can be older than this event.
-    if (client.isFetching(queries.shelf) > 0) void client.invalidateQueries(queries.shelf);
+    if (client.isFetching(queries.shelf) > 0) void askAgain(client, queries.shelf.queryKey);
   }
+}
+
+/** An answer that is on its way can be older than the event, so it is given up first:
+ * `invalidateQueries` alone waits for it if it is the first one. */
+async function askAgain(client: QueryClient, queryKey: QueryKey): Promise<void> {
+  await client.cancelQueries({ queryKey });
+  await client.invalidateQueries({ queryKey });
 }
 
 type Status = Shelf["boards"][number]["songs"][number]["status"];

@@ -6,10 +6,11 @@ import { FakeEventSource, aMove, aShelf, fakeApi } from "../test/fakeApi";
 import { useEvents } from "./events";
 import { newQueryClient, queries } from "./queries";
 
-async function listen() {
+function start(more: Record<string, unknown> = {}) {
   const server = fakeApi({
     "GET /migration": aMove({ state: "running", test_passed: true }),
     "GET /migration/shelf": aShelf(["moved", "waiting"], ["waiting", "waiting"]),
+    ...more,
   });
   const client = newQueryClient();
   const wrapper = ({ children }: { children: ReactNode }) => (
@@ -22,12 +23,18 @@ async function listen() {
     },
     { wrapper },
   );
-  await waitFor(() => {
-    expect(hook.result.current.shelf).toBeDefined();
-    expect(hook.result.current.move).toBeDefined();
-  });
-  server.asked.length = 0;
   return { ...server, ...hook, client };
+}
+
+/** After the first load. */
+async function listen() {
+  const started = start();
+  await waitFor(() => {
+    expect(started.result.current.shelf).toBeDefined();
+    expect(started.result.current.move).toBeDefined();
+  });
+  started.asked.length = 0;
+  return started;
 }
 
 const send = (event: Parameters<typeof FakeEventSource.send>[0]) => {
@@ -94,6 +101,38 @@ test("a shelf that is on its way when a song changes is asked for again", async 
     expect(client.isFetching()).toBe(0);
   });
   expect(result.current.shelf?.boards[0]?.songs[1]?.status).toBe("moved");
+});
+
+test("a song that changes during the first load of the shelf is not missed", async () => {
+  let answer: (shelf: unknown) => void = () => undefined;
+  const { result, routes, asked } = start({
+    "GET /migration/shelf": () => new Promise((resolve) => (answer = resolve)),
+  });
+  await waitFor(() => {
+    expect(asked.map((one) => one.route)).toContain("GET /migration/shelf");
+  });
+  routes["GET /migration/shelf"] = aShelf(["moved", "moved"], ["waiting", "waiting"]);
+  send({ type: "song", id: 2, status: "moved" });
+  answer(aShelf(["moved", "waiting"], ["waiting", "waiting"])); // from before the event
+  await waitFor(() => {
+    expect(result.current.shelf?.boards[0]?.songs[1]?.status).toBe("moved");
+  });
+});
+
+test("a state that changes during the first load of the move is not missed", async () => {
+  let answer: (move: unknown) => void = () => undefined;
+  const { result, routes, asked } = start({
+    "GET /migration": () => new Promise((resolve) => (answer = resolve)),
+  });
+  await waitFor(() => {
+    expect(asked.map((one) => one.route)).toContain("GET /migration");
+  });
+  routes["GET /migration"] = aMove({ state: "finished", test_passed: true });
+  send({ type: "state", state: "finished", reason: null });
+  answer(aMove({ state: "checking", test_passed: true }));
+  await waitFor(() => {
+    expect(result.current.move?.state).toBe("finished");
+  });
 });
 
 test("the connection closes with the page", async () => {
