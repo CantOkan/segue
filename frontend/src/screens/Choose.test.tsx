@@ -148,6 +148,45 @@ describe("the lists", () => {
     expect(lastPlan()?.lists.map((one) => one.id)).toEqual([1, 2]);
   });
 
+  test("a new estimate is read out soon after the last change", async () => {
+    server();
+    const { user } = open("/choose");
+    await box(/^Sunday morning/);
+    const status = screen.getByRole("status");
+    await waitFor(() => {
+      expect(status).toHaveTextContent(
+        "This will take about 14 days. 1,000 likes, 1 new playlist, 1 existing one.",
+      );
+    });
+    await user.click(await box(/^Sunday morning/));
+    await waitFor(
+      () => {
+        expect(status).toHaveTextContent(
+          "This will take about 13 days. 1,000 likes, 1 existing playlist.",
+        );
+      },
+      { timeout: 1500 },
+    );
+  });
+
+  test("the focus is kept above the estimate, however high that is", async () => {
+    let measure: () => void = () => undefined;
+    const observer = { observe: () => undefined, disconnect: vi.fn() };
+    vi.stubGlobal("ResizeObserver", function (callback: () => void) {
+      measure = callback;
+      return observer;
+    });
+    server();
+    const { user } = open("/choose");
+    vi.spyOn(await estimate(), "offsetHeight", "get").mockReturnValue(230);
+    measure();
+    const { style } = document.documentElement;
+    expect(style.getPropertyValue("--estimate")).toBe("230px");
+    await user.click(screen.getByRole("link", { name: "Segue" }));
+    expect(style.getPropertyValue("--estimate")).toBe("");
+    expect(observer.disconnect).toHaveBeenCalled();
+  });
+
   test("the estimate stays while a new one is on its way", async () => {
     const { routes } = server();
     const { user } = open("/choose");
@@ -179,6 +218,9 @@ describe("the lists", () => {
     await box(/^Road trip/);
     const groups = screen.getAllByRole("group", { name: /playlist with this name/ });
     expect(groups).toHaveLength(1); // only for that one
+    expect(groups[0]).toHaveAccessibleName(
+      "Road trip: You already have a playlist with this name on YouTube.",
+    );
     const group = within(groups[0] as HTMLElement);
     expect(group.getByRole("radio", { name: "Add missing songs to it" })).toBeChecked();
     await user.click(group.getByRole("radio", { name: "Make a new playlist" }));
@@ -201,11 +243,21 @@ describe("the lists", () => {
     });
   });
 
+  /** When it makes sense to ask YouTube again. */
+  async function aMinuteLater() {
+    await screen.findByRole("button", { name: "Ask again in a minute" });
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+  }
+
   test("if YouTube could not say what is there, the page says so and asks again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const unknown = aReadLibrary({ ...roadTrip, same_name: null });
     const { routes, lastPlan } = server(unknown);
     const { user } = open("/choose");
     expect(await screen.findByText(/YouTube didn’t say which playlists/)).toBeVisible();
+    await aMinuteLater();
     routes["GET /library"] = { ...unknown, lists: [unknown.lists[0], roadTrip], chosen: true };
     await user.click(screen.getByRole("button", { name: "Ask again" }));
     expect(await screen.findByRole("radio", { name: "Add missing songs to it" })).toBeChecked();
@@ -219,13 +271,14 @@ describe("the lists", () => {
     ["new", "Make a new playlist"],
     ["append", "Add missing songs to it"],
   ] as const)("what was saved stays when YouTube answers later: %s", async (mode, label) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const saved = (same_name: boolean | null): Library => ({
       ...aReadLibrary({ ...roadTrip, selected: true, mode, same_name }),
       chosen: true,
     });
     const { routes, lastPlan } = server(saved(null));
     const { user } = open("/choose");
-    await screen.findByText(/YouTube didn’t say which playlists/);
+    await aMinuteLater();
     expect(screen.queryAllByRole("radio")).toHaveLength(mode === "append" ? 2 : 0);
     routes["GET /library"] = saved(true);
     await user.click(screen.getByRole("button", { name: "Ask again" }));
@@ -240,6 +293,25 @@ describe("the lists", () => {
         { id: 2, mode },
       ]);
     });
+  });
+
+  test("asking again is offered once the server asks YouTube again, after a minute", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { asked } = server(aReadLibrary({ ...roadTrip, same_name: null }));
+    const { user } = open("/choose");
+    const requests = () => asked.filter((one) => one.route === "GET /library").length;
+    const early = await screen.findByRole("button", { name: "Ask again in a minute" });
+    expect(early).toHaveAttribute("aria-disabled", "true");
+    await user.click(early);
+    expect(requests()).toBe(1);
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+    await user.click(await screen.findByRole("button", { name: "Ask again" }));
+    expect(requests()).toBe(2);
+    // YouTube has not answered this time either.
+    const again = await screen.findByRole("button", { name: "Ask again in a minute" });
+    expect(again).toHaveFocus();
   });
 
   test("asking again does not help while Segue has no access to Google", async () => {
@@ -396,11 +468,16 @@ describe("going on", () => {
     let answer: (plan: unknown) => void = () => undefined;
     routes["POST /plan"] = () => new Promise((resolve) => (answer = resolve));
     await user.click(await box(/^Sunday morning/));
-    await user.click(screen.getByRole("button", { name: "Test with 5 songs" }));
+    const next = screen.getByRole("button", { name: "Test with 5 songs" });
+    await user.click(next);
     await waitFor(() => {
       expect(plans()).toHaveLength(2);
     });
     expect(window.location.pathname).toBe("/choose");
+    expect(next).toHaveTextContent("Saving your choice");
+    expect(next).toHaveAttribute("aria-disabled", "true");
+    expect(next).toHaveFocus();
+    expect(screen.getByRole("status")).toHaveTextContent("Saving your choice");
     answer(aPlan());
     await waitFor(() => {
       expect(window.location.pathname).toBe("/test");
@@ -492,6 +569,7 @@ describe("going on", () => {
     await user.click(screen.getByRole("button", { name: "Test with 5 songs" }));
     await act(() => new Promise((resolve) => setTimeout(resolve, 350)));
     expect(window.location.pathname).toBe("/choose");
+    expect(screen.queryByText(/^Saving/)).not.toBeInTheDocument();
     routes["POST /plan"] = works;
     await user.click(screen.getByRole("button", { name: "Test with 5 songs" }));
     await waitFor(() => {

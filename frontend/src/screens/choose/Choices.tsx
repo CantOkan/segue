@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { type Library, exportAddress } from "../../api/client";
@@ -7,11 +7,11 @@ import { byHand } from "../../copy/move";
 import { Button } from "../../ui/Button";
 import { Notice } from "../../ui/Notice";
 import { SpotifyLogo } from "../../ui/SpotifyLogo";
-import { AccessEnded } from "../setup/SignInAgain";
 import { Country } from "./Country";
 import { Estimate } from "./Estimate";
 import { FirstSongs } from "./FirstSongs";
 import { ListRow } from "./ListRow";
+import { PlaylistsUnknown } from "./PlaylistsUnknown";
 import {
   type Choice,
   hasSameName,
@@ -40,6 +40,7 @@ export function Choices({ library, known, isTested, onReadAgain }: Props) {
   const { data: limits } = useQuery(queries.limits);
   const { data: items } = useQuery(queries.byHand);
   const navigate = useNavigate();
+  const [isGoingOn, setIsGoingOn] = useState(false);
 
   const change = (changes: Partial<Choice>) => {
     setChoice((before) => ({ ...before, ...changes }));
@@ -48,7 +49,9 @@ export function Choices({ library, known, isTested, onReadAgain }: Props) {
   const playlists = ticked.filter((one) => one.kind === "playlist");
 
   async function goOn() {
+    setIsGoingOn(true);
     if (await settled()) void navigate(isTested ? "/start" : "/test");
+    else setIsGoingOn(false);
   }
 
   async function readAgain() {
@@ -133,32 +136,9 @@ export function Choices({ library, known, isTested, onReadAgain }: Props) {
         }
         problem={problem}
         next={isTested ? "Continue" : "Test with 5 songs"}
+        isSaving={isGoingOn}
         onNext={() => void goOn()}
       />
     </>
-  );
-}
-
-/** Without an answer from YouTube, no list can be added to a playlist that is there already. */
-function PlaylistsUnknown() {
-  const client = useQueryClient();
-  const { data: connections } = useQuery(queries.connections);
-  const isSignedOut = connections?.some(
-    (one) => one.service === "youtube" && one.status !== "connected",
-  );
-  return (
-    <div className="problem">
-      {isSignedOut ? (
-        <AccessEnded service="youtube" />
-      ) : (
-        <>
-          <p>
-            YouTube didn’t say which playlists you already have. Until it does, Segue can only make
-            new ones.
-          </p>
-          <Button onClick={() => void client.invalidateQueries(queries.library)}>Ask again</Button>
-        </>
-      )}
-    </div>
   );
 }

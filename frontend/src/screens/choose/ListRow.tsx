@@ -41,7 +41,10 @@ export function ListRow({ list, isTicked, mode, listSize, onTick, onMode }: Prop
       )}
       {isTicked && mode !== undefined && list.songs > 0 && (
         <fieldset className="more">
-          <legend>You already have a playlist with this name on YouTube.</legend>
+          <legend>
+            <span className="unseen">{list.name}:</span> You already have a playlist with this name
+            on YouTube.
+          </legend>
           {MODES.map(([value, label]) => (
             <label key={value}>
               <input

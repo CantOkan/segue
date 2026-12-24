@@ -182,6 +182,7 @@ a:hover {
   color: var(--ink);
   font: 600 17px/23px var(--text);
   text-decoration: none;
+  text-wrap: balance;
   cursor: pointer;
 }
 
@@ -191,7 +192,7 @@ a:hover {
   color: var(--on-petrol);
 }
 
-.button:disabled {
+.button:is(:disabled, [aria-disabled]) {
   border-color: transparent;
   background: var(--ink-22);
   color: var(--ink);

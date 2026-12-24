@@ -2,9 +2,9 @@ main:has(.estimate) + footer {
   margin-top: 48px;
 }
 
-/* The focus never goes behind the estimate. */
+/* The focus never goes behind the estimate, whose height `useBarHeight` tells. */
 html:has(.estimate) {
-  scroll-padding-bottom: 150px;
+  scroll-padding-bottom: calc(var(--estimate, 230px) + 20px);
 }
 
 .problem {
@@ -98,9 +98,16 @@ html:has(.estimate) {
   justify-content: space-between;
   gap: 12px 28px;
   margin-top: 52px;
-  padding: 18px max(0px, 100% - 860px) 22px 0; /* the button ends where the lists end */
-  border-top: 4px solid var(--ink);
+  padding: 22px max(0px, 100% - 860px) 22px 0; /* the button ends where the lists end */
   background: var(--background);
+}
+
+/* And so does its line. What scrolls by is covered over the whole width. */
+.estimate::before {
+  content: "";
+  position: absolute;
+  inset: 0 max(0px, 100% - 860px) auto 0;
+  border-top: 4px solid var(--ink);
 }
 
 /* As high as the text that comes, so that nothing jumps. A short one stands next to the button. */
@@ -129,10 +136,24 @@ html:has(.estimate) {
   }
 }
 
-/* The bar leaves two thirds of a small phone to the lists. "Before you start" says why, too. */
+.why.above {
+  display: none;
+  margin-top: 52px;
+}
+
+/* The bar leaves two thirds of a small phone to the lists. What the length depends on stands above
+   it there, at the end of the page. */
 @media (max-width: 640px) and (max-height: 760px) {
   .estimate .why {
     display: none;
+  }
+
+  .why.above {
+    display: block;
+  }
+
+  .why.above + .estimate {
+    margin-top: 20px;
   }
 
   .estimate > div {
@@ -142,7 +163,11 @@ html:has(.estimate) {
 
 /* A window this low, or a page this enlarged, has no room for it. */
 @media (max-height: 480px) {
+  html:has(.estimate) {
+    scroll-padding-bottom: 0;
+  }
+
   .estimate {
-    position: static;
+    position: relative;
   }
 }
