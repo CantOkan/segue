@@ -2,6 +2,8 @@
 
 import asyncio
 import logging
+from dataclasses import asdict
+from datetime import date
 
 from sqlalchemy import update
 from sqlalchemy.orm import Session, sessionmaker
@@ -10,9 +12,11 @@ from segue.allowance.ledger import Allowance
 from segue.clock import Clock, Sleep
 from segue.errors import ErrorKind, ServiceError
 from segue.models import Migration, MigrationState
+from segue.sources.base import Source
 from segue.targets.base import Target
 from segue.worker.context import ACTIVE_STATES, Context, PassEnded, StopReason
 from segue.worker.events import Events
+from segue.worker.finish import Report, final_check, is_waiting, refresh_old_matches
 from segue.worker.one_pass import Pass
 from segue.worker.recovery import recover
 from segue.worker.searching import Searcher
@@ -36,10 +40,16 @@ class Runner:
         clock: Clock,
         sleep: Sleep,
         events: Events,
+        *,
+        source: Source | None = None,
     ) -> None:
         self._context = Context(sessions, target, allowance, clock, sleep, events)
+        self._source = source  # for the final check
         self._searcher = Searcher(self._context)
+        self._refreshed_on: date | None = None  # the last allowance day that began with it
         self._woken = asyncio.Event()
+        self._idle = asyncio.Event()
+        self._idle.set()
         self._loop: asyncio.AbstractEventLoop | None = None  # while run_forever runs
         self._state: MigrationState | None = None  # when the current turn began
 
@@ -66,6 +76,7 @@ class Runner:
         """Why the pass ended, and the failure behind it if there is one."""
         try:
             created = await recover(self._context)
+            await self._refresh()
             await Pass(self._context, self._searcher, created).run(
                 new_songs, max_songs, is_test=is_test
             )
@@ -73,6 +84,34 @@ class Runner:
             log.info("the pass ended: %s", end.reason)
             return end.reason, end.kind
         return "done", None
+
+    async def _refresh(self) -> None:
+        """Look at old matches at the start of the first pass of each allowance day."""
+        today = self._context.allowance.today()
+        if self._refreshed_on != today:
+            await refresh_old_matches(self._context)
+            self._refreshed_on = today
+
+    async def _check(self) -> tuple[StopReason, ErrorKind | None]:
+        """The final check. Afterwards the move is finished, or goes on with what is new."""
+        try:
+            report = await final_check(self._context, self._source)
+        except PassEnded as end:
+            log.info("the final check ended: %s", end.reason)
+            return end.reason, end.kind
+        if report is None:
+            self._change_state("checking", "running", None)
+        else:
+            self._finish(report)
+        return "done", None
+
+    async def idle(self) -> None:
+        """Wait until no request and no saving is under way.
+
+        A pause is only noticed before the next request, so the worker can still be saving an
+        answer when the state has long changed.
+        """
+        await self._idle.wait()
 
     def wake(self) -> None:
         """End any wait now, or the next one if the worker is busy. Works from any thread."""
@@ -111,10 +150,16 @@ class Runner:
             return
         # Taken before the pass: one that runs past midnight has a new allowance to use at once.
         reset = self._context.allowance.next_reset()
-        if state == "testing":
-            reason, kind = await self._pass(TEST_SONGS, TEST_SONGS_LOOKED_AT, is_test=True)
-        else:
-            reason, kind = await self._pass()
+        self._idle.clear()
+        try:
+            if state == "testing":
+                reason, kind = await self._pass(TEST_SONGS, TEST_SONGS_LOOKED_AT, is_test=True)
+            elif state == "checking":
+                reason, kind = await self._check()
+            else:
+                reason, kind = await self._pass()
+        finally:
+            self._idle.set()
         if reason == "allowance":
             while self._context.clock() < reset and not self._woken.is_set():
                 await self._nap()
@@ -122,8 +167,8 @@ class Runner:
             self._change_state(state, "paused", kind)
         elif reason == "done" and state == "testing":
             self._change_state(state, "test_check", None)
-        elif reason == "done":
-            await self._woken.wait()
+        elif reason == "done" and state == "running":
+            self._change_state(state, "checking", None)
 
     async def _nap(self) -> None:
         """Sleep a minute at most, so that a computer that was asleep notices the new day."""
@@ -151,13 +196,40 @@ class Runner:
         self, seen: MigrationState, new: MigrationState, reason: ErrorKind | None
     ) -> None:
         """Change the state, unless somebody else did since it was read."""
-        values = {"state": new, "pause_reason": reason}
-        if new == "test_check":
-            values["test_goal"] = None  # the test is over; the next one counts from there
         with self._context.sessions.begin() as session:
-            result = session.execute(
-                update(Migration).where(Migration.id == 1, Migration.state == seen).values(values)
-            )
-            changed = result.rowcount == 1  # type: ignore[attr-defined]
+            changed = _set_state(session, seen, new, reason)
         if changed:
-            self._context.events.publish({"type": "state", "state": new, "reason": reason})
+            self._announce(new, reason)
+
+    def _finish(self, report: Report) -> None:
+        """Save the report, unless the user gave the worker something to do since the check."""
+        new: MigrationState = "finished"
+        with self._context.sessions.begin() as session:
+            # First, for the lock: no song can be approved between the look and the commit.
+            if not _set_state(session, "checking", new, None):
+                return
+            if is_waiting(session):
+                new = "running"
+                _set_state(session, "finished", new, None)
+            else:
+                session.execute(
+                    update(Migration)
+                    .where(Migration.id == 1)
+                    .values(report=asdict(report), finished_at=self._context.clock())
+                )
+        self._announce(new, None)
+
+    def _announce(self, state: MigrationState, reason: ErrorKind | None) -> None:
+        self._context.events.publish({"type": "state", "state": state, "reason": reason})
+
+
+def _set_state(
+    session: Session, seen: MigrationState, new: MigrationState, reason: ErrorKind | None
+) -> bool:
+    values = {"state": new, "pause_reason": reason}
+    if new == "test_check":
+        values["test_goal"] = None  # the test is over; the next one counts from there
+    result = session.execute(
+        update(Migration).where(Migration.id == 1, Migration.state == seen).values(values)
+    )
+    return bool(result.rowcount == 1)  # type: ignore[attr-defined]

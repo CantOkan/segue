@@ -24,7 +24,7 @@ from segue.db import open_database
 from segue.library import save_library
 from segue.models import Candidate, Match, Migration, SourceList, Track, Write
 from segue.signin import SignIns
-from segue.sources.base import Library, ReadList, SourceSong
+from segue.sources.base import Library, ReadList, Source, SourceSong
 from segue.targets.base import Limits
 from segue.targets.youtube import YOUTUBE_LIMITS, YouTube
 from segue.worker.events import Events
@@ -55,6 +55,39 @@ def tunes(count: int) -> list[str]:
     return [f"{name} {n}" for name in ("Tune", "Echo") for n in range(1, 100)][:count]
 
 
+def a_library(
+    likes: list[str] | None = None,
+    playlists: dict[str, list[str]] | None = None,
+    description: str = "",
+) -> Library:
+    """What a read of Spotify returns when it holds these titles."""
+    lists = [ReadList("liked", "liked", "Liked songs", "", "yes", tuple(map(song, likes or [])))]
+    for name, titles in (playlists or {}).items():
+        songs = tuple(map(song, titles))
+        lists.append(ReadList("playlist", f"sp-{name}", name, description, "yes", songs))
+    return Library(tuple(lists), ())
+
+
+class FakeSource:
+    """Spotify at the final check. It returns `library`, or raises `error` if there is one."""
+
+    def __init__(self, library: Library) -> None:
+        self.library = library
+        self.error: Exception | None = None
+        self.reads = 0
+        self.on_read: Callable[[int], None] | None = None  # called with 1 on the first read
+
+    async def read(self, progress: Callable[[str], None]) -> Library:
+        self.reads += 1
+        if self.on_read is not None:
+            self.on_read(self.reads)
+        progress("Reading")
+        await asyncio.sleep(0)
+        if self.error is not None:
+            raise self.error
+        return self.library
+
+
 class Rig:
     def __init__(
         self,
@@ -74,14 +107,22 @@ class Rig:
         self.sleeps: list[float] = []
         self.on_sleep: Callable[[float], None] | None = None
         self.events = Events()
+        self.source: Source | None = None
         self.use(YOUTUBE_LIMITS)
 
     def use(self, limits: Limits) -> None:
-        """A new worker with these limits, as after a restart."""
+        """A new worker with these limits and the present source, as after a restart."""
+        self.allowance_limits = limits
         self.allowance = Allowance(self.sessions, limits, self.clock)
         self.youtube = YouTube(self.settings, self.sign_ins, self.allowance, self.http)
         self.runner = Runner(
-            self.sessions, self.youtube, self.allowance, self.clock, self.sleep, self.events
+            self.sessions,
+            self.youtube,
+            self.allowance,
+            self.clock,
+            self.sleep,
+            self.events,
+            source=self.source,
         )
 
     def restart(self) -> None:
@@ -116,19 +157,28 @@ class Rig:
         videos: bool = True,
     ) -> None:
         """Save a library, give each of its songs a video on its artist's Topic channel, start."""
-        likes, playlists = likes or [], playlists or {}
-        lists = [ReadList("liked", "liked", "Liked songs", "", "yes", tuple(map(song, likes)))]
-        for name, titles in playlists.items():
-            lists.append(
-                ReadList(
-                    "playlist", f"sp-{name}", name, description, "yes", tuple(map(song, titles))
-                )
-            )
-        save_library(self.sessions, Library(tuple(lists), ()))
+        library = a_library(likes, playlists, description)
+        save_library(self.sessions, library)
         if videos:
-            for title in dict.fromkeys([*likes, *(t for ts in playlists.values() for t in ts)]):
-                self.topic_video(title)
+            self._videos_for(library)
         self.set_state(state)
+
+    def on_spotify(
+        self, likes: list[str] | None = None, playlists: dict[str, list[str]] | None = None
+    ) -> FakeSource:
+        """What Spotify holds at the final check, with a video for each song that has none."""
+        library = a_library(likes, playlists)
+        self._videos_for(library)
+        if not isinstance(self.source, FakeSource):
+            self.source = FakeSource(library)
+            self.use(self.allowance_limits)
+        self.source.library = library
+        return self.source
+
+    def _videos_for(self, library: Library) -> None:
+        for title in dict.fromkeys(song.title for one in library.lists for song in one.songs):
+            if self.video_id(title) not in self.fake.videos:
+                self.topic_video(title)
 
     def topic_video(self, title: str, video_id: str | None = None, **fields: Any) -> FakeVideo:
         """A video the first search finds."""
@@ -191,6 +241,12 @@ class Rig:
             row = session.get(Migration, 1)
             assert row is not None
             return row.state, row.pause_reason
+
+    def report(self) -> dict[str, Any]:
+        with self.sessions() as session:
+            report = session.scalars(select(Migration.report)).one()
+        assert report is not None
+        return report
 
     def test_goal(self) -> int | None:
         with self.sessions() as session:

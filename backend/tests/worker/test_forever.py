@@ -101,9 +101,8 @@ async def test_repeated_failures_pause_with_the_kind(rig: Rig, forever: None) ->
     # After the user resumes, the count starts again.
     rig.fake.fail_next_call("videos.rate", 403, "videoRatingDisabled", times=9)
     go(rig, "running")
-    await until(lambda: rig.status(tunes(11)[-1]) != "waiting")
-    await asyncio.sleep(0.03)
-    assert rig.migration()[0] == "running"
+    await until(lambda: rig.migration()[0] not in ("running", "checking"))
+    assert rig.migration()[0] == "finished"
 
 
 @pytest.mark.parametrize("kind", ["signed_out", "unknown"])
@@ -128,13 +127,14 @@ async def test_a_pause_from_the_user_is_never_overwritten(
 # ---- waiting and waking --------------------------------------------------------------------------
 
 
-async def test_done_waits_without_polling(rig: Rig, forever: None) -> None:
+async def test_a_finished_move_waits_without_polling(rig: Rig, forever: None) -> None:
     rig.library(["One"], state="choosing")
     go(rig, "running")
-    await until(lambda: rig.handled_on("One") is not None)
+    await until(lambda: rig.migration()[0] == "finished")
+    asked = len(rig.fake.requests)
     await asyncio.sleep(0.05)
     assert rig.sleeps == []
-    assert rig.migration() == ("running", None)
+    assert len(rig.fake.requests) == asked
     rig.library(["One", "Two"])  # something new
     rig.runner.wake()
     await until(lambda: rig.handled_on("Two") is not None)
@@ -244,9 +244,9 @@ async def test_an_unexpected_error_is_tried_again_after_a_minute(
     rig.library(["One"], state="choosing")
     broken_likes(rig, monkeypatch, 9)
     go(rig, "running")
-    await until(lambda: rig.handled_on("One") is not None)
+    await until(lambda: rig.migration()[0] == "finished")
+    assert rig.handled_on("One") is not None
     assert rig.sleeps == [60] * 9
-    assert rig.migration() == ("running", None)
     logged = [r.getMessage() for r in caplog.records if r.name.startswith("segue")]
     assert any("RuntimeError" in message for message in logged)
     assert not any("Dreams" in message for message in logged)
@@ -272,13 +272,12 @@ async def test_unexpected_errors_are_only_counted_in_a_row(
     rig.library(["One"], state="choosing")
     left = broken_likes(rig, monkeypatch, 9)
     go(rig, "running")
-    await until(lambda: rig.handled_on("One") is not None)
-    await asyncio.sleep(0.03)
+    await until(lambda: rig.migration()[0] == "finished")
     left[0] = 9
     rig.library(["One", "Two"])
     rig.runner.wake()
-    await until(lambda: rig.handled_on("Two") is not None)
-    assert rig.migration() == ("running", None)
+    await until(lambda: rig.migration()[0] == "finished")
+    assert rig.handled_on("Two") is not None
 
 
 async def test_a_database_that_fails_for_a_while(
@@ -294,8 +293,8 @@ async def test_a_database_that_fails_for_a_while(
         patch.setattr(rig.runner._context, "sessions", locked)
         rig.runner.wake()
         await until(lambda: len(rig.sleeps) >= 15)
-    await until(lambda: rig.handled_on("One") is not None)
-    assert rig.migration() == ("running", None)
+    await until(lambda: rig.migration()[0] == "finished")
+    assert rig.handled_on("One") is not None
 
 
 async def test_errors_without_a_move_do_not_pause_anything(
