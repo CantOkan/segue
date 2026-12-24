@@ -4,6 +4,7 @@ import type { Move, Shelf, SongTest } from "../api/client";
 import {
   FakeEventSource,
   aMove,
+  aPlaylist,
   aReadLibrary,
   aShelf,
   aSongTest,
@@ -97,11 +98,20 @@ describe("before the test", () => {
   test("the page says what happens to a song Segue is not sure about, and what it cannot undo", async () => {
     server();
     open("/test");
-    await button("Like 5 songs on YouTube");
-    expect(screen.getByRole("main")).toHaveTextContent(
-      "If Segue isn’t sure which video is the right one, it takes the next song instead, and any chosen playlists that song is in.",
-    );
-    expect(screen.getByRole("main")).toHaveTextContent("Segue never removes anything");
+    expect(
+      await screen.findByText(
+        "If Segue isn’t sure which video is the right one, it takes the next song instead.",
+      ),
+    ).toBeVisible();
+    expect(screen.getByText(/^Segue never removes anything from YouTube/)).toBeVisible();
+  });
+
+  test("the song that is taken instead can be in chosen playlists", async () => {
+    server({}, { "GET /library": aReadLibrary(aPlaylist(2, "Gym", { selected: true })) });
+    open("/test");
+    expect(
+      await screen.findByText(/takes the next song instead, and any chosen playlists that song is/),
+    ).toBeVisible();
   });
 
   test("nothing chosen leads back to the choice", async () => {

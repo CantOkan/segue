@@ -26,6 +26,8 @@ export function Test() {
   const shelf = useQuery({ ...queries.shelf, enabled });
   const connections = useQuery({ ...queries.connections, enabled });
   const limits = useQuery({ ...queries.limits, enabled });
+  // Only for one sentence, and YouTube may be slow to answer: the page does not wait for it.
+  const library = useQuery({ ...queries.library, enabled });
   const { problem, run } = useAction();
   /** Set after the answer "No", until the next test. After a reload the page starts over. */
   const [saidNo, setSaidNo] = useState<{ wereLikes: boolean }>();
@@ -75,6 +77,8 @@ export function Test() {
   };
 
   const view = viewOf(songTest.data, shelf.data, saidNo !== undefined);
+  const hasPlaylists =
+    library.data?.lists.some((one) => one.kind === "playlist" && one.selected) ?? true;
   const songs = songsOf(view, songTest.data, shelf.data);
   const songsWaiting = songs.filter((one) => one.status === "waiting").length;
   const unsure = songs.filter((one) => one.status === "review").length;
@@ -119,6 +123,7 @@ export function Test() {
         <Before
           songTest={songTest.data}
           songs={songs}
+          hasPlaylists={hasPlaylists}
           signedOut={signedOut}
           problem={problem}
           onStart={startTest}

@@ -9,6 +9,8 @@ import { TestSongs } from "./TestSongs";
 interface Props {
   songTest: SongTest;
   songs: ShelfSong[];
+  /** Whether playlists are chosen at all. The next songs can be in others than these. */
+  hasPlaylists: boolean;
   /** A service that Segue has no access to. */
   signedOut: Service | undefined;
   problem: string | undefined;
@@ -16,15 +18,15 @@ interface Props {
 }
 
 /** What the test will do, and the consent to it. */
-export function Before({ songTest, songs, signedOut, problem, onStart }: Props) {
+export function Before({ songTest, songs, hasPlaylists, signedOut, problem, onStart }: Props) {
   const playlists = testPlaylists(songTest);
   return (
     <>
       <TestSongs songs={songs} />
       {playlists !== undefined && <p>{playlists}</p>}
       <p>
-        If Segue isn’t sure which video is the right one, it takes the next song instead, and any
-        chosen playlists that song is in.
+        If Segue isn’t sure which video is the right one, it takes the next song instead
+        {hasPlaylists && ", and any chosen playlists that song is in"}.
       </p>
       <p>Segue never removes anything from YouTube, but you can do that there yourself.</p>
       <div className="decide">
