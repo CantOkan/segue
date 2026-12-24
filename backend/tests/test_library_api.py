@@ -72,7 +72,14 @@ def test_reading_saves_the_library(rig: Rig) -> None:
     rig.spotify.add_like(song("t1", "Dreams"))
     rig.spotify.add_playlist("p1", "Road trip", [song("t1", "Dreams"), song("t2", "Africa")])
     rig.spotify.add_playlist("daily", "Daily Mix", owner_id="spotify")
-    assert rig.library() == {"lists": [], "reading": None, "problem": None}
+    assert rig.library() == {
+        "lists": [],
+        "first": [],
+        "country": None,
+        "chosen": False,
+        "reading": None,
+        "problem": None,
+    }
     body = rig.read()
     assert body["problem"] is None
     assert body["lists"] == [

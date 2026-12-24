@@ -83,7 +83,10 @@ class LibraryList(Answer):
 
 
 class LibraryInfo(Answer):
-    lists: list[LibraryList]
+    lists: list[LibraryList]  # empty until the library of this Spotify account was read
+    first: list[int]  # the lists whose songs are moved before all others, in this order
+    country: str | None
+    chosen: bool  # whether a choice was ever saved; otherwise `selected` and `mode` say nothing
     reading: str | None  # what the running read does now
     problem: str | None  # why the last read failed
 

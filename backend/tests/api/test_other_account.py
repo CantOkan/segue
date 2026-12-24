@@ -281,6 +281,7 @@ async def test_the_library_of_another_spotify_account_is_not_moved(rig: AppRig) 
     await _use_second_listener(rig)
     library = await rig.get("/library")
     assert (library["lists"], library["problem"]) == ([], None)
+    assert (library["first"], library["chosen"]) == ([], False)
     assert await rig.refusal("/plan", {"lists": [], "first": []}) == NOT_READ
     assert await rig.refusal("/migration/test") == NOT_READ
     assert rig.youtube.playlists == {} and rig.sent_likes() == []

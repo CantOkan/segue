@@ -11,7 +11,7 @@ from segue.api.deps import ExistingDep, ReadingDep, SessionsDep, refusals
 from segue.api.shapes import LibraryInfo, LibraryList, ReadingStarted
 from segue.errors import NotPossible, ServiceError
 from segue.library import export_csv, export_json, library_is_read
-from segue.models import Entry, SourceList
+from segue.models import Entry, Migration, SourceList
 from segue.move.existing import with_same_name
 from segue.move.state import refuse_after_clean_up
 from segue.targets.base import TargetPlaylist
@@ -36,8 +36,18 @@ async def library(reading: ReadingDep, sessions: SessionsDep, existing: Existing
     except ServiceError:  # YouTube could not be asked; the lists are shown without its answer
         playlists = None
     with sessions() as session:
-        lists = _lists(session, playlists) if library_is_read(session) else []
-    return LibraryInfo(lists=lists, reading=reading.message, problem=reading.problem)
+        move = session.get_one(Migration, 1)
+        is_read = library_is_read(session)
+        lists = _lists(session, playlists) if is_read else []
+    first = move.first_lists if is_read else None
+    return LibraryInfo(
+        lists=lists,
+        first=first or [],
+        country=move.country,
+        chosen=first is not None,
+        reading=reading.message,
+        problem=reading.problem,
+    )
 
 
 def _lists(session: Session, playlists: Sequence[TargetPlaylist] | None) -> list[LibraryList]:

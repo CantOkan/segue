@@ -106,6 +106,32 @@ async def test_a_plan_is_saved_and_survives_a_restart(rig: AppRig) -> None:
     assert [one["title"] for one in today["songs"]] == ["One", "Two", "Three"]
 
 
+async def test_the_choice_can_be_shown_again(rig: AppRig) -> None:
+    rig.likes(["One"])
+    rig.playlist("Mix", ["Two"])
+    rig.playlist("Gym", ["Three"])
+    await rig.ready_to_choose()
+
+    async def choice() -> tuple[bool, list[int], str | None]:
+        library = await rig.get("/library")
+        return library["chosen"], library["first"], library["country"]
+
+    assert await choice() == (False, [], None)
+    mix, gym = rig.list_id("Mix"), rig.list_id("Gym")
+    body = {
+        "lists": [{"id": mix, "mode": "new"}, {"id": gym, "mode": "new"}],
+        "first": [gym, mix],
+        "country": "TR",
+    }
+    await rig.post("/plan", body)
+    assert await choice() == (True, [gym, mix], "TR")
+    await rig.restart()
+    await rig.read_library()
+    assert await choice() == (True, [gym, mix], "TR")
+    await rig.post("/plan", {"lists": [], "first": [], "country": None})
+    assert await choice() == (True, [], None)
+
+
 async def test_a_plan_that_cannot_be_used_saves_nothing(rig: AppRig) -> None:
     rig.likes(["One"])
     rig.playlist("Mix", ["Two"])
