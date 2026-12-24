@@ -31,6 +31,17 @@ def test_every_failure_has_a_plain_sentence(kind: ErrorKind, playlist: str | Non
     assert ("Road trip" in text) == (playlist is not None)  # a failed entry names its playlist
 
 
+def test_a_missing_repeat_does_not_say_that_the_song_is_missing() -> None:
+    def text(kind: ErrorKind) -> str:
+        return failure_text(kind, "Mix", is_repeat=True)
+
+    copy = "One more copy of this song is not in “Mix” yet."
+    assert text("busy") == f"YouTube did not respond. {copy}"
+    assert text("playlist_full") == f"The YouTube playlist “Mix” is full. {copy}"
+    assert text("not_found_at_check") == copy
+    assert text("playlist_gone") == "The YouTube playlist “Mix” no longer exists."
+
+
 @pytest.fixture
 def session(tmp_path: Path) -> Iterator[Session]:
     sessions = open_database(tmp_path / "status.db")

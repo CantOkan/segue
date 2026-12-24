@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, replace
 from datetime import datetime
 
 from sqlalchemy import delete, insert, select, update
@@ -27,7 +27,13 @@ from segue.planner.writes import sync_writes
 from segue.signin import SignIns
 from segue.worker.context import ACTIVE_STATES
 from segue.worker.final_check import current_report
-from segue.worker.status import SongStatus, failure_text, song_statuses
+from segue.worker.status import (
+    Failure,
+    SongStatus,
+    failure_text,
+    failures_of_songs,
+    song_statuses,
+)
 
 # Failures whose sentence names the playlist itself.
 _ABOUT_A_PLAYLIST: tuple[ErrorKind, ...] = ("playlist_full", "playlist_gone")
@@ -133,7 +139,7 @@ def _list_what_was_not_moved(session: Session) -> None:
     """Put each song that was not moved on the by-hand list: nothing else will tell after this."""
     sync_writes(session)
     statuses = song_statuses(session, song_order(session))
-    failures = _failures(session)
+    failures = failures_of_songs(session)
     items: list[dict[str, str]] = []
     for track in session.scalars(select(Track).order_by(Track.id)):
         status = statuses.get(track.id, "moved")  # or only in lists that were not chosen
@@ -152,14 +158,7 @@ def _list_what_was_not_moved(session: Session) -> None:
         session.execute(insert(ByHandItem), items)
 
 
-@dataclass(frozen=True)
-class _Failure:
-    kind: ErrorKind
-    playlist: str | None = None  # its name on Spotify, if the song failed in one
-    is_repeat: bool = False  # the playlist holds the song, and only another copy failed
-
-
-def _why(failures: Sequence[_Failure]) -> str:
+def _why(failures: Sequence[Failure]) -> str:
     """Each reason once, and then the playlists that miss the song, or a copy of it."""
     sentences: list[str] = []
     without_song: list[str] = []
@@ -175,33 +174,3 @@ def _why(failures: Sequence[_Failure]) -> str:
     if without_copy:
         sentences.append(f"A copy is missing in {' and '.join(dict.fromkeys(without_copy))}.")
     return " ".join(dict.fromkeys(sentences))
-
-
-def _failures(session: Session) -> dict[int, list[_Failure]]:
-    """Why songs failed, and where."""
-    of_matches = session.execute(
-        select(Match.track_id, Match.error_kind).where(Match.state == "failed")
-    )
-    held = select(Write.track_id, Write.list_id).where(
-        Write.kind == "entry", Write.state.in_(("done", "already_there"))
-    )
-    in_playlists = {(song, list_id) for song, list_id in session.execute(held)}
-    of_writes = session.execute(
-        select(Write.track_id, Write.error_kind, SourceList.name, Write.kind, Write.list_id)
-        .join(SourceList, SourceList.id == Write.list_id)
-        .where(Write.state == "failed")  # in any list, as `song_statuses` sees it
-        .order_by(Write.id)
-    )
-    found: dict[int, list[_Failure]] = {}
-    for track_id, error in of_matches:
-        found[track_id] = [_Failure(error or "unknown")]
-    for song, error, playlist, kind, list_id in of_writes:
-        if song is None:
-            continue
-        if kind == "entry":
-            is_repeat = (song, list_id) in in_playlists
-            failure = _Failure(error or "unknown", playlist, is_repeat)
-        else:
-            failure = _Failure(error or "unknown")
-        found.setdefault(song, []).append(failure)
-    return found
