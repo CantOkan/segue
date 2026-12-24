@@ -300,7 +300,8 @@ Rules for the shelf:
 - A song that was liked but failed in one playlist sticks up as failed, and its reason names the playlist. Retry sends only the missing part.
 - A spine is as wide as its song is long, on one scale for all boards. The last board is therefore visibly part-filled, like a real shelf.
 - Moved spines come in three close shades of Petrol, chosen by artist, so songs by one artist stand together. The shade carries no state.
-- Today's board is twice as tall as the others. Boards that are only planned have a thinner plank.
+- Today's board is twice as tall as the others. Boards that are only planned have a thinner plank. Past boards older than the last two are low, so that Today stays on the first screen.
+- A board carries the local date on which its songs can start. After midnight, the next board is called "Today, from 11:05".
 - Pointing at a spine shows its title on the spine, and title, artist and status in the column on the right, in place of the counts.
 
 ### Look
@@ -342,7 +343,7 @@ Today         ||||||||||||||||||||||||||||||||||||||||||||||||||  78 moved
 
 Fri 25 Dec    ::::::::::::::::::::::::::::::::::::::::::::::::::  84 waiting
 
-Why 84 a day?  YouTube lets each person search 100 times a day, and some songs need two searches.
+Why about 84 a day?  YouTube lets each person search 100 times a day, and some songs need two searches.
 
 Show as a list                          Pause
 ```
