@@ -64,9 +64,10 @@ async def test_full_move_over_three_days(rig: AppRig) -> None:
 
     await rig.connect("spotify")
     await rig.connect("youtube")
+    connected = {"status": "connected", "has_keys": True}
     assert await rig.get("/connections") == [
-        {"service": "spotify", "account_name": "Test Listener", "status": "connected"},
-        {"service": "youtube", "account_name": "Test Channel", "status": "connected"},
+        {"service": "spotify", "account_name": "Test Listener", **connected},
+        {"service": "youtube", "account_name": "Test Channel", **connected},
     ]
     library = await rig.read_library()
     assert [(one["name"], one["songs"], one["same_name"]) for one in library["lists"]] == [

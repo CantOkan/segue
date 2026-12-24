@@ -5,6 +5,8 @@ import { type Library, api } from "../../api/client";
 import { queries } from "../../api/queries";
 import { Button } from "../../ui/Button";
 import { Notice } from "../../ui/Notice";
+import { useKeepFocus } from "../../ui/useKeepFocus";
+import { useSpoken } from "../../ui/useSpoken";
 
 /** Both accounts are connected: read the library, then go on to choose from it. */
 export function NextStep({ library }: { library: Library }) {
@@ -12,6 +14,12 @@ export function NextStep({ library }: { library: Library }) {
   const navigate = useNavigate();
   const [refusal, setRefusal] = useState<string>();
   const wasReadingRef = useRef(false);
+  const progress = useRef<HTMLParagraphElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const keepFocus = useKeepFocus(() => {
+    (progress.current ?? button.current)?.focus();
+  });
+  const spoken = useSpoken(library.reading ?? "");
 
   useEffect(() => {
     if (library.reading !== null) {
@@ -33,21 +41,32 @@ export function NextStep({ library }: { library: Library }) {
     }
   }
 
-  if (library.reading !== null) return <p role="status">{library.reading}</p>;
-  if (library.lists.length > 0) {
-    return (
-      <Link className="button main" to="/choose">
-        Choose what to move
-      </Link>
-    );
-  }
+  const isReading = library.reading !== null;
+  const isRead = !isReading && library.lists.length > 0;
   const problem = refusal ?? library.problem;
   return (
-    <>
-      {problem !== null && <Notice>{problem}</Notice>}
-      <Button kind="main" onClick={() => void read()}>
-        Read my Spotify library
-      </Button>
-    </>
+    <div className="next" {...keepFocus}>
+      <div className="unseen" role="status">
+        {spoken}
+      </div>
+      {isReading && (
+        <p ref={progress} tabIndex={-1}>
+          {library.reading}
+        </p>
+      )}
+      {isRead && (
+        <Link className="button main" to="/choose">
+          Choose what to move
+        </Link>
+      )}
+      {!isReading && !isRead && (
+        <>
+          {problem !== null && <Notice>{problem}</Notice>}
+          <Button ref={button} kind="main" onClick={() => void read()}>
+            Read my Spotify library
+          </Button>
+        </>
+      )}
+    </div>
   );
 }

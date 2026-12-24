@@ -4,12 +4,13 @@ import { Button } from "./Button";
 /** A value that has to be pasted somewhere else, exactly as it is. */
 export function CopyLine({ value, what }: { value: string; what: string }) {
   const text = useRef<HTMLSpanElement>(null);
-  const [isCopied, setIsCopied] = useState(false);
+  const [result, setResult] = useState<"copied" | "blocked">();
+  const isCopied = result === "copied";
 
   useEffect(() => {
     if (!isCopied) return;
     const timer = setTimeout(() => {
-      setIsCopied(false);
+      setResult(undefined);
     }, 2000);
     return () => {
       clearTimeout(timer);
@@ -19,10 +20,11 @@ export function CopyLine({ value, what }: { value: string; what: string }) {
   async function copy() {
     try {
       await navigator.clipboard.writeText(value);
-      setIsCopied(true);
+      setResult("copied");
     } catch {
       // The browser does not let pages copy. Then the value is at least ready for the keyboard.
       if (text.current) window.getSelection()?.selectAllChildren(text.current);
+      setResult("blocked");
     }
   }
 
@@ -39,8 +41,9 @@ export function CopyLine({ value, what }: { value: string; what: string }) {
       <Button onClick={() => void copy()}>
         {isCopied ? "Copied" : "Copy"} <span className="unseen">{what}</span>
       </Button>
-      <span className="unseen" role="status">
+      <span className={result === "blocked" ? undefined : "unseen"} role="status">
         {isCopied && `${what.charAt(0).toUpperCase()}${what.slice(1)} copied`}
+        {result === "blocked" && "Press Ctrl+C or ⌘C to copy."}
       </span>
     </div>
   );

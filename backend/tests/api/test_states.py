@@ -6,7 +6,17 @@ from typing import Any
 
 import httpx
 import pytest
-from app_rig import RATE, SEARCH, VIDEOS, AppRig, open_app, tunes, until, video_id
+from app_rig import (
+    NOTHING_CONNECTED,
+    RATE,
+    SEARCH,
+    VIDEOS,
+    AppRig,
+    open_app,
+    tunes,
+    until,
+    video_id,
+)
 from conftest import StepClock
 from fakes import Internet
 from fakes.spotify import FakeSpotify
@@ -459,7 +469,8 @@ async def test_nothing_starts_after_the_clean_up(rig: AppRig) -> None:
             ("song", "Unknown"),
         }
         assert (await rig.client.get("/api/library/export?format=json")).status_code == 200
-        assert await rig.get("/connections") == await rig.get("/review") == []
+        assert await rig.get("/connections") == NOTHING_CONNECTED
+        assert await rig.get("/review") == []
         assert await rig.get("/failures") == []
         assert (await rig.get("/library"))["lists"][0]["same_name"] is None
         await rig.restart()

@@ -142,6 +142,7 @@ async def clean_up(sessions: sessionmaker[Session], signins: SignIns, clock: Clo
         if is_connected:
             _save_answer(sessions, await signins.revoke("youtube"))
         await asyncio.to_thread(_delete_stored_data, sessions, clock())
+        signins.forget_started()  # once more: one can have begun while Google was asked
     return _outcome(sessions)
 
 

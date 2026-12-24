@@ -32,6 +32,12 @@ PLAYLISTS = "/youtube/v3/playlists"
 ITEMS = "/youtube/v3/playlistItems"
 VIDEOS = "/youtube/v3/videos"
 
+# What /connections says before the first sign-in and after a clean-up.
+NOTHING_CONNECTED = [
+    {"service": service, "account_name": None, "status": None, "has_keys": False}
+    for service in ("spotify", "youtube")
+]
+
 
 def tunes(count: int) -> list[str]:
     return [f"Tune {n}" for n in range(1, count + 1)]

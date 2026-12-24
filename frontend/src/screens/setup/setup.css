@@ -28,7 +28,7 @@
   font-weight: 680;
 }
 
-.steps .copy-line {
+.part .copy-line {
   margin-top: 8px;
 }
 
@@ -72,8 +72,20 @@ form .field {
   gap: 16px 22px;
 }
 
-.actions .notice {
-  flex-basis: 100%;
+.connected .actions {
+  margin-top: 0;
+}
+
+.copy-line + .actions {
+  margin-top: 24px;
+}
+
+.part > .notice {
+  margin-top: 16px;
+}
+
+.connected > .notice {
+  margin: 0 0 16px;
 }
 
 main > .notice {

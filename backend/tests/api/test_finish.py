@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-from app_rig import RATE, AppRig, open_app, tunes, until, video_id
+from app_rig import NOTHING_CONNECTED, RATE, AppRig, open_app, tunes, until, video_id
 from conftest import StepClock
 from fakes import Internet
 from fakes.spotify import FakeSpotify
@@ -235,7 +235,7 @@ async def test_stopping_waits_for_a_clean_up(rig: AppRig) -> None:
     await rig.start()
     move = await rig.get("/migration")
     assert (move["cleaned_up"], move["report"]["access_revoked"]) == (True, True)
-    assert await rig.get("/connections") == []
+    assert await rig.get("/connections") == NOTHING_CONNECTED
 
 
 async def test_stopping_does_not_wait_for_ever(

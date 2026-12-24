@@ -1,43 +1,121 @@
-import { useId, useState } from "react";
-import type { Connection, Service } from "../../api/client";
+import { useQueryClient } from "@tanstack/react-query";
+import { type RefObject, useId, useRef, useState } from "react";
+import { type ApiError, type Connection, type Keys, api } from "../../api/client";
+import { queries } from "../../api/queries";
+import { leaveFor } from "../../leave";
 import { Button } from "../../ui/Button";
-import { ConnectForm } from "./ConnectForm";
+import { Notice } from "../../ui/Notice";
+import { useKeepFocus } from "../../ui/useKeepFocus";
+import { ConnectForm, type TypedKeys } from "./ConnectForm";
+import { KnownKeys } from "./KnownKeys";
 import { SERVICE_NAMES } from "./names";
 
-/** One of the two services: how to connect it, or one line that says it is. */
-export function Part({ service, connection }: { service: Service; connection?: Connection }) {
-  const name = SERVICE_NAMES[service];
-  const id = useId();
-  const [isOpen, setIsOpen] = useState(false);
+interface Props {
+  connection: Connection;
+  form: RefObject<TypedKeys | null>;
+  /** The form of the other service, which loses what is typed there when this page is left. */
+  otherForm: RefObject<TypedKeys | null>;
+}
 
-  if (connection?.status === "connected") {
-    const account = connection.account_name;
+/** One of the two services: one line if it is connected, otherwise how to connect it. Keys that
+ * the server knows are never asked for again. */
+export function Part({ connection, form, otherForm }: Props) {
+  const { service, status, account_name: account, has_keys: hasKeys } = connection;
+  const name = SERVICE_NAMES[service];
+  const isConnected = status === "connected";
+  const id = useId();
+  const client = useQueryClient();
+  const button = useRef<HTMLButtonElement>(null);
+  const [isOpen, setIsOpen] = useState(false);
+  const [isSending, setIsSending] = useState(false);
+  const [refusal, setRefusal] = useState<{ text: string; wasTyped: boolean }>();
+  const keepFocus = useKeepFocus(() => {
+    (button.current ?? form.current)?.focus();
+  });
+
+  /** Goes to the sign-in, without keys: with those that the server knows. */
+  async function connect(keys: Keys = {}): Promise<boolean> {
+    if (isSending) return false;
+    setRefusal(undefined);
+    setIsSending(true);
+    let isTaken = false;
+    try {
+      if ((await otherForm.current?.keep()) ?? true) {
+        const { open } = await api.connect(service, keys);
+        isTaken = true;
+        leaveFor(open);
+      }
+    } catch (error) {
+      const { message, isAnswer } = error as ApiError;
+      // The server can know other keys than this page thinks, for example after a restart.
+      if (isAnswer) await client.invalidateQueries(queries.connections);
+      setRefusal({ text: message, wasTyped: keys.client_id !== undefined });
+    }
+    setIsSending(false); // the Back button can bring this very page back
+    return isTaken;
+  }
+
+  const toggle = (
+    <Button
+      kind="text"
+      aria-expanded={isOpen}
+      onClick={() => {
+        setIsOpen(!isOpen);
+      }}
+    >
+      {hasKeys ? "Use other keys" : "Sign in again"} <span className="unseen">for {name}</span>
+    </Button>
+  );
+  const isFormShown = isOpen || !(hasKeys || isConnected);
+  const steps = isFormShown && (
+    <ConnectForm
+      ref={form}
+      service={service}
+      onConnect={connect}
+      asked={refusal?.wasTyped === false ? refusal.text : undefined}
+      refused={refusal?.wasTyped ? refusal.text : undefined}
+    />
+  );
+  const notice = refusal && !isFormShown && <Notice>{refusal.text}</Notice>;
+
+  if (isConnected) {
     return (
-      <section className="part connected" aria-label={name}>
+      <section className="part connected" aria-label={name} {...keepFocus}>
         <div className="line">
           <p>
             {name} is connected{account !== null && ` as ${account}`}.
           </p>
-          <Button
-            kind="text"
-            aria-expanded={isOpen}
-            onClick={() => {
-              setIsOpen(!isOpen);
-            }}
-          >
-            Sign in again <span className="unseen">to {name}</span>
-          </Button>
+          <div className="actions">
+            {hasKeys && (
+              <Button ref={button} kind="text" onClick={() => void connect()}>
+                Sign in again <span className="unseen">to {name}</span>
+              </Button>
+            )}
+            {toggle}
+          </div>
         </div>
-        {isOpen && <ConnectForm service={service} isAgain />}
+        {notice}
+        {steps}
       </section>
     );
   }
   return (
-    <section className="part" aria-labelledby={id}>
+    <section className="part" aria-labelledby={id} {...keepFocus}>
       <h2 id={id}>{name}</h2>
-      <ConnectForm service={service} isAgain={connection !== undefined}>
-        Sign in to {name} again to continue.
-      </ConnectForm>
+      {status === "expired" && <p>Sign in to {name} again to continue.</p>}
+      {status === null && !isFormShown && <KnownKeys service={service} />}
+      {notice}
+      {hasKeys && (
+        <div className="actions">
+          {!isFormShown && (
+            <Button ref={button} kind="main" onClick={() => void connect()}>
+              Connect {name}
+            </Button>
+          )}
+          {toggle}
+        </div>
+      )}
+      {steps}
     </section>
   );
 }

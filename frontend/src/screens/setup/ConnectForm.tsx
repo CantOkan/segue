@@ -1,6 +1,5 @@
-import { type ReactNode, type SubmitEvent, useRef, useState } from "react";
-import { type Service, api } from "../../api/client";
-import { leaveFor } from "../../leave";
+import { type Ref, type SubmitEvent, useImperativeHandle, useRef, useState } from "react";
+import { type Keys, type Service, api } from "../../api/client";
 import { Button } from "../../ui/Button";
 import { Field } from "../../ui/Field";
 import { Notice } from "../../ui/Notice";
@@ -8,56 +7,74 @@ import { OutsideLink } from "../../ui/OutsideLink";
 import { SERVICE_NAMES } from "./names";
 import { GOOGLE_CLIENTS, GoogleSteps, SpotifySteps } from "./steps";
 
-interface Props {
-  service: Service;
-  /** They have made their app before, so only the keys are asked for. */
-  isAgain: boolean;
-  /** Why they have to do it again. */
-  children?: ReactNode;
+export interface TypedKeys {
+  focus: () => void;
+  /** Hands what is typed to the server, because leaving this page empties it. False if only half
+   * of it is there: then the form asks for the rest. */
+  keep: () => Promise<boolean>;
 }
 
-/** Everything typed here stays in this component: no storage, and no cache of TanStack Query. */
-export function ConnectForm({ service, isAgain, children }: Props) {
+interface Props {
+  service: Service;
+  ref: Ref<TypedKeys>;
+  /** True if the server took the keys. */
+  onConnect: (keys: Keys) => Promise<boolean>;
+  /** Why the keys have to be typed after all. */
+  asked?: string;
+  /** Why connecting with these keys did not work. */
+  refused?: string;
+}
+
+const FIRST = { id: "Paste the client ID first.", secret: "Paste the client secret first." };
+const OR_NOTHING = {
+  id: "Paste the client ID too, or empty the client secret. Connecting Spotify empties this page.",
+  secret:
+    "Paste the client secret too, or empty the client ID. Connecting Spotify empties this page.",
+};
+
+/** All steps, with the fields. What is typed stays in this component: no storage, and no cache of
+ * TanStack Query. */
+export function ConnectForm({ service, ref, onConnect, asked, refused }: Props) {
   const [clientId, setClientId] = useState("");
   const [secret, setSecret] = useState("");
   const [isShown, setIsShown] = useState(false);
-  const [missing, setMissing] = useState<"id" | "secret">();
-  const [refusal, setRefusal] = useState<string>();
-  const [isSending, setIsSending] = useState(false);
-  const [hasAllSteps, setHasAllSteps] = useState(!isAgain);
+  const [missing, setMissing] = useState<{ field: "id" | "secret"; text: string }>();
   const idField = useRef<HTMLInputElement>(null);
   const secretField = useRef<HTMLInputElement>(null);
+
   const isGoogle = service === "youtube";
+  const keys: Keys = isGoogle
+    ? { client_id: clientId.trim(), client_secret: secret.trim() }
+    : { client_id: clientId.trim() };
+
+  /** Asks for the first field that is empty, if there is one. */
+  function lacks(texts: typeof FIRST): boolean {
+    const field = !keys.client_id ? "id" : isGoogle && !keys.client_secret ? "secret" : undefined;
+    if (field === undefined) return false;
+    setMissing({ field, text: texts[field] });
+    (field === "id" ? idField : secretField).current?.focus();
+    return true;
+  }
+
+  useImperativeHandle(ref, () => ({
+    focus: () => idField.current?.focus(),
+    keep: async () => {
+      if (!keys.client_id && !keys.client_secret) return true;
+      if (lacks(OR_NOTHING)) return false;
+      await api.connect(service, keys); // the server remembers the keys of every attempt
+      setSecret("");
+      return true;
+    },
+  }));
 
   async function connect(event: SubmitEvent) {
     event.preventDefault();
-    if (isSending) return;
-    const id = clientId.trim();
-    if (id === "") {
-      setMissing("id");
-      idField.current?.focus();
-      return;
-    }
-    if (isGoogle && secret.trim() === "") {
-      setMissing("secret");
-      secretField.current?.focus();
-      return;
-    }
-    setRefusal(undefined);
-    setIsSending(true);
-    try {
-      const keys = isGoogle ? { client_id: id, client_secret: secret.trim() } : { client_id: id };
-      const { open } = await api.connect(service, keys);
-      leaveFor(open);
-    } catch (error) {
-      setRefusal((error as Error).message);
-    }
-    setSecret("");
-    setIsSending(false); // the Back button can bring this very page back
+    if (!lacks(FIRST) && (await onConnect(keys))) setSecret("");
   }
 
   const fields = (
     <>
+      {asked && <Notice>{asked}</Notice>}
       <Field
         ref={idField}
         label="Client ID"
@@ -68,7 +85,7 @@ export function ConnectForm({ service, isAgain, children }: Props) {
           setClientId(event.target.value);
           setMissing(undefined);
         }}
-        error={missing === "id" ? "Paste the client ID first." : undefined}
+        error={missing?.field === "id" ? missing.text : undefined}
         hint={
           isGoogle
             ? "It ends in .apps.googleusercontent.com."
@@ -87,7 +104,7 @@ export function ConnectForm({ service, isAgain, children }: Props) {
             setSecret(event.target.value);
             setMissing(undefined);
           }}
-          error={missing === "secret" ? "Paste the client secret first." : undefined}
+          error={missing?.field === "secret" ? missing.text : undefined}
           hint={
             <>
               Google shows it only once. If you don’t have it any more, open your app on{" "}
@@ -109,40 +126,21 @@ export function ConnectForm({ service, isAgain, children }: Props) {
       )}
     </>
   );
-  const button = (
-    <>
-      {refusal && <Notice>{refusal}</Notice>}
-      <Button kind="main" type="submit">
-        Connect {SERVICE_NAMES[service]}
-      </Button>
-    </>
-  );
   const Steps = isGoogle ? GoogleSteps : SpotifySteps;
 
   return (
     <form noValidate onSubmit={(event) => void connect(event)}>
-      {hasAllSteps ? (
-        <Steps fields={fields} connect={button} />
-      ) : (
-        <>
-          <p>
-            {children} Paste the {isGoogle ? "client ID and secret" : "client ID"} of the app you
-            made before.
-          </p>
-          {fields}
-          <div className="actions">
-            {button}
-            <Button
-              kind="text"
-              onClick={() => {
-                setHasAllSteps(true);
-              }}
-            >
-              Show all steps
+      <Steps
+        fields={fields}
+        connect={
+          <>
+            {refused && <Notice>{refused}</Notice>}
+            <Button kind="main" type="submit">
+              Connect {SERVICE_NAMES[service]}
             </Button>
-          </div>
-        </>
-      )}
+          </>
+        }
+      />
     </form>
   );
 }

@@ -108,6 +108,11 @@ def query_of(address: str) -> dict[str, str]:
     return {key: values[0] for key, values in parse_qs(urlparse(address).query).items()}
 
 
+def listed(rig: Rig, service: Service) -> dict[str, Any]:
+    (found,) = [one for one in rig.sign_ins.connections() if one["service"] == service]
+    return found
+
+
 async def problem_of(rig: Rig, service: Service, state: str, code: str | None) -> str:
     with pytest.raises(SignInProblem) as caught:
         await rig.sign_ins.finish(service, state, code)
@@ -581,7 +586,11 @@ async def test_endpoints_hand_out_no_credentials(
             return response
 
         # Not signed in yet.
-        assert (await call("GET", "/api/connections")).json() == []
+        nothing = {"account_name": None, "status": None, "has_keys": False}
+        assert (await call("GET", "/api/connections")).json() == [
+            {"service": "spotify", **nothing},
+            {"service": "youtube", **nothing},
+        ]
 
         for body in (
             {"client_id": "  "},
@@ -631,8 +640,17 @@ async def test_endpoints_hand_out_no_credentials(
 
         listed = await call("GET", "/api/connections")
         assert listed.json() == [
-            {"service": "youtube", "account_name": "Test Channel", "status": "connected"}
+            {"service": "spotify", "account_name": None, "status": None, "has_keys": True},
+            {
+                "service": "youtube",
+                "account_name": "Test Channel",
+                "status": "connected",
+                "has_keys": True,
+            },
         ]
+        for service in ("spotify", "youtube"):
+            again = await call("POST", f"/api/connect/{service}", json={})
+            assert again.status_code == 200 and set(again.json()) == {"open"}
 
     app_sessions.kw["bind"].dispose()
     # The sign-in address carries the client ID and its own state, but no secret or verifier.
@@ -796,7 +814,7 @@ async def test_unreadable_credentials_expire_the_connection(rig: Rig) -> None:
         assert caught.value.kind == "signed_out"
     row = rig.connection("youtube")
     assert row is not None and row.status == "expired"
-    assert rig.sign_ins.connections()[0]["status"] == "expired"
+    assert listed(rig, "youtube")["status"] == "expired"
 
 
 async def test_sign_in_rules_still_apply_to_unreadable_credentials(rig: Rig) -> None:
@@ -808,3 +826,140 @@ async def test_sign_in_rules_still_apply_to_unreadable_credentials(rig: Rig) -> 
     rig.youtube.channel = {"id": "UC-test-channel", "title": "Test Channel"}
     await rig.sign_in("youtube")
     assert await rig.sign_ins.token("youtube") in rig.youtube.access_tokens
+
+
+# ---- keys are pasted once ------------------------------------------------------------------
+
+SERVICES: tuple[Service, ...] = ("spotify", "youtube")
+
+
+async def with_known_keys(rig: Rig, service: Service) -> None:
+    callback = await rig.approve(rig.sign_ins.begin(service))
+    await rig.sign_ins.finish(service, callback["state"], callback["code"])
+
+
+@pytest.mark.parametrize("service", SERVICES)
+@pytest.mark.parametrize("status", ["connected", "expired"])
+async def test_signing_in_again_needs_no_keys(rig: Rig, service: Service, status: str) -> None:
+    await rig.sign_in(service)
+    with rig.sessions.begin() as session:
+        session.get_one(Connection, service).status = status  # type: ignore[assignment]
+    assert listed(rig, service)["has_keys"] is True
+    await with_known_keys(rig, service)  # the fake checks the client ID and the secret
+    assert listed(rig, service)["status"] == "connected"
+    assert await rig.sign_ins.token(service) in rig.fake(service).access_tokens
+
+
+@pytest.mark.parametrize("service", SERVICES)
+async def test_without_any_keys_there_is_nothing_to_sign_in_with(
+    rig: Rig, service: Service
+) -> None:
+    assert listed(rig, service) == {
+        "service": service,
+        "account_name": None,
+        "status": None,
+        "has_keys": False,
+    }
+    with pytest.raises(InvalidSignInInput) as caught:
+        rig.sign_ins.begin(service)
+    assert "Paste" in str(caught.value)
+
+
+async def test_a_failed_attempt_is_tried_again_without_its_keys(rig: Rig) -> None:
+    rig.youtube.api_enabled = False
+    assert await finish_problem(rig, "youtube") == "api_off"
+    assert listed(rig, "youtube")["has_keys"] is True
+    assert listed(rig, "youtube")["status"] is None
+    assert listed(rig, "spotify")["has_keys"] is False
+    rig.youtube.api_enabled = True
+    await with_known_keys(rig, "youtube")
+    assert listed(rig, "youtube")["status"] == "connected"
+
+
+async def test_an_attempt_that_never_came_back_counts_too(rig: Rig) -> None:
+    """Google shows some errors on its own page, such as a wrong redirect address."""
+    rig.start("youtube")
+    rig.clock.advance(3600)
+    assert listed(rig, "youtube")["has_keys"] is True
+    await with_known_keys(rig, "youtube")
+
+
+async def test_keys_of_an_attempt_are_only_in_memory(
+    rig: Rig, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    rig.youtube.api_enabled = False
+    await finish_problem(rig, "youtube")
+    files = [one for one in rig.settings.data_dir.rglob("*") if one.is_file()]
+    assert files
+    for key in (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET):
+        assert not any(key.encode() in one.read_bytes() for one in files)
+        assert key not in caplog.text
+    restarted = SignIns(rig.settings, rig.sessions, rig.vault, rig.http, rig.clock)
+    assert [one["has_keys"] for one in restarted.connections()] == [False, False]
+    with pytest.raises(InvalidSignInInput):
+        restarted.begin("youtube")
+
+
+async def test_a_success_forgets_the_keys_of_the_attempt(rig: Rig) -> None:
+    await rig.sign_in("youtube")
+    await rig.sign_ins.revoke("youtube")  # with the connection, its keys are gone
+    assert listed(rig, "youtube")["has_keys"] is False
+
+
+async def test_new_keys_replace_those_of_the_attempt_before(rig: Rig) -> None:
+    rig.sign_ins.begin("youtube", "old-client", "old-secret")
+    rig.start("youtube")
+    assert query_of(rig.sign_ins.begin("youtube"))["client_id"] == GOOGLE_CLIENT_ID
+    await with_known_keys(rig, "youtube")
+
+
+async def test_the_last_attempt_goes_before_the_saved_connection(rig: Rig) -> None:
+    """Someone who made another app and then has to fix something in it wants that app."""
+    await rig.sign_in("youtube")
+    rig.youtube.add_client("another-client", "another-secret")
+    rig.youtube.api_enabled = False
+    callback = await rig.approve(rig.sign_ins.begin("youtube", "another-client", "another-secret"))
+    assert await problem_of(rig, "youtube", callback["state"], callback["code"]) == "api_off"
+    rig.youtube.api_enabled = True
+    await with_known_keys(rig, "youtube")
+    row = rig.connection("youtube")
+    assert row is not None and row.client_id == "another-client"
+
+
+async def test_refused_input_replaces_no_keys(rig: Rig) -> None:
+    rig.start("youtube")
+    with pytest.raises(InvalidSignInInput):
+        rig.sign_ins.begin("youtube", "another-client", " ")
+    assert query_of(rig.sign_ins.begin("youtube"))["client_id"] == GOOGLE_CLIENT_ID
+
+
+async def test_forgetting_what_was_started_forgets_its_keys(rig: Rig) -> None:
+    rig.start("youtube")
+    rig.sign_ins.forget_started()
+    assert listed(rig, "youtube")["has_keys"] is False
+
+
+async def test_a_secret_that_cannot_be_opened_is_not_known(rig: Rig) -> None:
+    for service in SERVICES:
+        await rig.sign_in(service)
+        break_the_seal(rig, service)
+    assert listed(rig, "youtube")["has_keys"] is False
+    with pytest.raises(InvalidSignInInput):
+        rig.sign_ins.begin("youtube")
+    assert listed(rig, "spotify")["has_keys"] is True  # Spotify needs no secret
+    await with_known_keys(rig, "spotify")
+
+
+async def test_no_known_keys_is_a_422_with_a_sentence(rig: Rig) -> None:
+    app = create_app(rig.settings, clock=rig.clock, http=rig.http)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8321"
+    ) as client:
+        answers = [await client.post(f"/api/connect/{one}", json={}) for one in SERVICES]
+    app.state.sessions.kw["bind"].dispose()
+    assert [one.status_code for one in answers] == [422, 422]
+    assert [one.json()["detail"] for one in answers] == [
+        "Segue doesn't know the client ID of your Spotify app. Paste it first.",
+        "Segue doesn't know the client ID and secret of your Google app. Paste them first.",
+    ]

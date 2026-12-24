@@ -1,12 +1,15 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { leaveFor } from "../leave";
 import {
+  FakeEventSource,
   aLibrary,
   aMove,
   aReadLibrary,
   fakeApi,
   google,
+  noGoogle,
+  noSpotify,
   refuse,
   spotify,
 } from "../test/fakeApi";
@@ -17,13 +20,15 @@ vi.mock("../leave");
 const SPOTIFY_ADDRESS = "http://127.0.0.1:8321/api/connect/spotify/callback";
 const YOUTUBE_ADDRESS = "http://127.0.0.1:8321/api/connect/youtube/callback";
 const FAILED =
-  "The sign-in didn’t work. Paste the client ID again, and for Google the client secret too, then connect.";
+  "The sign-in didn’t work. Connect again. If it fails once more, a key may be wrong: then choose “Use other keys”.";
 const expired = { ...google, status: "expired" as const };
+/** After an attempt that did not work. */
+const triedGoogle = { ...noGoogle, has_keys: true };
 
 function server(more: Record<string, unknown> = {}) {
   return fakeApi({
     "GET /migration": aMove(),
-    "GET /connections": [],
+    "GET /connections": [noSpotify, noGoogle],
     "GET /library": aLibrary(),
     ...more,
   });
@@ -70,6 +75,7 @@ describe("the steps", () => {
       expect(window.getSelection()?.toString()).toBe(SPOTIFY_ADDRESS);
     });
     expect(section.queryByRole("button", { name: /^Copied/ })).not.toBeInTheDocument();
+    expect(section.getByRole("status")).toHaveTextContent("Press Ctrl+C or ⌘C to copy.");
   });
 
   test("Setup says to keep Spotify Premium and which Google account to use", async () => {
@@ -96,6 +102,58 @@ describe("the steps", () => {
       expect(one).toHaveAttribute("target", "_blank");
       expect(one).toHaveAccessibleName(/opens in a new tab/);
     }
+  });
+
+  test("they cover what the two services may ask or show on the way", async () => {
+    server();
+    open("/setup");
+    const spotifyPart = await part("Spotify");
+    expect(spotifyPart).toHaveTextContent(
+      "If Spotify asks, accept its terms and confirm your email address.",
+    );
+    expect(spotifyPart).toHaveTextContent(
+      "If Spotify asks which APIs you will use, choose “Web API”.",
+    );
+    expect(spotifyPart).toHaveTextContent(
+      "If Spotify shows an error instead, compare the address and the client ID with those of your Spotify app.",
+    );
+    const googlePart = await part("Google");
+    expect(googlePart).toHaveTextContent("If there is a box for AI-powered agents, leave it empty.");
+    expect(googlePart).toHaveTextContent("leave Google’s window open until Google is connected");
+    expect(googlePart).toHaveTextContent(
+      "If Google shows an error instead, compare the address and the client ID with those of your Google app. A new address can take a few minutes to work, sometimes longer.",
+    );
+  });
+
+  test("registering is what is free", async () => {
+    server();
+    open("/setup");
+    await part("Google");
+    expect(screen.getByRole("main")).toHaveTextContent(
+      "Registering is free, needs no coding, and you do it once.",
+    );
+  });
+});
+
+describe("before it is known what is connected", () => {
+  test.each(["GET /connections", "GET /migration"])("without %s nothing is claimed", async (route) => {
+    const { asked } = server({ [route]: () => new Promise(() => undefined) });
+    open("/setup");
+    await waitFor(() => {
+      expect(asked.map((one) => one.route)).toContain("GET /connections");
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
+  test("after a clean-up there is nothing to connect any more", async () => {
+    server({ "GET /migration": aMove({ state: "finished", cleaned_up: true, test_passed: true }) });
+    open("/setup");
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/finished");
+    });
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
   });
 });
 
@@ -180,6 +238,22 @@ describe("connecting", () => {
     expect(section.getByRole("button", { name: "Connect Spotify" })).toBeEnabled();
   });
 
+  test("if Segue stopped, the page says so once and keeps what was typed", async () => {
+    const { routes } = server();
+    routes["POST /connect/youtube"] = () => {
+      vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+      return Promise.reject(new TypeError("Failed to fetch"));
+    };
+    const { user } = open("/setup");
+    const section = within(await part("Google"));
+    await user.type(section.getByLabelText("Client ID"), "my-id");
+    await user.type(section.getByLabelText("Client secret"), "my-secret{Enter}");
+    expect(await section.findByRole("alert")).toHaveTextContent("Segue isn’t running.");
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(section.getByLabelText("Client secret")).toHaveValue("my-secret");
+  });
+
   test("coming back with the Back button finds a button that works", async () => {
     server({ "POST /connect/spotify": { open: "https://accounts.example/a" } });
     const { user } = open("/setup");
@@ -190,11 +264,69 @@ describe("connecting", () => {
     });
     expect(section.getByRole("button", { name: "Connect Spotify" })).toBeEnabled();
   });
+
+  describe("with something typed for the other service", () => {
+    const SPOTIFY_PAGE = "https://accounts.example/a";
+
+    async function typedForGoogle(...keys: string[]) {
+      const { asked, routes } = server({
+        "POST /connect/spotify": { open: SPOTIFY_PAGE },
+        "POST /connect/youtube": { open: "https://google.example/a" },
+      });
+      const { user } = open("/setup");
+      const google = within(await part("Google"));
+      const fields = [google.getByLabelText("Client ID"), google.getByLabelText("Client secret")];
+      for (const [index, key] of keys.entries()) {
+        if (key !== "") await user.type(fields[index] as HTMLElement, key);
+      }
+      const spotify = within(await part("Spotify"));
+      await user.type(spotify.getByLabelText("Client ID"), "abc{Enter}");
+      const sent = () => asked.filter((one) => one.route.startsWith("POST"));
+      return { google, spotify, fields, sent, routes, user };
+    }
+
+    test("the server remembers it, because leaving empties the page", async () => {
+      const { sent } = await typedForGoogle("my-id", "my-secret");
+      await waitFor(() => {
+        expect(leaveFor).toHaveBeenCalledWith(SPOTIFY_PAGE);
+      });
+      expect(leaveFor).toHaveBeenCalledOnce();
+      expect(sent()).toEqual([
+        {
+          route: "POST /connect/youtube",
+          body: { client_id: "my-id", client_secret: "my-secret" },
+        },
+        { route: "POST /connect/spotify", body: { client_id: "abc" } },
+      ]);
+    });
+
+    test.each([
+      [["my-id", ""], 1, "Paste the client secret too, or empty the client ID."],
+      [["", "my-secret"], 0, "Paste the client ID too, or empty the client secret."],
+    ])("half of it cannot be remembered: %j", async (keys, missing, text) => {
+      const { fields, sent, user, google } = await typedForGoogle(...keys);
+      const field = fields[missing] as HTMLElement;
+      await waitFor(() => {
+        expect(field).toHaveFocus();
+      });
+      expect(field).toHaveAccessibleDescription(new RegExp(`^${text}`));
+      expect(sent()).toEqual([]);
+      expect(leaveFor).not.toHaveBeenCalled();
+      await user.clear(fields[1 - missing] as HTMLElement);
+      await user.click(
+        within(await part("Spotify")).getByRole("button", { name: "Connect Spotify" }),
+      );
+      await waitFor(() => {
+        expect(leaveFor).toHaveBeenCalledWith(SPOTIFY_PAGE);
+      });
+      expect(google.getByLabelText("Client ID")).toBeValid();
+    });
+  });
 });
 
 describe("after a sign-in", () => {
   test("a connected service takes one line", async () => {
-    server({ "GET /connections": [spotify] });
+    server({ "GET /connections": [spotify, noGoogle] });
     open("/setup");
     const section = await part("Spotify");
     expect(section).toHaveTextContent("Spotify is connected as Jane Doe.");
@@ -203,32 +335,76 @@ describe("after a sign-in", () => {
     expect(within(await part("Google")).getByLabelText("Client ID")).toBeVisible();
   });
 
-  test("signing in again asks for the keys only", async () => {
-    server({ "GET /connections": [spotify, google] });
+  test("signing in again goes straight to the sign-in", async () => {
+    const { asked } = server({
+      "GET /connections": [spotify, google],
+      "POST /connect/youtube": { open: "https://google.example/a" },
+    });
     const { user } = open("/setup");
     const section = within(await part("Google"));
-    const again = section.getByRole("button", { name: /^Sign in again/ });
-    expect(again).toHaveAttribute("aria-expanded", "false");
-    await user.click(again);
-    expect(again).toHaveAttribute("aria-expanded", "true");
-    expect(section.getByLabelText("Client secret")).toBeVisible();
-    expect(section.queryByText(YOUTUBE_ADDRESS)).not.toBeInTheDocument();
-    await user.click(section.getByRole("button", { name: "Show all steps" }));
-    expect(section.getByText(YOUTUBE_ADDRESS)).toBeVisible();
+    expect(section.queryByLabelText("Client ID")).not.toBeInTheDocument();
+    await user.click(section.getByRole("button", { name: /^Sign in again/ }));
+    await waitFor(() => {
+      expect(leaveFor).toHaveBeenCalledWith("https://google.example/a");
+    });
+    expect(asked.at(-1)).toEqual({ route: "POST /connect/youtube", body: {} });
   });
 
-  test("an expired sign-in says so, and asks for the keys at once", async () => {
-    server({ "GET /connections": [spotify, expired] });
-    open("/setup");
+  test("other keys can be used, and the steps can be closed again", async () => {
+    const { asked } = server({
+      "GET /connections": [spotify, google],
+      "POST /connect/youtube": { open: "https://google.example/a" },
+    });
+    const { user } = open("/setup");
+    const section = within(await part("Google"));
+    const other = section.getByRole("button", { name: /^Use other keys/ });
+    expect(other).toHaveAttribute("aria-expanded", "false");
+    await user.click(other);
+    expect(other).toHaveAttribute("aria-expanded", "true");
+    expect(other).toHaveFocus();
+    expect(section.getByText(YOUTUBE_ADDRESS)).toBeVisible();
+    await user.click(other);
+    expect(section.queryByLabelText("Client ID")).not.toBeInTheDocument();
+    await user.click(other);
+    await user.type(section.getByLabelText("Client ID"), "new-id");
+    await user.type(section.getByLabelText("Client secret"), "new-secret{Enter}");
+    await waitFor(() => {
+      expect(leaveFor).toHaveBeenCalled();
+    });
+    expect(asked.at(-1)?.body).toEqual({ client_id: "new-id", client_secret: "new-secret" });
+  });
+
+  test("an expired sign-in says so, and one button renews it", async () => {
+    const { asked } = server({
+      "GET /connections": [spotify, expired],
+      "POST /connect/youtube": { open: "https://google.example/a" },
+    });
+    const { user } = open("/setup");
     const section = await part("Google");
-    expect(within(section).getByRole("button", { name: "Connect Google" })).toBeVisible();
     expect(section).toHaveTextContent("Sign in to Google again to continue.");
+    expect(section).not.toHaveTextContent(/paste/i);
+    expect(within(section).queryByLabelText("Client ID")).not.toBeInTheDocument();
+    expect(within(section).getByRole("button", { name: /^Use other keys/ })).toBeVisible();
     expect(title()).toBe("Access to Google has ended");
     expect(screen.queryByRole("button", { name: /library/ })).not.toBeInTheDocument();
+    await user.click(within(section).getByRole("button", { name: "Connect Google" }));
+    await waitFor(() => {
+      expect(leaveFor).toHaveBeenCalledWith("https://google.example/a");
+    });
+    expect(asked.at(-1)?.body).toEqual({});
+  });
+
+  test("an expired sign-in whose keys are lost asks for them", async () => {
+    server({ "GET /connections": [spotify, { ...expired, has_keys: false }] });
+    open("/setup");
+    const section = await part("Google");
+    expect(section).toHaveTextContent("Sign in to Google again to continue.");
+    expect(within(section).getByLabelText("Client secret")).toBeVisible();
+    expect(within(section).queryByRole("button", { name: /other keys/ })).not.toBeInTheDocument();
   });
 
   test("only a service that was connected before has to be signed in to again", async () => {
-    server({ "GET /connections": [{ ...spotify, status: "expired" }] });
+    server({ "GET /connections": [{ ...spotify, status: "expired" }, noGoogle] });
     open("/setup");
     const fresh = await part("Google");
     expect(title()).toBe("Access to Spotify has ended");
@@ -236,7 +412,7 @@ describe("after a sign-in", () => {
   });
 
   test("both sign-ins can have ended", async () => {
-    server({ "GET /connections": [expired, { ...spotify, status: "expired" }] });
+    server({ "GET /connections": [{ ...spotify, status: "expired" }, expired] });
     open("/setup");
     await part("Google");
     expect(title()).toBe("Access to Spotify and Google has ended");
@@ -253,7 +429,7 @@ describe("after a sign-in", () => {
 
 describe("a sign-in that failed", () => {
   test("Setup explains a missing YouTube channel", async () => {
-    server({ "GET /connections": [spotify] });
+    server({ "GET /connections": [spotify, triedGoogle] });
     open("/setup?problem=no_channel");
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toBe(
@@ -280,8 +456,73 @@ describe("a sign-in that failed", () => {
   ])("%s", async (code, text) => {
     server();
     open(`/setup?problem=${encodeURIComponent(code)}`);
-    expect((await screen.findByRole("alert")).textContent).toBe(text);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent.replace(" (opens in a new tab)", "")).toBe(text);
     expect(window.location.search).toBe("");
+  });
+
+  test("the same button is right there, and nothing has to be pasted again", async () => {
+    const { asked } = server({
+      "GET /connections": [spotify, triedGoogle],
+      "POST /connect/youtube": { open: "https://google.example/a" },
+    });
+    const { user } = open("/setup?problem=api_off");
+    const link = within(await screen.findByRole("alert")).getByRole("link", { name: /^Enable it/ });
+    expect(link).toHaveAttribute(
+      "href",
+      "https://console.cloud.google.com/apis/library/youtube.googleapis.com",
+    );
+    const section = await part("Google");
+    expect(section).toHaveTextContent("Segue still has your client ID and secret.");
+    expect(section).toHaveTextContent(YOUTUBE_ADDRESS); // to compare it, if Google complained
+    expect(within(section).queryByLabelText("Client ID")).not.toBeInTheDocument();
+    expect(screen.getByRole("main")).not.toHaveTextContent("One more app to register");
+    await user.click(within(section).getByRole("button", { name: "Connect Google" }));
+    await waitFor(() => {
+      expect(leaveFor).toHaveBeenCalledWith("https://google.example/a");
+    });
+    expect(asked.at(-1)?.body).toEqual({});
+  });
+
+  test("after a restart the keys are gone, and the fields are back", async () => {
+    const { routes } = server({ "GET /connections": [spotify, triedGoogle] });
+    routes["POST /connect/youtube"] = () => {
+      routes["GET /connections"] = [spotify, noGoogle];
+      return refuse(422, "Paste them first.");
+    };
+    const { user } = open("/setup");
+    const section = within(await part("Google"));
+    await user.click(section.getByRole("button", { name: "Connect Google" }));
+    expect(await section.findByRole("alert")).toHaveTextContent("Paste them first.");
+    const id = await section.findByLabelText("Client ID");
+    await waitFor(() => {
+      expect(id).toHaveFocus();
+    });
+    expect(section.getByText(YOUTUBE_ADDRESS)).toBeVisible();
+    expect(leaveFor).not.toHaveBeenCalled();
+  });
+
+  test("back from an error on Google’s own page, the keys are known", async () => {
+    const { routes } = server({
+      "GET /connections": [spotify, noGoogle],
+      "POST /connect/youtube": { open: "https://google.example/a" },
+    });
+    const { user } = open("/setup");
+    const section = within(await part("Google"));
+    await user.type(section.getByLabelText("Client ID"), "my-id");
+    await user.type(section.getByLabelText("Client secret"), "my-secret");
+    await user.click(section.getByRole("button", { name: "Connect Google" }));
+    await waitFor(() => {
+      expect(leaveFor).toHaveBeenCalled();
+    });
+    routes["GET /connections"] = [spotify, triedGoogle];
+    act(() => {
+      window.dispatchEvent(new Event("visibilitychange")); // what a browser sends on Back
+    });
+    await waitFor(() => {
+      expect(section.queryByLabelText("Client ID")).not.toBeInTheDocument();
+    });
+    expect(section.getByRole("button", { name: "Connect Google" })).toHaveFocus();
   });
 
   test("without a code there is no message", async () => {
@@ -305,7 +546,12 @@ describe("reading the library", () => {
     });
     const { user } = open("/setup");
     await user.click(await read());
-    expect(await screen.findByText("Reading liked songs: 50 of 1,000")).toBeVisible();
+    const [shown] = await screen.findAllByText("Reading liked songs: 50 of 1,000");
+    expect(shown).toBeVisible();
+    await waitFor(() => {
+      expect(shown).toHaveFocus(); // the button that was pressed has gone
+    });
+    expect(shown).not.toHaveAttribute("role");
     expect(title()).toBe("Reading your Spotify library");
     routes["GET /library"] = aReadLibrary();
     await waitFor(
@@ -339,6 +585,49 @@ describe("reading the library", () => {
     open("/setup");
     expect(await screen.findByRole("alert")).toHaveTextContent("Spotify is busy right now.");
     expect(await read()).toBeEnabled();
+  });
+
+  test("when a read fails, the button takes the focus back", async () => {
+    const { routes } = server({
+      "GET /connections": [spotify, google],
+      "POST /library/read": () => {
+        routes["GET /library"] = aLibrary({ reading: "Starting to read your Spotify library" });
+        return Response.json({ reading: true }, { status: 202 });
+      },
+    });
+    const { user } = open("/setup");
+    const button = await read();
+    const region = within(screen.getByRole("main")).getByRole("status");
+    await user.click(button);
+    await waitFor(() => {
+      expect(region).toHaveTextContent("Starting to read your Spotify library");
+    });
+    routes["GET /library"] = aLibrary({ problem: "Spotify is busy right now." });
+    expect(await screen.findByRole("alert", undefined, { timeout: 3000 })).toBeVisible();
+    await waitFor(async () => {
+      expect(await read()).toHaveFocus();
+    });
+    expect(region).toBeInTheDocument(); // the same one all the time
+    await waitFor(() => {
+      expect(region).toBeEmptyDOMElement();
+    });
+  });
+
+  test("an old error about the library does not count while it is not needed", async () => {
+    const { routes } = server({
+      "GET /connections": [spotify, google],
+      "GET /library": refuse(503, "YouTube is busy."),
+    });
+    open("/setup");
+    await screen.findByRole("alert");
+    routes["GET /connections"] = [spotify, expired];
+    act(() => {
+      FakeEventSource.send({ type: "state", state: "choosing", reason: null });
+    });
+    await waitFor(() => {
+      expect(title()).toBe("Access to Google has ended");
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   test("a refusal to read is shown", async () => {

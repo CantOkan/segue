@@ -5,9 +5,9 @@ are refused in both directions.
 """
 
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from segue.errors import ErrorKind
 from segue.models import (
@@ -54,8 +54,16 @@ class Health(Answer):
 
 
 class SignInStart(Body):
-    client_id: str
+    """The keys of the person's own app, or nothing, to use those that the server knows."""
+
+    client_id: str | None = None
     client_secret: str | None = None
+
+    @model_validator(mode="after")
+    def _no_secret_alone(self) -> Self:
+        if self.client_id is None and self.client_secret is not None:
+            raise ValueError("a client secret without a client ID")
+        return self
 
 
 class SignInAddress(Answer):
@@ -65,7 +73,8 @@ class SignInAddress(Answer):
 class ConnectionInfo(Answer):
     service: Service
     account_name: str | None
-    status: ConnectionStatus
+    status: ConnectionStatus | None  # null: never connected
+    has_keys: bool  # whether a sign-in can start without typing the keys
 
 
 # ---- the library and the plan

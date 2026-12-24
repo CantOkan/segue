@@ -61,12 +61,22 @@ export const spotify: Connection = {
   service: "spotify",
   account_name: "Jane Doe",
   status: "connected",
+  has_keys: true,
 };
 export const google: Connection = {
   service: "youtube",
   account_name: "Jane’s music",
   status: "connected",
+  has_keys: true,
 };
+/** Before the first sign-in. */
+export const noSpotify: Connection = {
+  service: "spotify",
+  account_name: null,
+  status: null,
+  has_keys: false,
+};
+export const noGoogle: Connection = { ...noSpotify, service: "youtube" };
 
 export function aMove(changes: Partial<Move> = {}): Move {
   return {

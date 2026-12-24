@@ -467,11 +467,10 @@ export interface components {
             service: "spotify" | "youtube";
             /** Account Name */
             account_name: string | null;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "connected" | "expired";
+            /** Status */
+            status: ("connected" | "expired") | null;
+            /** Has Keys */
+            has_keys: boolean;
         };
         /** DailyLimits */
         DailyLimits: {
@@ -732,10 +731,13 @@ export interface components {
             /** Open */
             open: string;
         };
-        /** SignInStart */
+        /**
+         * SignInStart
+         * @description The keys of the person's own app, or nothing, to use those that the server knows.
+         */
         SignInStart: {
             /** Client Id */
-            client_id: string;
+            client_id?: string | null;
             /** Client Secret */
             client_secret?: string | null;
         };

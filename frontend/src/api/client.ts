@@ -5,6 +5,7 @@ import type { components } from "./types";
 type Shapes = components["schemas"];
 export type Connection = Shapes["ConnectionInfo"];
 export type Service = Connection["service"];
+export type Keys = Shapes["SignInStart"];
 export type DailyLimits = Shapes["DailyLimits"];
 export type Library = Shapes["LibraryInfo"];
 export type Move = Shapes["MoveInfo"];
@@ -17,7 +18,15 @@ const NOT_RUNNING = "Segue isn’t running. Start it again, then reload this pag
 const UNREADABLE = "Segue gave an answer this page can’t read. Reload the page and try again.";
 
 /** Something did not work. The message is meant for the user and is shown as it is. */
-export class ApiError extends Error {}
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    /** Whether the server said so, and not that there was no server to ask. */
+    readonly isAnswer: boolean,
+  ) {
+    super(message);
+  }
+}
 
 async function request<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
   let response: Response;
@@ -30,11 +39,11 @@ async function request<T>(method: "GET" | "POST", path: string, body?: unknown):
       }),
     });
   } catch {
-    throw new ApiError(NOT_RUNNING);
+    throw new ApiError(NOT_RUNNING, false);
   }
   const answer: unknown = await response.json().catch(() => undefined);
-  if (!response.ok) throw new ApiError(detail(answer) ?? UNREADABLE);
-  if (answer === undefined) throw new ApiError(UNREADABLE);
+  if (!response.ok) throw new ApiError(detail(answer) ?? UNREADABLE, true);
+  if (answer === undefined) throw new ApiError(UNREADABLE, true);
   return answer as T; // the shapes in types.ts come from the server itself
 }
 
@@ -45,7 +54,7 @@ function detail(answer: unknown): string | undefined {
 
 export const api = {
   connections: () => request<Connection[]>("GET", "/connections"),
-  connect: (service: Service, keys: Shapes["SignInStart"]) =>
+  connect: (service: Service, keys: Keys) =>
     request<Shapes["SignInAddress"]>("POST", `/connect/${service}`, keys),
   library: () => request<Library>("GET", "/library"),
   readLibrary: () => request<Shapes["ReadingStarted"]>("POST", "/library/read"),

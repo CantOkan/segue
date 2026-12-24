@@ -13,7 +13,7 @@ interface Props {
 
 const DASHBOARD = "https://developer.spotify.com/dashboard";
 const PERSONAL_APP = "https://console.cloud.google.com/auth/overview/personal";
-const YOUTUBE_API = "https://console.cloud.google.com/apis/library/youtube.googleapis.com";
+export const YOUTUBE_API = "https://console.cloud.google.com/apis/library/youtube.googleapis.com";
 export const GOOGLE_CLIENTS = "https://console.cloud.google.com/auth/clients";
 
 export function SpotifySteps({ fields, connect }: Props) {
@@ -26,8 +26,9 @@ export function SpotifySteps({ fields, connect }: Props) {
       <ol className="steps">
         <li>
           <p>
-            Open <OutsideLink href={DASHBOARD}>Spotify’s developer dashboard</OutsideLink>, sign in
-            and choose “Create app”.
+            Open <OutsideLink href={DASHBOARD}>Spotify’s developer dashboard</OutsideLink> and sign
+            in. If Spotify asks, accept its terms and confirm your email address. Then choose
+            “Create app”.
           </p>
         </li>
         <li>
@@ -39,13 +40,16 @@ export function SpotifySteps({ fields, connect }: Props) {
         </li>
         <li>
           <p>
-            Agree to the terms and choose “Save”. Spotify shows your new app. Copy its “Client ID”
-            and paste it here.
+            If Spotify asks which APIs you will use, choose “Web API”. Agree to the terms and choose
+            “Save”. Spotify shows your new app. Copy its “Client ID” and paste it here.
           </p>
           {fields}
         </li>
         <li>
-          <p>Spotify will ask for your permission, then send you back here.</p>
+          <p>
+            Spotify will ask for your permission, then send you back here. If Spotify shows an error
+            instead, compare the address and the client ID with those of your Spotify app.
+          </p>
           {connect}
         </li>
       </ol>
@@ -73,8 +77,9 @@ export function GoogleSteps({ fields, connect }: Props) {
         </li>
         <li>
           <p>
-            Agree to the terms and choose “Continue”. Google shows a client ID and a client secret.
-            Paste both here before you close that window.
+            If there is a box for AI-powered agents, leave it empty. Agree to the terms and choose
+            “Continue”. Google shows a client ID and a client secret. Paste both here, and leave
+            Google’s window open until Google is connected.
           </p>
           {fields}
         </li>
@@ -91,6 +96,10 @@ export function GoogleSteps({ fields, connect }: Props) {
           <p>
             Google will ask whether Segue may manage your YouTube account. Segue only adds likes and
             playlists. It never removes anything.
+          </p>
+          <p>
+            If Google shows an error instead, compare the address and the client ID with those of
+            your Google app. A new address can take a few minutes to work, sometimes longer.
           </p>
           {connect}
         </li>

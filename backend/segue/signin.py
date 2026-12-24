@@ -30,6 +30,7 @@ from segue.move.new_account import plan_for_new_channel
 log = logging.getLogger(__name__)
 
 Service = Literal["spotify", "youtube"]
+SERVICES: tuple[Service, ...] = ("spotify", "youtube")
 ProblemCode = Literal["expired_link", "denied", "no_channel", "api_off", "other_account", "failed"]
 
 GOOGLE_SCOPE = "https://www.googleapis.com/auth/youtube"
@@ -41,6 +42,10 @@ _MAX_WAITING = 20
 _REFRESH_MARGIN = 60  # seconds before expiry at which a new access token is fetched
 _DEFAULT_LIFETIME = 3600
 _NAMES = {"spotify": "Spotify", "youtube": "Google"}
+_NO_KEYS = {
+    "spotify": "Segue doesn't know the client ID of your Spotify app. Paste it first.",
+    "youtube": "Segue doesn't know the client ID and secret of your Google app. Paste them first.",
+}
 # What a service says when only signing in again will help.
 _REJECTED = ("invalid_grant", "invalid_client", "unauthorized_client")
 
@@ -57,13 +62,20 @@ class InvalidSignInInput(ValueError):
     """What the user typed cannot start a sign-in. The message is plain and safe to show."""
 
 
+@dataclass(frozen=True)
+class _Keys:
+    """What a person's own app at Spotify or Google is known by."""
+
+    client_id: str
+    client_secret: str | None  # Spotify needs none
+
+
 @dataclass
 class _Waiting:
     state: str
     service: Service
     verifier: str
-    client_id: str
-    client_secret: str | None
+    keys: _Keys
     created_at: datetime
 
 
@@ -104,6 +116,18 @@ def _text(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _typed_keys(service: Service, client_id: str, client_secret: str | None) -> _Keys:
+    client_id = client_id.strip()
+    secret = (client_secret or "").strip() or None
+    if not client_id:
+        raise InvalidSignInInput("Enter the client ID.")
+    if service == "spotify":  # it signs in with PKCE alone; never keep a secret it does not use
+        return _Keys(client_id, None)
+    if secret is None:
+        raise InvalidSignInInput("Enter the client secret.")
+    return _Keys(client_id, secret)
+
+
 class SignIns:
     def __init__(
         self,
@@ -119,6 +143,10 @@ class SignIns:
         self._http = http
         self._clock = clock
         self._waiting: OrderedDict[str, _Waiting] = OrderedDict()  # oldest first
+        # The last keys that were typed, until a sign-in works: people paste them only once.
+        # From the start of the attempt on, because some errors are shown at Google and never
+        # come back here. Only in memory.
+        self._tried: dict[Service, _Keys] = {}
         self._refreshes: dict[str, asyncio.Task[str]] = {}
         self.completed: Counter[Service] = Counter()  # sign-ins that were saved since the start
 
@@ -139,16 +167,21 @@ class SignIns:
 
     # ---- beginning -------------------------------------------------------------------------
 
-    def begin(self, service: Service, client_id: str, client_secret: str | None) -> str:
-        """Remember a sign-in in memory and return the address the user should open."""
-        client_id = client_id.strip()
-        secret = (client_secret or "").strip() or None
-        if not client_id:
-            raise InvalidSignInInput("Enter the client ID.")
-        if service == "youtube" and secret is None:
-            raise InvalidSignInInput("Enter the client secret.")
-        if service == "spotify":
-            secret = None  # Spotify signs in with PKCE alone; never keep a secret it does not use
+    def begin(
+        self, service: Service, client_id: str | None = None, client_secret: str | None = None
+    ) -> str:
+        """Remember a sign-in in memory and return the address the user should open.
+
+        Without a client ID it uses the keys it knows: those of the last attempt, which can belong
+        to a newer app than the saved connection, or else those of the connection.
+        """
+        if client_id is None:
+            keys = self._known_keys(service)
+            if keys is None:
+                raise InvalidSignInInput(_NO_KEYS[service])
+        else:
+            keys = _typed_keys(service, client_id, client_secret)
+            self._tried[service] = keys
 
         now = self._clock()
         self._forget_old(now)
@@ -161,10 +194,10 @@ class SignIns:
             .decode()
         )
         state = secrets.token_urlsafe(32)
-        self._waiting[state] = _Waiting(state, service, verifier, client_id, secret, now)
+        self._waiting[state] = _Waiting(state, service, verifier, keys, now)
 
         query = {
-            "client_id": client_id,
+            "client_id": keys.client_id,
             "redirect_uri": self._redirect_uri(service),
             "response_type": "code",
             "scope": SPOTIFY_SCOPE if service == "spotify" else GOOGLE_SCOPE,
@@ -175,6 +208,22 @@ class SignIns:
         if service == "youtube":
             query.update(access_type="offline", prompt="consent")
         return f"{self._authorize_url(service)}?{urlencode(query)}"
+
+    def _known_keys(self, service: Service) -> _Keys | None:
+        tried = self._tried.get(service)  # one look: requests run in threads
+        if tried is not None:
+            return tried
+        with self._sessions() as session:
+            row = session.get(Connection, service)
+            if row is None:
+                return None
+            if service == "spotify":
+                return _Keys(row.client_id, None)
+            try:
+                secret = self._vault.open(row.sealed).get("client_secret")
+            except VaultError:
+                return None
+            return _Keys(row.client_id, secret) if secret else None
 
     def _forget_old(self, now: datetime) -> None:
         for state in [s for s, w in self._waiting.items() if now - w.created_at > _STATE_LIFETIME]:
@@ -194,8 +243,9 @@ class SignIns:
         return found
 
     def forget_started(self) -> None:
-        """Forget every sign-in that has not come back yet, with the client secret it holds."""
+        """Forget every sign-in that has not come back yet, and all keys that were typed."""
         self._waiting.clear()
+        self._tried.clear()
 
     # ---- finishing -------------------------------------------------------------------------
 
@@ -226,24 +276,25 @@ class SignIns:
         account_id, account_name = await self._identify(service, tokens["access_token"])
         sealed = self._vault.seal(
             {
-                "client_secret": waiting.client_secret,
+                "client_secret": waiting.keys.client_secret,
                 "access_token": tokens["access_token"],
                 "refresh_token": tokens["refresh_token"],
                 "expires_at": self._expiry(tokens),
             }
         )
-        self._save(service, waiting.client_id, sealed, account_id, account_name)
+        self._save(service, waiting.keys.client_id, sealed, account_id, account_name)
+        self._tried.pop(service, None)
 
     async def _exchange(self, service: Service, waiting: _Waiting, code: str) -> dict[str, Any]:
         data = {
             "grant_type": "authorization_code",
             "code": code,
             "redirect_uri": self._redirect_uri(service),
-            "client_id": waiting.client_id,
+            "client_id": waiting.keys.client_id,
             "code_verifier": waiting.verifier,
         }
-        if waiting.client_secret is not None:
-            data["client_secret"] = waiting.client_secret
+        if waiting.keys.client_secret is not None:
+            data["client_secret"] = waiting.keys.client_secret
         try:
             response = await self._http.post(self._token_url(service), data=data)
         except httpx.HTTPError:
@@ -332,13 +383,21 @@ class SignIns:
     # ---- using the tokens ------------------------------------------------------------------
 
     def connections(self) -> list[dict[str, Any]]:
-        """Service, account name and status of each connection. Never a credential."""
+        """Both services, connected before or not. `has_keys`: signing in needs no typing.
+
+        Never a key or another credential.
+        """
         with self._sessions() as session:
-            rows = session.scalars(select(Connection).order_by(Connection.service)).all()
-            return [
-                {"service": r.service, "account_name": r.account_name, "status": r.status}
-                for r in rows
-            ]
+            rows = {row.service: row for row in session.scalars(select(Connection))}
+        return [
+            {
+                "service": service,
+                "account_name": rows[service].account_name if service in rows else None,
+                "status": rows[service].status if service in rows else None,
+                "has_keys": self._known_keys(service) is not None,
+            }
+            for service in SERVICES
+        ]
 
     def _load(self, service: Service) -> _Stored | None:
         with self._sessions() as session:

@@ -1,56 +1,64 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router";
-import type { Connection, Library, Service } from "../api/client";
+import { useRef } from "react";
+import { Link, Navigate } from "react-router";
+import type { Connection, Library } from "../api/client";
 import { queries } from "../api/queries";
 import { list } from "../copy/words";
 import { Notice } from "../ui/Notice";
 import { Page } from "../ui/Page";
+import type { TypedKeys } from "./setup/ConnectForm";
 import { NextStep } from "./setup/NextStep";
 import { Part } from "./setup/Part";
 import { SignInProblem } from "./setup/SignInProblem";
 import { SERVICE_NAMES } from "./setup/names";
 import "./setup/setup.css";
 
-const SERVICES: Service[] = ["spotify", "youtube"];
-
 export function Setup() {
   const connections = useQuery(queries.connections);
   const move = useQuery(queries.move);
-  const isChoosing = move.data?.state === "choosing";
-  const areConnected =
-    connections.data !== undefined && missing(connections.data).length === 0;
-  const library = useQuery({ ...queries.library, enabled: areConnected && isChoosing });
+  const spotifyForm = useRef<TypedKeys>(null);
+  const googleForm = useRef<TypedKeys>(null);
 
-  const error = connections.error ?? move.error ?? library.error;
+  const isChoosing = move.data?.state === "choosing";
+  const areConnected = connections.data?.every((one) => one.status === "connected") ?? false;
+  const isLibraryNeeded = areConnected && isChoosing;
+  const library = useQuery({ ...queries.library, enabled: isLibraryNeeded });
+  const error = connections.error ?? move.error ?? (isLibraryNeeded ? library.error : null);
+
+  if (move.data?.cleaned_up) return <Navigate to="/finished" replace />;
+  if (connections.data === undefined || move.data === undefined) {
+    if (!error) return null; // no heading yet that could turn out to be wrong
+    return (
+      <Page title="Set up can’t be shown">
+        <Notice>{error.message}</Notice>
+      </Page>
+    );
+  }
   return (
-    <Page {...heading(connections.data ?? [], isChoosing, library.data)}>
+    <Page {...heading(connections.data, isChoosing, library.data)}>
       <SignInProblem />
-      {connections.data &&
-        SERVICES.map((service) => (
-          <Part key={service} service={service} connection={find(connections.data, service)} />
-        ))}
+      {connections.data.map((one) => (
+        <Part
+          key={one.service}
+          connection={one}
+          form={one.service === "spotify" ? spotifyForm : googleForm}
+          otherForm={one.service === "spotify" ? googleForm : spotifyForm}
+        />
+      ))}
       {error && <Notice>{error.message}</Notice>}
-      {areConnected && !error && move.data && (
+      {areConnected && !isChoosing && (
         <div className="next">
-          {!isChoosing && (
-            <Link className="button main" to="/">
-              Back to the move
-            </Link>
-          )}
-          {isChoosing && library.data && <NextStep library={library.data} />}
-          {isChoosing && !library.data && <p>Reading your YouTube playlists.</p>}
+          <Link className="button main" to="/">
+            Back to the move
+          </Link>
         </div>
+      )}
+      {isLibraryNeeded && !error && library.data && <NextStep library={library.data} />}
+      {isLibraryNeeded && !error && !library.data && (
+        <p className="next">Reading your YouTube playlists.</p>
       )}
     </Page>
   );
-}
-
-function find(connections: Connection[], service: Service): Connection | undefined {
-  return connections.find((one) => one.service === service);
-}
-
-function missing(connections: Connection[]): Service[] {
-  return SERVICES.filter((service) => find(connections, service)?.status !== "connected");
 }
 
 /** What is going on, and what comes next. */
@@ -59,7 +67,7 @@ function heading(
   isChoosing: boolean,
   library?: Library,
 ): { title: string; lead?: string } {
-  const [first, second] = missing(connections);
+  const [first, second] = connections.filter((one) => one.status !== "connected");
   if (first === undefined) {
     if (!isChoosing) return { title: "Both accounts are connected" };
     if (library?.reading) {
@@ -75,18 +83,19 @@ function heading(
         : "Next, Segue reads your Spotify library and saves it on this computer. Nothing is added to YouTube yet.",
     };
   }
-  const ended = SERVICES.filter((one) => find(connections, one)?.status === "expired");
+  const ended = connections.filter((one) => one.status === "expired");
   if (ended.length > 0) {
-    return { title: `Access to ${list(ended.map((one) => SERVICE_NAMES[one]))} has ended` };
+    return { title: `Access to ${list(ended.map((one) => SERVICE_NAMES[one.service]))} has ended` };
   }
   if (second === undefined) {
+    const name = SERVICE_NAMES[first.service];
     return {
-      title: `Now connect ${SERVICE_NAMES[first]}`,
-      lead: `One more app to register, this time with ${SERVICE_NAMES[first]}.`,
+      title: `Now connect ${name}`,
+      lead: first.has_keys ? undefined : `One more app to register, this time with ${name}.`,
     };
   }
   return {
     title: "Connect Spotify and Google",
-    lead: "Spotify and Google only let registered apps in, so you register your copy of Segue with each of them. It’s free, needs no coding, and you do it once.",
+    lead: "Spotify and Google only let registered apps in, so you register your copy of Segue with each of them. Registering is free, needs no coding, and you do it once.",
   };
 }

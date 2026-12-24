@@ -17,7 +17,7 @@ body {
   flex-direction: column;
   min-height: 100vh;
   max-width: 1360px;
-  padding: 28px clamp(16px, 4vw, 56px) 32px;
+  padding: 28px clamp(16px, 4vw, 56px) 64px;
 }
 
 header {
@@ -81,8 +81,9 @@ h1 {
   text-wrap: balance;
 }
 
-h1:focus {
-  outline: none; /* it gets the focus on a new page, but there is nothing to do with it */
+/* It gets the focus from the page, not from the Tab key, and there is nothing to do with it. */
+[tabindex="-1"]:focus {
+  outline: none;
 }
 
 h2 {

@@ -456,6 +456,20 @@ async def test_a_sign_in_cannot_come_back_while_google_is_asked(
     assert await clean_up(rig.sessions, rig.sign_ins, rig.clock) is True
 
 
+async def test_no_keys_are_left_after_a_clean_up(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Neither those of an attempt before it, nor of one that begins while Google is asked."""
+    await approved(rig)
+    revoke = rig.sign_ins.revoke
+
+    async def meanwhile(service: Any) -> bool:
+        await approved(rig)
+        return await revoke(service)
+
+    monkeypatch.setattr(rig.sign_ins, "revoke", meanwhile)
+    await clean_up(rig.sessions, rig.sign_ins, rig.clock)
+    assert [one["has_keys"] for one in rig.sign_ins.connections()] == [False, False]
+
+
 async def test_a_file_in_use_is_reported_and_finished_at_the_next_start(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
