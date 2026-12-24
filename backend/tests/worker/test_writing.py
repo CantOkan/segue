@@ -342,6 +342,64 @@ async def test_a_new_playlist_that_is_never_found_fails_the_entry_as_busy(
     assert rig.on_youtube("Mix") == ["Two"]  # the list itself goes on
 
 
+async def test_a_new_playlist_may_not_be_listed_yet_either(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig.library(playlists={"Mix": ["One", "Two"]})
+    not_found_yet(rig, monkeypatch, "add_to_playlist", 2)
+
+    async def nothing(_: Callable[[], Awaitable[Any]]) -> list[Any]:
+        return []
+
+    around(rig, monkeypatch, "playlists", 1, nothing)
+    assert await rig.runner.run_once() == "done"
+    assert rig.on_youtube("Mix") == ["One", "Two"]
+
+
+@pytest.mark.parametrize("method", ["playlist_video_ids", "add_to_playlist", "count_in_playlist"])
+async def test_an_existing_playlist_may_not_be_found_for_a_moment(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    rig.library(playlists={"Mix": ["One", "Two"]})
+    rig.append_to("Mix", "Zero")
+    if method == "count_in_playlist":
+        rig.fake.lose_next_answer()  # so that the worker looks whether One is there
+    not_found_yet(rig, monkeypatch, method, 1)
+    assert await rig.runner.run_once() == "done"
+    assert rig.on_youtube("Mix") == ["Zero", "One", "Two"]
+    assert [rig.status(t) for t in ("One", "Two")] == ["moved"] * 2
+    assert rig.reads_of(PLAYLISTS) == 1  # asked only after such an answer
+
+
+async def test_a_playlist_that_is_listed_but_never_found_does_not_fail_its_list(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig.library(playlists={"Mix": ["One", "Two"]})
+    rig.append_to("Mix")
+    not_found_yet(rig, monkeypatch, "add_to_playlist", 1)
+    not_found_yet(rig, monkeypatch, "count_in_playlist", 6)
+    assert await rig.runner.run_once() == "done"
+    assert rig.sleeps[:5] == ALL_BUSY
+    assert [rig.write(t, "entry").error_kind for t in ("One", "Two")] == ["busy", None]
+
+
+async def test_a_playlist_is_not_given_up_while_nobody_can_say_whether_it_is_there(
+    rig: Rig,
+) -> None:
+    rig.library(playlists={"Mix": ["One"]})
+    rig.append_to("Mix")
+    rig.fake.fail_next_call("playlistItems.insert", 404, "playlistNotFound")
+    rig.fake.fail_next_call("playlists.list", 403, "quotaExceeded")
+    assert await rig.runner.run_once() == "allowance"
+    assert (rig.write("One", "entry").state, rig.write("One", "entry").error_kind) == (
+        "waiting",
+        None,
+    )
+    rig.next_day()
+    assert await rig.runner.run_once() == "done"
+    assert rig.on_youtube("Mix") == ["One"]
+
+
 async def test_a_new_playlist_found_by_its_reference_is_not_read_either(rig: Rig) -> None:
     rig.library(playlists={"Mix": ["One"]})
     rig.fake.lose_next_answer()  # of the creation

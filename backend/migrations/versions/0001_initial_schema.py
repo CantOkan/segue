@@ -67,6 +67,7 @@ def upgrade() -> None:
         sa.Column("started_at", sa.DateTime(), nullable=True),
         sa.Column("finished_at", sa.DateTime(), nullable=True),
         sa.Column("report", sa.JSON(), nullable=True),
+        sa.Column("cleaned_up_at", sa.DateTime(), nullable=True),
         sa.CheckConstraint(
             "state IN ('choosing', 'testing', 'test_check', 'ready', 'running', 'paused', 'checking', 'finished')",
             name=op.f("ck_migrations_state_allowed"),

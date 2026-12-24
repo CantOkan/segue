@@ -406,6 +406,17 @@ async def test_a_playlist_found_by_recovery_is_known_to_be_new(rig: Rig) -> None
     all_there_once(rig)
 
 
+@pytest.mark.parametrize("when", ["before", "after"])
+async def test_a_crash_at_the_first_entry_does_not_give_up_a_new_playlist(
+    rig: Rig, when: Literal["before", "after"]
+) -> None:
+    await crash_at(rig, 3, when, "entry")
+    rig.fake.fail_next_call("playlistItems.list", 404, "playlistNotFound", times=2)
+    rig.fake.fail_next_call("playlistItems.insert", 404, "playlistNotFound")
+    assert await rig.runner.run_once() == "done"
+    all_there_once(rig)
+
+
 async def test_recover_names_the_lists_it_found_a_playlist_for(rig: Rig) -> None:
     await crash_at(rig, 1, "after", "playlist")
     (list_id,) = await recover(context(rig))
@@ -413,7 +424,10 @@ async def test_recover_names_the_lists_it_found_a_playlist_for(rig: Rig) -> None
         assert session.get_one(SourceList, list_id).name == "Mix"
 
 
-async def test_a_crash_is_settled_before_positions_are_counted(rig: Rig) -> None:
+@pytest.mark.parametrize("is_found_at_once", [True, False])
+async def test_a_crash_is_settled_before_positions_are_counted(
+    rig: Rig, is_found_at_once: bool
+) -> None:
     # Two comes first and is added after One, which landed just before the crash.
     rig.library(["Two", "One"], {"Mix": ["One", "Two"]}, videos=False)
     rig.topic_video("One")
@@ -421,6 +435,8 @@ async def test_a_crash_is_settled_before_positions_are_counted(rig: Rig) -> None
     await crash(rig)
     rig.topic_video("Two")
     rig.approve("Two")
+    if not is_found_at_once:
+        rig.fake.fail_next_call("playlistItems.list", 404, "playlistNotFound")
     assert await rig.runner.run_once() == "done"
     assert rig.on_youtube("Mix") == ["One", "Two"]
 

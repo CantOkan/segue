@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime
+from functools import partial
 from itertools import batched
 
 from sqlalchemy import delete, insert, select
@@ -15,7 +16,7 @@ from segue.matching.choose import MAX_CANDIDATES, Decision, accept_from_other_se
 from segue.matching.clean import artist_search_query, search_query
 from segue.matching.score import Scored, Song, Video
 from segue.models import Candidate, Match, Track
-from segue.worker.context import RETRY_DELAYS, Context
+from segue.worker.context import Context
 from segue.worker.status import song_statuses
 
 SEARCH_GAP = 1.0  # seconds; YouTube refused some searches in quick succession
@@ -105,7 +106,7 @@ class Searcher:
             song, number = step
             query = artist_search_query(song) if number == 1 else search_query(song)
             try:
-                videos = await self._search(query)
+                videos = await self._context.retry_while_busy(partial(self._search, query))
             except ServiceError as error:
                 self._save_failure(track_id, error.kind)
                 return error.kind
@@ -125,16 +126,6 @@ class Searcher:
     # ---- asking
 
     async def _search(self, query: str) -> list[Video]:
-        for delay in RETRY_DELAYS:
-            try:
-                return await self._search_once(query)
-            except ServiceError as error:
-                if error.kind != "busy":
-                    raise
-            await self._context.sleep(delay)
-        return await self._search_once(query)
-
-    async def _search_once(self, query: str) -> list[Video]:
         context = self._context
         if self._answered_at is not None:
             passed = context.clock().timestamp() - self._answered_at

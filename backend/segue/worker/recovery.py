@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from segue.errors import ServiceError
 from segue.models import Match, SourceList, Write
 from segue.targets.base import Target
-from segue.worker.context import RETRY_DELAYS, Context
+from segue.worker.context import Context
 
 # An entry that put a copy of its video into the playlist, or found one that was there.
 # A repeat that YouTube refused (already_there with an error_kind) added no copy.
@@ -117,6 +117,8 @@ async def _settle(context: Context, write_id: int) -> int | None:
     with context.sessions() as session:
         write = session.get_one(Write, write_id)
         match = session.get(Match, write.track_id) if write.track_id is not None else None
+        source = session.get(SourceList, write.list_id) if write.list_id is not None else None
+        playlist_id = source.target_id if source is not None else None
         video_id = write.video_id
         list_id = write.list_id
         is_entry = write.kind == "entry"
@@ -126,7 +128,12 @@ async def _settle(context: Context, write_id: int) -> int | None:
         _back_to_waiting(context.sessions, write_id, forget_video=True)
         return None
     try:
-        landed = await _look(context, write_id)
+        landed = await context.retry_while_busy(
+            lambda: context.call(
+                lambda: find_landed(context.sessions, context.target, write_id),
+                playlist_id=playlist_id,
+            )
+        )
     except ServiceError as error:
         if error.kind == "busy":
             raise
@@ -155,21 +162,6 @@ async def _settle(context: Context, write_id: int) -> int | None:
             update(SourceList).where(SourceList.id == list_id).values(target_id=landed.playlist_id)
         )
     return list_id
-
-
-async def _look(context: Context, write_id: int) -> Landed | None:
-    """`find_landed`, with the worker's waits when the target is busy."""
-    delays = iter(RETRY_DELAYS)
-    while True:
-        try:
-            return await context.call(
-                lambda: find_landed(context.sessions, context.target, write_id)
-            )
-        except ServiceError as error:
-            delay = next(delays, None)
-            if error.kind != "busy" or delay is None:
-                raise
-        await context.sleep(delay)
 
 
 def _back_to_waiting(

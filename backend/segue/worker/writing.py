@@ -156,7 +156,7 @@ class Writer:
         return None
 
     def _meaning(self, job: _Job, error: ServiceError) -> ErrorKind:
-        """YouTube can answer "not found" for a moment after it created a playlist."""
+        """A playlist that was created just now may not be found or listed for a moment."""
         is_too_early = job.kind == "entry" and job.list_id in self._untouched
         return "busy" if error.kind == "playlist_gone" and is_too_early else error.kind
 
@@ -164,7 +164,8 @@ class Writer:
         """Whether an earlier try reached the target after all; if so, the write is done."""
         context = self._context
         landed = await context.call(
-            lambda: find_landed(context.sessions, context.target, job.write_id)
+            lambda: find_landed(context.sessions, context.target, job.write_id),
+            playlist_id=job.playlist_id,
         )
         if landed is None:
             return False
@@ -226,7 +227,9 @@ class Writer:
 
     async def _send[T](self, job: _Job, request: Callable[[], Awaitable[T]]) -> T:
         try:
-            return await self._context.call(request, before=lambda: self._mark_sending(job))
+            return await self._context.call(
+                request, playlist_id=job.playlist_id, before=lambda: self._mark_sending(job)
+            )
         except (ServiceError, PassEnded):
             with self._context.sessions.begin() as session:
                 _put_back(session, job)
@@ -238,7 +241,7 @@ class Writer:
         if list_id not in self._contents:
             target = self._context.target
             self._contents[list_id] = await self._context.call(
-                lambda: target.playlist_video_ids(playlist_id)
+                lambda: target.playlist_video_ids(playlist_id), playlist_id=playlist_id
             )
         return self._contents[list_id]
 

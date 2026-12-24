@@ -44,7 +44,7 @@ def liked(songs: list[SourceSong]) -> ReadList:
 
 
 def library(*lists: ReadList, by_hand: tuple[ByHand, ...] = ()) -> Library:
-    return Library(tuple(lists), by_hand)
+    return Library(tuple(lists), by_hand, complete=True)
 
 
 def count(sessions: sessionmaker[Session], model: type) -> int:

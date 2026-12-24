@@ -6,49 +6,80 @@ After the check the user cancels Spotify, so a song that is not on YouTube must 
 import asyncio
 import logging
 from collections import Counter
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 from functools import partial
 from itertools import batched, groupby
 
-from sqlalchemy import ColumnElement, and_, delete, distinct, func, select, update
+from sqlalchemy import (
+    ColumnElement,
+    and_,
+    delete,
+    distinct,
+    func,
+    insert,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
 from segue.clock import Clock
+from segue.db import erase_deleted
 from segue.errors import ErrorKind, ServiceError
 from segue.library import save_library
 from segue.matching.score import Video
 from segue.models import (
     AllowanceDay,
+    ByHandItem,
     Candidate,
     Connection,
     Entry,
     Match,
     Migration,
     SourceList,
+    Track,
     Write,
+    WriteKind,
     WriteState,
 )
 from segue.planner.order import song_order
 from segue.planner.writes import sync_writes
 from segue.signin import SignIns
 from segue.sources.base import ByHand, Library, Source
-from segue.worker.context import ACTIVE_STATES, RETRY_DELAYS, Context, PassEnded
-from segue.worker.status import UNFINISHED, song_statuses
+from segue.worker.context import ACTIVE_STATES, Context, PassEnded
+from segue.worker.status import UNFINISHED, SongStatus, failure_text, song_statuses
 
 log = logging.getLogger(__name__)
 
 MAX_AGE = timedelta(days=29)  # YouTube's data has to be refreshed or deleted after 30 days
 ADDED_LATER = "Added on Spotify after you chose what to move"
-_LIKES_AT_ONCE = 50  # so that a pause, or a busy answer, costs no more than that
+_VIDEOS_AT_ONCE = 50  # so that a pause, or a busy answer, costs no more than that
 _CHUNK = 500
 
 _FINISHED: tuple[WriteState, ...] = ("done", "already_there")
-_FOUND_MISSING: tuple[ErrorKind, ...] = ("not_found_at_check", "playlist_gone")
+_FOUND_MISSING: tuple[ErrorKind, ...] = ("not_found_at_check", "playlist_gone", "video_removed")
 # The lists that `song_order` goes by.
 _CHOSEN: ColumnElement[bool] = and_(SourceList.selected, SourceList.movable == "yes")
+# What a check compares: whatever should be on YouTube, and what an earlier check did not find
+# there, because that can have been a false alarm.
+_COMPARED: ColumnElement[bool] = or_(
+    Write.state.in_(_FINISHED),
+    and_(Write.state == "failed", Write.error_kind == "not_found_at_check"),
+)
+# A repeat in a playlist that YouTube refused, so that it added no copy.
+_WAS_REFUSED: ColumnElement[bool] = and_(
+    Write.state == "already_there", Write.error_kind.is_not(None)
+)
+
+# Why a song was not moved, for those that never failed.
+_NOT_MOVED: dict[SongStatus, str] = {
+    "skipped": "You skipped this song.",
+    "review": "Segue was not sure which video is right, and you chose none.",
+    "waiting": "You ended the move before Segue was done with this song.",
+}
 
 
 @dataclass(frozen=True)
@@ -56,13 +87,27 @@ class Report:
     songs_moved: int
     songs_total: int
     new_from_spotify: int  # over all rounds of the check
-    spotify_checked: bool
+    spotify_checked: bool  # everything that can be moved was read once more
+    youtube_checked: bool  # everything that was moved was looked for
     missing: int  # songs that were on YouTube once and are not there any more
     repeats_refused: int  # playlist entries, not songs
+    # Whether Google confirmed at the clean-up that Segue has no access any more. None before it.
+    access_revoked: bool | None = None
 
 
 class MoveUnderWay(Exception):
     """Nothing can be removed while the worker may be moving songs: pause the move first."""
+
+
+class RestartNeeded(Exception):
+    """The clean-up is done, but the database file was in use and still holds deleted data.
+
+    Nothing has to be called again: the next start of the app finishes it.
+    """
+
+    def __init__(self, access_revoked: bool) -> None:
+        super().__init__("Restart Segue to finish removing the data.")
+        self.access_revoked = access_revoked  # what `clean_up` would have returned
 
 
 # ---- the final check -----------------------------------------------------------------------------
@@ -73,22 +118,21 @@ async def final_check(context: Context, source: Source | None) -> Report | None:
 
     None: there is something to move again, so the move has to go on and be checked once more.
     What is not on YouTube any more becomes a failed write, which the user can retry. Whatever
-    stops the check comes out as `PassEnded`, or as the `ServiceError` of a target that stays
-    busy; the next check then starts from the beginning and loses nothing.
+    stops the check comes out as `PassEnded`, or as a `ServiceError` if the target stays busy or
+    one of its answers cannot be used; the next check starts from the beginning and loses nothing.
     """
     context.check_active()
     with context.sessions.begin() as session:
         if sync_writes(session):  # a song without planned writes would count as moved
             return None
-    has_more = await _take_new_songs(context, source)
+    has_more, was_checked = await _take_new_songs(context, source)
     if has_more:
         return None
-    await _check_likes(context)
-    await _check_playlists(context)
+    await _check_youtube(context)
     with context.sessions() as session:
         if is_waiting(session):
             return None  # the user gave the worker something to do meanwhile
-        return _report(session, spotify_checked=has_more is not None)
+        return _report(session, spotify_checked=was_checked, youtube_checked=True)
 
 
 def is_waiting(session: Session) -> bool:
@@ -99,7 +143,9 @@ def is_waiting(session: Session) -> bool:
     return "waiting" in song_statuses(session, song_order(session)).values()
 
 
-def _report(session: Session, *, spotify_checked: bool, new_songs: int = 0) -> Report:
+def _report(
+    session: Session, *, spotify_checked: bool, youtube_checked: bool, new_songs: int = 0
+) -> Report:
     """What the database says now. `new_songs` come on top of those of earlier rounds."""
     order = song_order(session)
     statuses = song_statuses(session, order)
@@ -108,43 +154,44 @@ def _report(session: Session, *, spotify_checked: bool, new_songs: int = 0) -> R
         Write.state == "failed",
         Write.error_kind.in_(_FOUND_MISSING),
         Write.done_on.is_not(None),  # finished once; the others never were on YouTube
+        Write.track_id.not_in(select(Match.track_id).where(Match.state == "skipped")),
     )
-    refused = in_plan.with_only_columns(func.count()).where(
-        Write.state == "already_there", Write.error_kind.is_not(None)
-    )
+    refused = in_plan.with_only_columns(func.count()).where(_WAS_REFUSED)
     earlier = session.scalars(select(Migration.report)).one() or {}
     return Report(
         songs_moved=sum(1 for status in statuses.values() if status == "moved"),
         songs_total=len(order),
         new_from_spotify=earlier.get("new_from_spotify", 0) + new_songs,
         spotify_checked=spotify_checked,
+        youtube_checked=youtube_checked,
         missing=session.scalars(missing).one(),
         repeats_refused=session.scalars(refused).one(),
+        access_revoked=earlier.get("access_revoked"),
     )
 
 
 # ---- Spotify
 
 
-async def _take_new_songs(context: Context, source: Source | None) -> bool | None:
-    """Whether Spotify has something new, which is in the plan then. None: nobody could tell.
+async def _take_new_songs(context: Context, source: Source | None) -> tuple[bool, bool]:
+    """Whether Spotify has something new, which is in the plan then, and whether all was read.
 
     Nothing that Spotify does or sends may keep the move from finishing: the user may have
     cancelled it already.
     """
     if source is None:
-        return None
+        return False, False
     try:
         library = await source.read(lambda _message: context.check_active())
         context.check_active()
-        return await asyncio.to_thread(_add_new, context.sessions, library)
+        return await asyncio.to_thread(_add_new, context.sessions, library), library.complete
     except (PassEnded, OperationalError):
         raise  # a pause, or a locked database: not Spotify's doing
     except Exception as error:
         # Only the kind or type: the message can hold titles.
         cause = error.kind if isinstance(error, ServiceError) else type(error).__name__
         log.warning("Spotify could not be checked: %s", cause)
-        return None
+        return False, False
 
 
 def _add_new(sessions: sessionmaker[Session], library: Library) -> bool:
@@ -171,6 +218,11 @@ def _add_new(sessions: sessionmaker[Session], library: Library) -> bool:
                 .where(SourceList.spotify_id.in_(list(left_out)))
                 .values(selected=False)
             )
+            # The user may have ticked off the same problem of an earlier read.
+            problems = [one.key for one in library.by_hand if one.is_problem]
+            session.execute(
+                update(ByHandItem).where(ByHandItem.key.in_(problems)).values(done=False)
+            )
             planned = set(session.scalars(select(Write.key)))
             sync_writes(session)
             new = [
@@ -180,7 +232,12 @@ def _add_new(sessions: sessionmaker[Session], library: Library) -> bool:
             ]
             if new:
                 songs = len({track_id for track_id in new if track_id is not None})
-                report = _report(session, spotify_checked=True, new_songs=songs)
+                report = _report(
+                    session,
+                    spotify_checked=library.complete,
+                    youtube_checked=False,
+                    new_songs=songs,
+                )
                 session.execute(
                     update(Migration).where(Migration.id == 1).values(report=asdict(report))
                 )
@@ -212,93 +269,164 @@ def _playlists_to_leave_out(session: Session, library: Library) -> dict[str, str
 # ---- YouTube
 
 
-async def _check_likes(context: Context) -> None:
+@dataclass(frozen=True)
+class _Sent:
+    """A like or an entry that should be on YouTube."""
+
+    write_id: int
+    video_id: str
+    list_id: int | None
+    playlist_id: str | None
+    was_refused: bool
+
+
+async def _check_youtube(context: Context) -> None:
+    """Look for everything that was moved, and mark what is not there any more as failed.
+
+    An answer that cannot be used must not hide what the others tell, so its error only comes
+    out at the end. A busy target and whatever ends the pass stop the check at once.
+    """
+    likes, entries = _what_was_sent(context)
+    checks = [
+        # First, because YouTube goes on listing a video that was removed.
+        *(partial(_check_videos, context, some) for some in _by_video([*likes, *entries])),
+        *(partial(_check_likes, context, some) for some in _by_video(likes)),
+        *(
+            partial(_check_playlist, context, list(some))
+            for _, some in groupby(entries, key=lambda entry: entry.list_id)
+        ),
+    ]
+    first_error: ServiceError | None = None
+    for check in checks:
+        try:
+            await check()
+        except ServiceError as error:
+            if error.kind == "busy":
+                raise
+            first_error = first_error or error
+    if first_error is not None:
+        raise first_error
+
+
+def _what_was_sent(context: Context) -> tuple[list[_Sent], list[_Sent]]:
+    """Likes, and entries by list and position."""
+    columns = Write.kind, Write.id, Write.video_id, Write.list_id, SourceList.target_id
     with context.sessions() as session:
-        likes = session.execute(
-            select(Write.id, Write.video_id)
+        rows = session.execute(
+            select(*columns, _WAS_REFUSED)
             .join(SourceList, SourceList.id == Write.list_id)
-            .where(_CHOSEN, Write.kind == "like", Write.state.in_(_FINISHED))
+            .outerjoin(Entry, Entry.id == Write.entry_id)
+            .where(_CHOSEN, Write.kind.in_(("like", "entry")), _COMPARED)
+            .order_by(Write.list_id, Entry.position)
         ).all()
-    videos = sorted({like.video_id for like in likes if like.video_id is not None})
-    liked: set[str] = set()
-    for some in batched(videos, _LIKES_AT_ONCE):
-        liked |= await _ask(context, partial(context.target.liked_among, some))
-    _fail(context, [like.id for like in likes if like.video_id not in liked], "not_found_at_check")
+    found: dict[WriteKind, list[_Sent]] = {"like": [], "entry": []}
+    for kind, write_id, video_id, list_id, playlist_id, was_refused in rows:
+        if video_id is None:
+            raise RuntimeError("a finished write has no video")
+        found[kind].append(_Sent(write_id, video_id, list_id, playlist_id, was_refused))
+    return found["like"], found["entry"]
 
 
-async def _check_playlists(context: Context) -> None:
+def _by_video(writes: Sequence[_Sent]) -> Iterator[dict[str, list[int]]]:
+    """The IDs of these writes by the video they used, for a few videos at a time."""
+    found: dict[str, list[int]] = {}
+    for write in writes:
+        found.setdefault(write.video_id, []).append(write.write_id)
+    for some in batched(sorted(found.items()), _VIDEOS_AT_ONCE):
+        yield dict(some)
+
+
+async def _check_videos(context: Context, writes: dict[str, list[int]]) -> None:
+    usable = await _ask(context, lambda: context.target.videos(list(writes)))
+    there = {video.id for video in usable}
+    gone = [write_id for video, ids in writes.items() if video not in there for write_id in ids]
+    _save_check(context, missing=gone, kind="video_removed")
+
+
+async def _check_likes(context: Context, writes: dict[str, list[int]]) -> None:
+    liked = await _ask(context, lambda: context.target.liked_among(list(writes)))
+    _save_check(
+        context,
+        there=[write_id for video, ids in writes.items() if video in liked for write_id in ids],
+        missing=[
+            write_id for video, ids in writes.items() if video not in liked for write_id in ids
+        ],
+    )
+
+
+async def _check_playlist(context: Context, entries: Sequence[_Sent]) -> None:
     """Every entry needs its own copy of its video in the playlist.
 
     Except a repeat that YouTube refused: it added none, so any copy at all is enough for it.
     """
-    with context.sessions() as session:
-        entries = session.execute(
-            select(
-                Write.list_id,
-                SourceList.target_id,
-                Write.id,
-                Write.video_id,
-                Write.error_kind.is_not(None).label("was_refused"),
-            )
-            .join(SourceList, SourceList.id == Write.list_id)
-            .join(Entry, Entry.id == Write.entry_id)
-            .where(_CHOSEN, Write.kind == "entry", Write.state.in_(_FINISHED))
-            .order_by(Write.list_id, Entry.position)
-        ).all()
-    for (_, playlist_id), group in groupby(entries, key=lambda row: (row.list_id, row.target_id)):
-        in_list = list(group)
-        contents = await _contents(context, playlist_id)
-        if contents is None:
-            _fail(context, [entry.id for entry in in_list], "playlist_gone")
-            continue
-        there = Counter(contents)
-        left = Counter(contents)
-        missing: list[int] = []
-        for entry in in_list:  # the last ones find no copy left
-            if (there if entry.was_refused else left)[entry.video_id] <= 0:
-                missing.append(entry.id)
-            elif not entry.was_refused:
-                left[entry.video_id] -= 1
-        _fail(context, missing, "not_found_at_check")
-
-
-async def _contents(context: Context, playlist_id: str | None) -> list[str] | None:
-    """The videos in a playlist, or None if it does not exist any more."""
-    if playlist_id is None:
-        return None
     try:
-        return await _ask(context, partial(context.target.playlist_video_ids, playlist_id))
+        contents = await _contents(context, entries[0].playlist_id)
     except ServiceError as error:
         if error.kind != "playlist_gone":
             raise
-        return None
+        everything = [entry.write_id for entry in entries]
+        _save_check(context, missing=everything, kind="playlist_gone")
+        return
+    copies = Counter(contents)
+    left = Counter(contents)
+    there: list[int] = []
+    missing: list[int] = []
+    for entry in entries:  # by position, so that the last ones find no copy left
+        if (copies if entry.was_refused else left)[entry.video_id] <= 0:
+            missing.append(entry.write_id)
+            continue
+        there.append(entry.write_id)
+        if not entry.was_refused:
+            left[entry.video_id] -= 1
+    _save_check(context, there=there, missing=missing)
 
 
-async def _ask[T](context: Context, request: Callable[[], Awaitable[T]]) -> T:
-    """Ask the target, with the worker's waits when it is busy."""
-    for delay in RETRY_DELAYS:
-        try:
-            return await context.call(request)
-        except ServiceError as error:
-            if error.kind != "busy":
-                raise
-        await context.sleep(delay)
-    return await context.call(request)
+async def _contents(context: Context, playlist_id: str | None) -> list[str]:
+    if playlist_id is None:
+        raise ServiceError("playlist_gone", "This list has no playlist on YouTube.")
+    request = partial(context.target.playlist_video_ids, playlist_id)
+    return await _ask(context, request, playlist_id)
 
 
-def _fail(context: Context, write_ids: Sequence[int], kind: ErrorKind) -> None:
-    """Mark finished writes as failed. They keep their video and the day they were done on."""
-    songs: set[int] = set()
+async def _ask[T](
+    context: Context, request: Callable[[], Awaitable[T]], playlist_id: str | None = None
+) -> T:
+    return await context.retry_while_busy(lambda: context.call(request, playlist_id=playlist_id))
+
+
+def _save_check(
+    context: Context,
+    *,
+    there: Sequence[int] = (),
+    missing: Sequence[int],
+    kind: ErrorKind = "not_found_at_check",
+) -> None:
+    """Mark the missing ones as failed, and take back false alarms about those that are there.
+
+    Only what is still as it was compared: the user may have changed something meanwhile. Failed
+    writes keep their video and the day they were done on.
+    """
+    songs: set[int | None] = set()
     with context.sessions.begin() as session:
-        for chunk in batched(write_ids, _CHUNK):
-            failed = session.scalars(
-                update(Write)
-                .where(Write.id.in_(chunk), Write.state.in_(_FINISHED))
-                .values(state="failed", error_kind=kind)
-                .returning(Write.track_id)
+        for chunk in batched(missing, _CHUNK):
+            songs.update(
+                session.scalars(
+                    update(Write)
+                    .where(Write.id.in_(chunk), _COMPARED, Write.error_kind.is_distinct_from(kind))
+                    .values(state="failed", error_kind=kind)
+                    .returning(Write.track_id)
+                )
             )
-            songs.update(track_id for track_id in failed if track_id is not None)
-    context.settle(sorted(songs))
+        for chunk in batched(there, _CHUNK):
+            songs.update(
+                session.scalars(
+                    update(Write)
+                    .where(Write.id.in_(chunk), _COMPARED, Write.state == "failed")
+                    .values(state="done", error_kind=None)
+                    .returning(Write.track_id)
+                )
+            )
+    context.settle(sorted(track_id for track_id in songs if track_id is not None))
 
 
 # ---- old data ------------------------------------------------------------------------------------
@@ -385,45 +513,110 @@ async def clean_up(sessions: sessionmaker[Session], signins: SignIns, clock: Clo
     """End the move, sign out and delete everything that came from YouTube.
 
     Returns whether Google confirmed that access was revoked; the local data goes either way.
-    Raises `MoveUnderWay` while the worker may run. After a pause it can still be busy with its
-    last request, so wait for `Runner.idle()` first.
+    After a clean-up it only returns that again. Raises `MoveUnderWay` while the worker may run,
+    and `RestartNeeded` if everything is deleted but the file could not be written anew. After a
+    pause the worker can still be busy with its last request, so wait for `Runner.idle()` first.
     """
-    _end_move(sessions, clock())
-    was_revoked = await signins.revoke("youtube")
-    await asyncio.to_thread(_delete_stored_data, sessions)
-    return was_revoked
-
-
-def _end_move(sessions: sessionmaker[Session], now: datetime) -> None:
-    """Finish the move where it is, with a report if the final check did not write one."""
     with sessions.begin() as session:
-        result = session.execute(  # first, for the lock: the worker cannot start meanwhile
-            update(Migration)
-            .where(Migration.id == 1, Migration.state.not_in(ACTIVE_STATES))
-            .values(pause_reason=None)
-        )
-        if result.rowcount != 1:  # type: ignore[attr-defined]
-            raise MoveUnderWay("The move is under way. Pause it first.")
-        migration = session.get_one(Migration, 1)
-        if migration.state == "finished" and migration.report is not None:
-            return
+        migration = _end_move(session, clock())
+        is_over = migration.cleaned_up_at is not None
+        is_connected = session.get(Connection, "youtube") is not None
+    if is_over:
+        return _was_revoked(sessions)
+    signins.forget_started()
+    if is_connected:
+        _save_answer(sessions, await signins.revoke("youtube"))
+    is_erased = await asyncio.to_thread(_delete_stored_data, sessions, clock())
+    if not is_erased:
+        raise RestartNeeded(_was_revoked(sessions))
+    return _was_revoked(sessions)
+
+
+def _end_move(session: Session, now: datetime) -> Migration:
+    """Finish the move where it is, with a report if the final check did not write one."""
+    result = session.execute(  # first, for the lock: the worker cannot start meanwhile
+        update(Migration)
+        .where(Migration.id == 1, Migration.state.not_in(ACTIVE_STATES))
+        .values(pause_reason=None)
+    )
+    if result.rowcount != 1:  # type: ignore[attr-defined]
+        raise MoveUnderWay("The move is under way. Pause it first.")
+    migration = session.get_one(Migration, 1)
+    if migration.state != "finished" or migration.report is None:
         sync_writes(session)  # without its writes, a song would count as moved
-        migration.report = asdict(_report(session, spotify_checked=False))
+        report = _report(session, spotify_checked=False, youtube_checked=False)
+        migration.report = asdict(report)
         migration.finished_at = now
         migration.state = "finished"
+    return migration
 
 
-def _delete_stored_data(sessions: sessionmaker[Session]) -> None:
+def _save_answer(sessions: sessionmaker[Session], was_revoked: bool) -> None:
+    """Keep what Google said: the sign-in is gone, so nobody can ask a second time."""
     with sessions.begin() as session:
-        for table in (Connection, Candidate, Match, Write, AllowanceDay):
-            session.execute(delete(table))
-        session.execute(update(SourceList).values(target_id=None))
-    # Deleted rows can still be read in the file until it is written anew. VACUUM does that, but
-    # into the write-ahead log. Only the checkpoint after it replaces the old file and empties
-    # the log; the other way round, the old rows would stay.
-    engine = sessions.kw["bind"]
-    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
-        connection.exec_driver_sql("VACUUM")
-        is_busy = connection.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)").one()[0]
-    if is_busy:
-        log.warning("deleted data stays in the database file until the app is closed")
+        migration = session.get_one(Migration, 1)
+        migration.report = {**(migration.report or {}), "access_revoked": was_revoked}
+
+
+def _was_revoked(sessions: sessionmaker[Session]) -> bool:
+    with sessions() as session:
+        report = session.scalars(select(Migration.report)).one() or {}
+    return report.get("access_revoked") is True
+
+
+def _delete_stored_data(sessions: sessionmaker[Session], now: datetime) -> bool:
+    """Returns whether nothing of it can be read in the file any more."""
+    with sessions.begin() as session:
+        # Once more: the user can have gone on with the move while Google was asked.
+        migration = _end_move(session, now)
+        if migration.cleaned_up_at is None:  # otherwise another call was faster
+            _list_what_was_not_moved(session)
+            for table in (Connection, Candidate, Match, Write, AllowanceDay):
+                session.execute(delete(table))
+            session.execute(update(SourceList).values(target_id=None))
+            migration.cleaned_up_at = now
+    return erase_deleted(sessions.kw["bind"])
+
+
+def _list_what_was_not_moved(session: Session) -> None:
+    """Put each song that was not moved on the by-hand list: nothing else will tell after this."""
+    sync_writes(session)
+    statuses = song_statuses(session, song_order(session))
+    failures = _failures(session)
+    items: list[dict[str, str]] = []
+    for track in session.scalars(select(Track).order_by(Track.id)):
+        status = statuses.get(track.id, "moved")  # or only in lists that were not chosen
+        if status == "moved":
+            continue
+        reason = _NOT_MOVED.get(status) or " ".join(failures[track.id])
+        items.append(
+            {
+                "key": f"not-moved:{track.spotify_id}",
+                "kind": "song",
+                "name": track.title,
+                "detail": " · ".join(filter(None, [", ".join(track.artists), reason])),
+            }
+        )
+    if items:
+        session.execute(insert(ByHandItem), items)
+
+
+def _failures(session: Session) -> dict[int, list[str]]:
+    """Why songs failed, one sentence for each reason. The playlists have Spotify's names."""
+    of_matches = session.execute(
+        select(Match.track_id, Match.error_kind).where(Match.state == "failed")
+    )
+    of_writes = session.execute(
+        select(Write.track_id, Write.error_kind, SourceList.name, Write.kind)
+        .join(SourceList, SourceList.id == Write.list_id)
+        .where(Write.state == "failed")  # in any list, as `song_statuses` sees it
+        .order_by(Write.id)
+    )
+    found: dict[int, dict[str, None]] = {}  # each sentence once, in this order
+    for track_id, error in of_matches:
+        found[track_id] = {failure_text(error or "unknown", None): None}
+    for song, error, playlist, kind in of_writes:
+        if song is not None:
+            sentence = failure_text(error or "unknown", playlist if kind == "entry" else None)
+            found.setdefault(song, {})[sentence] = None
+    return {track_id: list(sentences) for track_id, sentences in found.items()}

@@ -1,3 +1,4 @@
+import logging
 import os
 from pathlib import Path
 from typing import Any
@@ -5,13 +6,17 @@ from typing import Any
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import Engine, create_engine, event
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
 from segue.config import ensure_private_dir
 from segue.models import Migration
 
+log = logging.getLogger(__name__)
+
 _BACKEND = Path(__file__).resolve().parents[1]
 _BUSY_TIMEOUT_MS = 5000
+_CHECKPOINT_TRIES = 3
 
 
 def _set_pragmas(dbapi_connection: Any, _record: Any) -> None:
@@ -43,6 +48,30 @@ def open_database(path: Path) -> sessionmaker[Session]:
     _migrate(engine)
     factory = sessionmaker(engine, expire_on_commit=False)
     with factory.begin() as session:
-        if session.get(Migration, 1) is None:
+        migration = session.get(Migration, 1)
+        if migration is None:
             session.add(Migration(id=1, state="choosing", test_passed=False))
+        must_erase = migration is not None and migration.cleaned_up_at is not None
+    if must_erase:  # the app may have stopped before the clean-up could do it
+        erase_deleted(engine)
     return factory
+
+
+def erase_deleted(engine: Engine) -> bool:
+    """Write the file anew, because deleted rows can still be read in it.
+
+    False if that is not possible now, for example because somebody is reading the database.
+    After a clean-up, `open_database` tries again at the next start.
+    """
+    try:
+        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+            # VACUUM writes the new file into the write-ahead log. Only the checkpoint after it
+            # replaces the old file and empties the log; the other way round, old rows would stay.
+            connection.exec_driver_sql("VACUUM")
+            for _ in range(_CHECKPOINT_TRIES):  # each waits as long as `busy_timeout` says
+                if connection.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)").one()[0] == 0:
+                    return True
+    except OperationalError:  # locked by somebody who writes, or no space left on the disk
+        pass
+    log.warning("deleted data stays in the database file until the next start")
+    return False

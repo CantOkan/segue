@@ -67,12 +67,20 @@ class Context:
             raise PassEnded("paused")
 
     async def call[T](
-        self, request: Callable[[], Awaitable[T]], *, before: Callable[[], None] | None = None
+        self,
+        request: Callable[[], Awaitable[T]],
+        *,
+        playlist_id: str | None = None,
+        before: Callable[[], None] | None = None,
     ) -> T:
         """The only way to the target.
 
         `before` runs once it is sure that the request is made. A `ServiceError` that comes
         out of here is about this request; what stops everything comes out as `PassEnded`.
+
+        Name the playlist that the request is about, if it is about one. YouTube can answer "not
+        found" for a moment, so `playlist_gone` is only believed when the playlist is not listed
+        any more either. Until then it counts as `busy`.
         """
         self.check_active()
         if before is not None:
@@ -82,9 +90,24 @@ class Context:
         except ServiceError as error:
             if error.kind in _ENDS_THE_PASS:
                 raise PassEnded(_ENDS_THE_PASS[error.kind], error.kind) from None
+            if error.kind == "playlist_gone" and playlist_id is not None:
+                listed = await self.call(self.target.playlists)
+                if any(playlist.id == playlist_id for playlist in listed):
+                    raise ServiceError("busy", "YouTube lost sight of a playlist.") from None
             raise
         finally:
             self.events.publish({"type": "allowance"})
+
+    async def retry_while_busy[T](self, ask: Callable[[], Awaitable[T]]) -> T:
+        """Ask, and as long as the target is busy wait and ask again. `ask` uses `call`."""
+        for delay in RETRY_DELAYS:
+            try:
+                return await ask()
+            except ServiceError as error:
+                if error.kind != "busy":
+                    raise
+            await self.sleep(delay)
+        return await ask()
 
     def settle(self, track_ids: Sequence[int]) -> dict[int, SongStatus]:
         """Note the day on which songs were first handled, and tell what became of them."""

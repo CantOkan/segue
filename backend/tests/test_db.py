@@ -1,14 +1,17 @@
 import stat
+from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
-from sqlalchemy import Engine, text
+from sqlalchemy import Engine, event, text
 from sqlalchemy.exc import IntegrityError, StatementError
 
-from segue.db import open_database
+from segue import db
+from segue.db import erase_deleted, open_database
 from segue.models import (
     AllowanceDay,
     Base,
@@ -212,3 +215,88 @@ def test_entry_position_is_unique_per_list(tmp_path: Path) -> None:
                 Entry(list_id=source.id, position=0, track_id=t2.id, occurrence=1, added_at=when)
             )
             session.flush()
+
+
+# ---- deleting for good ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def path(tmp_path: Path) -> Path:
+    return tmp_path / "segue.db"
+
+
+@pytest.fixture
+def engine(path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Engine]:
+    """A database that held video IDs in rows which were deleted since."""
+    monkeypatch.setattr(db, "_BUSY_TIMEOUT_MS", 1)
+    factory = open_database(path)
+    with factory.begin() as session:
+        session.add_all([a_track(f"t{n}") for n in range(300)])
+        session.flush()
+        for track in session.query(Track):
+            session.add(Match(track_id=track.id, state="matched", video_id=f"secret-{track.id}"))
+    with factory.begin() as session:
+        session.query(Match).delete()
+    yield engine_of(factory)
+    engine_of(factory).dispose()
+
+
+def stored_bytes(path: Path) -> bytes:
+    return b"".join(file.read_bytes() for file in path.parent.iterdir())
+
+
+def checkpoints(engine: Engine) -> list[str]:
+    """Collects each checkpoint that is asked for from now on."""
+    seen: list[str] = []
+
+    def note(_connection: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        if "wal_checkpoint" in statement:
+            seen.append(statement)
+
+    event.listen(engine, "before_cursor_execute", note)
+    return seen
+
+
+def test_deleted_rows_cannot_be_read_in_the_file(path: Path, engine: Engine) -> None:
+    assert b"secret-1" in stored_bytes(path)
+    assert erase_deleted(engine) is True
+    assert b"secret-1" not in stored_bytes(path)
+
+
+@pytest.mark.parametrize("ends_at,erased", [(3, True), (4, False)])
+def test_a_reader_is_waited_for_a_few_times(
+    path: Path, engine: Engine, ends_at: int, erased: bool
+) -> None:
+    reader = engine.connect()
+    reader.exec_driver_sql("BEGIN")
+    reader.exec_driver_sql("SELECT count(*) FROM tracks").one()
+    seen = checkpoints(engine)
+
+    def finish_reading(*_: Any) -> None:
+        if len(seen) == ends_at:
+            reader.close()
+
+    event.listen(engine, "before_cursor_execute", finish_reading)
+    assert erase_deleted(engine) is erased
+    assert len(seen) == 3
+    assert (b"secret-1" not in stored_bytes(path)) is erased
+    reader.close()
+
+
+def test_a_database_that_somebody_writes_to_is_not_erased_now(engine: Engine) -> None:
+    with engine.connect() as writer:
+        writer.exec_driver_sql("BEGIN IMMEDIATE")
+        assert erase_deleted(engine) is False
+
+
+@pytest.mark.parametrize("was_cleaned_up", [True, False])
+def test_the_next_start_finishes_a_deletion(
+    path: Path, engine: Engine, was_cleaned_up: bool
+) -> None:
+    if was_cleaned_up:
+        with engine.begin() as connection:
+            connection.execute(text("UPDATE migrations SET cleaned_up_at = '2026-12-24 12:00:00'"))
+    engine.dispose()  # as when the app stops before the file was written anew
+    assert b"secret-1" in stored_bytes(path)
+    engine_of(open_database(path)).dispose()
+    assert (b"secret-1" in stored_bytes(path)) is not was_cleaned_up

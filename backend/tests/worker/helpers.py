@@ -65,7 +65,7 @@ def a_library(
     for name, titles in (playlists or {}).items():
         songs = tuple(map(song, titles))
         lists.append(ReadList("playlist", f"sp-{name}", name, description, "yes", songs))
-    return Library(tuple(lists), ())
+    return Library(tuple(lists), (), complete=True)
 
 
 class FakeSource:

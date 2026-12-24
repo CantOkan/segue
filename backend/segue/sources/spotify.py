@@ -5,7 +5,7 @@ import html
 import json
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -103,7 +103,9 @@ class Spotify(Source):
         add_by_hand(await self._read_albums(progress))
         add_by_hand(await self._read_shows(progress))
         add_by_hand(await self._read_artists(progress))
-        return Library(tuple(lists), tuple(by_hand.values()))
+        # Albums, podcasts and artists are moved by hand anyway.
+        complete = not any(one.is_problem and one.kind == "playlist" for one in by_hand.values())
+        return Library(tuple(lists), tuple(by_hand.values()), complete)
 
     # ---- likes and playlists
 
@@ -145,9 +147,9 @@ class Spotify(Source):
         found: dict[str, dict[str, Any]] = {}
         for row in result.rows:
             if not isinstance(row, dict):
-                add_by_hand([_unreadable("playlist", "playlist", None, counts)])
+                add_by_hand([_without_id(None, counts)])
             elif (playlist_id := _text(row.get("id"))) is None:
-                add_by_hand([_unreadable("playlist", "playlist", _text(row.get("name")), counts)])
+                add_by_hand([_without_id(_text(row.get("name")), counts)])
             else:
                 found.setdefault(playlist_id, row)
         for number, (playlist_id, row) in enumerate(found.items(), start=1):
@@ -183,6 +185,7 @@ class Spotify(Source):
                             name,
                             "This playlist could not be opened",
                             _key("playlist", playlist_id),
+                            is_problem=True,
                         )
                     ]
                 )
@@ -351,6 +354,7 @@ class Spotify(Source):
             f"Spotify said {said} entries but only {len(got.rows):,} could be read. "
             "Check this by hand.",
             _key("short", list_id),
+            is_problem=True,
         )
         return _Result(got.rows, [note])
 
@@ -492,6 +496,11 @@ def _unreadable(
     counts[(kind, label)] = counts.get((kind, label), 0) + 1
     detail = f"Spotify gave no ID for this {noun}"
     return ByHand(kind, label, detail, _key(kind, "no-id", label, counts[(kind, label)]))
+
+
+def _without_id(name: str | None, counts: dict[tuple[str, ...], int]) -> ByHand:
+    """A playlist that cannot be read. It may be one of the user's own."""
+    return replace(_unreadable("playlist", "playlist", name, counts), is_problem=True)
 
 
 def _by_hand_from(

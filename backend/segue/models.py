@@ -93,6 +93,8 @@ class Migration(Base):
     started_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
     finished_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
     report: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    # When everything from YouTube was deleted. Nothing can be moved or signed in after it.
+    cleaned_up_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
 
 
 class Track(Base):

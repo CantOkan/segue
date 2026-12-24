@@ -15,7 +15,7 @@ from conftest import (
 from fakes import Internet
 from fakes.spotify import FakeSpotify
 from fakes.youtube import FakeYouTube, youtube_error
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from segue.api.connect import hide_callback_queries
@@ -509,6 +509,26 @@ async def test_revoke_spotify_only_deletes_the_row(rig: Rig) -> None:
     assert rig.connection("spotify") is None
     assert len(rig.spotify.requests) == sent
     assert await rig.sign_ins.revoke("spotify") is True  # nothing left to remove
+
+
+async def test_forgotten_sign_ins_cannot_be_finished(rig: Rig) -> None:
+    services: tuple[Service, ...] = ("spotify", "youtube")
+    callbacks = [(service, await rig.approve(rig.start(service))) for service in services]
+    rig.sign_ins.forget_started()
+    for service, callback in callbacks:
+        problem = await problem_of(rig, service, callback["state"], callback["code"])
+        assert problem == "expired_link"
+    await rig.sign_in("youtube")  # a new one works
+    assert rig.connection("youtube") is not None
+
+
+async def test_nothing_is_saved_after_the_move_was_cleaned_up(rig: Rig) -> None:
+    callback = await rig.approve(rig.start("youtube"))
+    with rig.sessions.begin() as session:
+        session.execute(update(Migration).values(cleaned_up_at=rig.clock()))
+    problem = await problem_of(rig, "youtube", callback["state"], callback["code"])
+    assert problem == "expired_link"
+    assert rig.connection("youtube") is None
 
 
 # ---- logs and the endpoints ----------------------------------------------------------------

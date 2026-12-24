@@ -304,6 +304,8 @@ async def test_a_playlist_that_refuses_becomes_a_by_hand_item(
     refused = {item.name: item for item in rig.by_hand(library, "playlist")}
     assert set(refused) == {"Locked", "Gone"}
     assert "could not be opened" in refused["Locked"].detail.lower()
+    assert {item.is_problem for item in refused.values()} == {True}
+    assert library.complete is False
 
 
 async def test_repeats_inside_a_playlist_are_kept(rig: Rig, fake_spotify: FakeSpotify) -> None:
@@ -441,6 +443,46 @@ async def test_a_total_that_is_always_wrong_keeps_the_read_and_says_so(
     odd = next(i for i in notes if i.name.startswith("Odd one"))
     assert "3" in odd.detail and "2" in odd.detail
     assert len({i.key for i in notes}) == len(notes)
+
+
+@pytest.mark.parametrize(
+    "short,is_complete",
+    [
+        (None, True),
+        ("/v1/me/tracks", False),
+        ("/v1/me/playlists", False),  # whole playlists may be missing
+        ("/v1/playlists/p/items", False),
+        ("/v1/me/albums", True),  # not something that Segue moves
+        ("/v1/me/shows", True),
+    ],
+)
+async def test_a_library_is_complete_unless_a_list_to_move_is_short(
+    rig: Rig, fake_spotify: FakeSpotify, short: str | None, is_complete: bool
+) -> None:
+    fake_spotify.add_like(song("t1", "Dreams"))
+    fake_spotify.add_like(NULL_ROW)
+    fake_spotify.add_playlist("p", "Mix", [song("a", "Africa"), episode("e", "Talk"), NULL_ROW])
+    fake_spotify.add_playlist("q", "Not mine", owner_id="somebody")
+    fake_spotify.add_album("al", "Rumours", "Fleetwood Mac")
+
+    def count_wrongly(path: str, _offset: int) -> None:
+        fake_spotify.total_error = 1 if path == short else 0
+
+    fake_spotify.on_page = count_wrongly
+    library = await rig.read()
+    assert library.complete is is_complete
+    assert any(item.is_problem for item in library.by_hand) is (short is not None)
+
+
+async def test_a_playlist_without_an_id_may_be_one_to_move(
+    rig: Rig, fake_spotify: FakeSpotify
+) -> None:
+    fake_spotify.playlists.append(
+        FakePlaylist(None, "Lost list", "listener-1")  # type: ignore[arg-type]
+    )
+    library = await rig.read()
+    assert library.complete is False
+    assert [(item.name, item.is_problem) for item in library.by_hand] == [("Lost list", True)]
 
 
 # ---- rows that are not what they should be ---------------------------------------------------

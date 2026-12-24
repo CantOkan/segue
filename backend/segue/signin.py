@@ -17,7 +17,7 @@ from typing import Any, Literal
 from urllib.parse import urlencode
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from segue.clock import Clock
@@ -192,6 +192,10 @@ class SignIns:
         del self._waiting[found.state]
         return found
 
+    def forget_started(self) -> None:
+        """Forget every sign-in that has not come back yet, with the client secret it holds."""
+        self._waiting.clear()
+
     # ---- finishing -------------------------------------------------------------------------
 
     async def finish(
@@ -299,6 +303,14 @@ class SignIns:
         self, service: Service, client_id: str, sealed: bytes, account_id: str, account_name: str
     ) -> None:
         with self._sessions.begin() as session:
+            # First, for the lock: a clean-up that ends while the service answers is final.
+            result = session.execute(
+                update(Migration)
+                .where(Migration.id == 1, Migration.cleaned_up_at.is_(None))
+                .values(cleaned_up_at=None)
+            )
+            if result.rowcount != 1:  # type: ignore[attr-defined]
+                raise SignInProblem("expired_link")
             row = session.get(Connection, service)
             if row is not None and row.account_id != account_id:
                 state = session.scalar(select(Migration.state))

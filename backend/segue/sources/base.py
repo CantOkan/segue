@@ -32,12 +32,14 @@ class ByHand:
     name: str
     detail: str  # where it was: the artist of an album, the playlist a song was in
     key: str  # stable and unique, so a second read adds nothing twice
+    is_problem: bool = False  # something that could not be read, or not in full
 
 
 @dataclass(frozen=True)
 class Library:
     lists: tuple[ReadList, ...]
     by_hand: tuple[ByHand, ...]
+    complete: bool  # False if a list that can be moved could not be read in full
 
 
 class Source(Protocol):
