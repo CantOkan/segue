@@ -18,6 +18,7 @@ export type MoveState = Move["state"];
 export type MoveEvent = Shapes["StateEvent"] | Shapes["SongEvent"] | Shapes["AllowanceEvent"];
 export type Plan = Shapes["Plan"];
 export type PlanRequest = Shapes["PlanRequest"];
+export type Report = Shapes["FinalReport"];
 export type ReviewSong = Shapes["ReviewSong"];
 export type Shelf = Shapes["Shelf"];
 export type ShelfSong = Shapes["ShelfSong"];
@@ -80,6 +81,8 @@ export const api = {
   startTest: (consent: Consent) => request<Move>("POST", "/migration/test", consent),
   answerTest: (appeared: boolean) => request<Move>("POST", "/migration/test/answer", { appeared }),
   start: (consent: Consent) => request<Move>("POST", "/migration/start", consent),
+  /** For a finished move. */
+  checkAgain: () => request<Move>("POST", "/migration/start"),
   pause: () => request<Move>("POST", "/migration/pause"),
   resume: () => request<Move>("POST", "/migration/resume"),
   review: () => request<ReviewSong[]>("GET", "/review"),
@@ -90,6 +93,8 @@ export const api = {
   /** Without any song: all of them. */
   retry: (songs: number[]) =>
     request<Shapes["RetryResult"]>("POST", "/failures/retry", { track_ids: songs }),
+  /** Ends the access to Google and deletes everything that came from YouTube. */
+  finish: () => request<Shapes["FinishResult"]>("POST", "/finish"),
 };
 
 /** Where the browser downloads the library from. */

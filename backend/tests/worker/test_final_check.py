@@ -103,6 +103,7 @@ async def test_new_spotify_songs_are_added_to_the_plan(rig: Rig) -> None:
         "missing": 0,
         "repeats_refused": 0,
         "access_revoked": None,
+        "songs_skipped": 0,
     }
     with rig.sessions() as session:
         assert session.scalars(select(Migration.finished_at)).one() == rig.clock()
@@ -702,7 +703,7 @@ async def test_a_song_that_the_user_skipped_is_not_missing(rig: Rig) -> None:
     await moved(rig, ["One", "Two"])
     rig.fake.likes.clear()
     rig.skip("One")
-    assert await check(rig) == Report(0, 2, 0, False, True, 1, 0)
+    assert await check(rig) == Report(0, 2, 0, False, True, 1, 0, songs_skipped=1)
 
 
 async def test_review_and_failed_songs_do_not_block_finishing(rig: Rig) -> None:
@@ -721,7 +722,7 @@ async def test_review_and_failed_songs_do_not_block_finishing(rig: Rig) -> None:
         "failed",
     ]
     assert [w.state for w in rig.writes(kind="playlist")] == ["waiting"]
-    assert Report(**rig.report()) == Report(1, 5, 0, False, True, 0, 0)
+    assert Report(**rig.report()) == Report(1, 5, 0, False, True, 0, 0, songs_skipped=1)
 
 
 async def test_approving_after_finish_moves_the_song(rig: Rig) -> None:

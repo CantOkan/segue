@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, replace
 from datetime import datetime
 
@@ -29,7 +29,7 @@ from segue.planner.order import song_order
 from segue.planner.writes import sync_writes
 from segue.signin import SignIns
 from segue.worker.context import ACTIVE_STATES
-from segue.worker.final_check import current_report
+from segue.worker.final_check import current_report, skipped_songs
 from segue.worker.status import (
     Failure,
     SongStatus,
@@ -191,7 +191,12 @@ def _delete_stored_data(sessions: sessionmaker[Session], now: datetime) -> None:
         migration = _end_move(session, now)
         if migration.cleaned_up_at is None:  # otherwise another call was faster
             delete_other_libraries(session)
-            _list_what_was_not_moved(session)
+            sync_writes(session)
+            statuses = song_statuses(session, song_order(session))
+            _list_what_was_not_moved(session, statuses)
+            # The user can have skipped songs since the final check. Nothing else will tell.
+            skipped = skipped_songs(statuses)
+            migration.report = {**(migration.report or {}), "songs_skipped": skipped}
             for table in (Connection, Candidate, Match, Write, LeftCopy, AllowanceDay):
                 session.execute(delete(table))
             session.execute(update(SourceList).values(target_id=None, made_id=None))
@@ -200,10 +205,8 @@ def _delete_stored_data(sessions: sessionmaker[Session], now: datetime) -> None:
     erase_deleted(sessions.kw["bind"])
 
 
-def _list_what_was_not_moved(session: Session) -> None:
+def _list_what_was_not_moved(session: Session, statuses: Mapping[int, SongStatus]) -> None:
     """Put each song that was not moved on the by-hand list: nothing else will tell after this."""
-    sync_writes(session)
-    statuses = song_statuses(session, song_order(session))
     failures = failures_of_songs(session)
     items: list[dict[str, str]] = []
     for track in session.scalars(select(Track).order_by(Track.id)):

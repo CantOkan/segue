@@ -9,6 +9,9 @@ export function Header() {
   const { data: move } = useQuery(queries.move);
   const isOn = move !== undefined && hasStarted(move);
   const { data: shelf } = useQuery({ ...queries.shelf, enabled: isOn });
+  // After the clean-up nothing can be chosen any more.
+  const hasLeft = pathname === "/needs-you" || move?.cleaned_up;
+  const isResult = pathname === "/finished";
   const waiting = shelf === undefined ? 0 : needsUser(shelf);
   return (
     <header>
@@ -16,10 +19,12 @@ export function Header() {
         Segue
       </Link>
       <nav>
-        {isOn && pathname !== "/needs-you" && (
+        {isOn && !hasLeft && (
           <Link to="/needs-you">Needs you{waiting > 0 && ` (${number(waiting)})`}</Link>
         )}
-        {isOn && pathname === "/needs-you" && <Link to="/">Shelf</Link>}
+        {isOn && hasLeft && !isResult && (
+          <Link to="/">{move.state === "finished" ? "Result" : "Shelf"}</Link>
+        )}
         <Link to="/settings">Settings</Link>
       </nav>
     </header>

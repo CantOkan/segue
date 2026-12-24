@@ -6,6 +6,7 @@ import { useEvents } from "./api/events";
 import { queries } from "./api/queries";
 import { ByHand } from "./screens/ByHand";
 import { Choose } from "./screens/Choose";
+import { Finished } from "./screens/Finished";
 import { Home } from "./screens/Home";
 import { NeedsYou } from "./screens/NeedsYou";
 import { Privacy } from "./screens/Privacy";
@@ -40,7 +41,7 @@ export function App() {
         <Route path="/choose" element={<Choose />} />
         <Route path="/test" element={<Test />} />
         <Route path="/start" element={<Start />} />
-        <Route path="/finished" element={<Page title="Finished" />} />
+        <Route path="/finished" element={<Finished />} />
         <Route path="/needs-you" element={<NeedsYou />} />
         <Route path="/by-hand" element={<ByHand />} />
         <Route path="/settings" element={<Page title="Settings" />} />

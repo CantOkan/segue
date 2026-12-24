@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
-import { type Library, exportAddress } from "../../api/client";
+import type { Library } from "../../api/client";
 import { queries } from "../../api/queries";
 import { byHand } from "../../copy/move";
 import { Button } from "../../ui/Button";
+import { LibraryDownload } from "../../ui/LibraryDownload";
 import { Notice } from "../../ui/Notice";
 import { SpotifyLogo } from "../../ui/SpotifyLogo";
 import { Country } from "./Country";
@@ -95,12 +96,7 @@ export function Choices({ library, known, isTested, onReadAgain }: Props) {
       <div className="about-library">
         {items && <p>{byHand(items)}</p>}
         <p>
-          Keep a copy before you cancel Spotify.{" "}
-          <a href={exportAddress("json")}>Download your library as JSON</a> or{" "}
-          <a href={exportAddress("csv")}>
-            <span className="unseen">Download your library </span>as CSV
-          </a>
-          .
+          Keep a copy before you cancel Spotify. <LibraryDownload />
         </p>
         {library.problem === null && readAgainButton}
       </div>

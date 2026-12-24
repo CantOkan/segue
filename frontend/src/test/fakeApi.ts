@@ -11,6 +11,7 @@ import type {
   MoveEvent,
   Plan,
   PlanRequest,
+  Report,
   ReviewSong,
   Shelf,
   SongTest,
@@ -100,8 +101,25 @@ export function aMove(changes: Partial<Move> = {}): Move {
     account_name: null,
     test_passed: false,
     report: null,
+    finished_at: null,
     cleaned_up: false,
     restart_needed: false,
+    ...changes,
+  };
+}
+
+/** Of a final check that has found all three songs. */
+export function aReport(changes: Partial<Report> = {}): Report {
+  return {
+    songs_moved: 3,
+    songs_total: 3,
+    songs_skipped: 0,
+    new_from_spotify: 0,
+    spotify_checked: true,
+    youtube_checked: true,
+    missing: 0,
+    repeats_refused: 0,
+    access_revoked: null,
     ...changes,
   };
 }

@@ -73,7 +73,11 @@ async def answer(body: AppearedAnswer, sessions: SessionsDep, runner: RunnerDep)
 async def start(
     sessions: SessionsDep, runner: RunnerDep, clock: ClockDep, body: Consent | None = None
 ) -> MoveInfo:
-    """To check a finished move again, nothing has to be sent."""
+    """Start the move, or check a finished one again. For that, nothing has to be sent.
+
+    The check adds what is new on Spotify since the move: songs in the lists that were moved, and
+    whole playlists if every playlist was chosen.
+    """
     state.start(sessions, clock(), body.version if body else None)
     return _changed(sessions, runner)
 

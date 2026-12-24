@@ -203,7 +203,10 @@ export interface paths {
         put?: never;
         /**
          * Start
-         * @description To check a finished move again, nothing has to be sent.
+         * @description Start the move, or check a finished one again. For that, nothing has to be sent.
+         *
+         *     The check adds what is new on Spotify since the move: songs in the lists that were moved, and
+         *     whole playlists if every playlist was chosen.
          */
         post: operations["start_api_migration_start_post"];
         delete?: never;
@@ -496,7 +499,10 @@ export interface components {
             /** Has Keys */
             has_keys: boolean;
         };
-        /** Consent */
+        /**
+         * Consent
+         * @description Checking a finished move again needs none, although that can add songs: see `/start`.
+         */
         Consent: {
             /** Version */
             version: string;
@@ -564,6 +570,8 @@ export interface components {
             repeats_refused: number;
             /** Access Revoked */
             access_revoked: boolean | null;
+            /** Songs Skipped */
+            songs_skipped: number;
         };
         /** FinishResult */
         FinishResult: {
@@ -646,6 +654,8 @@ export interface components {
             /** Test Passed */
             test_passed: boolean;
             report: components["schemas"]["FinalReport"] | null;
+            /** Finished At */
+            finished_at: string | null;
             /** Cleaned Up */
             cleaned_up: boolean;
             /** Restart Needed */

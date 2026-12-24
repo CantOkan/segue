@@ -1,0 +1,28 @@
+.end > p,
+.end .decide > p {
+  margin-top: 8px;
+}
+
+dialog {
+  width: min(620px, calc(100vw - 32px));
+  max-width: none;
+  margin: auto auto auto clamp(16px, 4vw, 56px); /* in the column of the page */
+  padding: 20px 24px 26px;
+  border: solid var(--ink);
+  border-width: 4px 0 1px;
+  background: var(--background);
+  color: inherit;
+}
+
+/* The page fades, so that the dialog needs no box around it. */
+dialog::backdrop {
+  background: color-mix(in srgb, var(--background) 86%, transparent);
+}
+
+dialog h2 + p {
+  margin-top: 10px;
+}
+
+dialog .notice {
+  margin-top: 14px;
+}

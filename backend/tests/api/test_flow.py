@@ -141,7 +141,9 @@ async def test_full_move_over_three_days(rig: AppRig) -> None:
             "missing": 0,
             "repeats_refused": 0,
             "access_revoked": None,
+            "songs_skipped": 0,
         },
+        "finished_at": rig.clock().isoformat().replace("+00:00", "Z"),
     }
     shelf = await rig.get("/migration/shelf")
     assert counts(shelf) == [("past", 100), ("past", 100), ("today", 51)]

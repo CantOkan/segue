@@ -417,7 +417,8 @@ async def test_start_when_finished_checks_again(rig: AppRig) -> None:
     started_at = rig.migration().started_at
     searches = rig.calls(SEARCH)
     rig.youtube.likes.discard(video_id("Tune 3"))  # the user took it back, or YouTube lost it
-    assert (await rig.post("/migration/start"))["state"] == "checking"
+    again = await rig.post("/migration/start")
+    assert (again["state"], again["report"], again["finished_at"]) == ("checking", None, None)
     await rig.until_state("finished")
     assert (await rig.get("/migration"))["report"]["missing"] == 1
     (failed,) = await rig.get("/failures")

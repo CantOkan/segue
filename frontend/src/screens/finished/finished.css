@@ -1,0 +1,42 @@
+.reasons {
+  margin-top: 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.reasons + p,
+.part h2 + p {
+  margin-top: 8px;
+}
+
+.part > .notice {
+  margin-top: 16px;
+}
+
+.left {
+  max-width: 860px;
+  margin-top: 48px;
+}
+
+.left .spotify img {
+  margin: 26px 0 0;
+}
+
+.left h3 {
+  margin: 26px 0 8px;
+  font: inherit;
+  font-weight: 600;
+}
+
+.left li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0 24px;
+  align-items: baseline;
+  padding: 10px 0;
+  overflow-wrap: anywhere;
+}
+
+.left a {
+  justify-self: start;
+}

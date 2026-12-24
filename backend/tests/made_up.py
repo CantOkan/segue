@@ -222,6 +222,16 @@ def small(rig: AppRig) -> None:
     _likes(rig, tunes(4))
 
 
+def complete(rig: AppRig) -> None:
+    """Puts whatever is missing on YouTube."""
+    tunes = [tune for _, tune in rig.spotify.likes]
+    for playlist in rig.spotify.playlists:
+        tunes += playlist.items
+    for tune in tunes:
+        if tune["id"].ljust(11, "_") not in rig.youtube.videos:
+            _on_youtube(rig, tune)
+
+
 LIBRARIES: dict[str, Callable[[AppRig], None]] = {
     one.__name__: one for one in (typical, likes, many, unsure, few, small)
 }

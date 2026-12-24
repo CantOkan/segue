@@ -15,6 +15,8 @@ STATES = {
     "waiting": "running",
     "signed_out": "paused",
     "needs_you": "finished",
+    "finished_with_rest": "finished",
+    "cleaned_up": "finished",
 }
 AFTER_THE_TEST = (
     "ready",
@@ -25,6 +27,9 @@ AFTER_THE_TEST = (
     "signed_out",
     "needs_you",
     "checking",
+    "finished",
+    "finished_with_rest",
+    "cleaned_up",
 )
 
 
@@ -33,7 +38,8 @@ async def test_every_scene_is_in_its_state(name: str, tmp_path: Path) -> None:
     async with open_scene(name, "few", tmp_path) as rig:
         move = await rig.get("/migration")
         assert move["state"] == STATES.get(name, name)
-        assert move["account_name"] == "Jane Doe"
+        assert move["account_name"] == (None if name == "cleaned_up" else "Jane Doe")
+        assert move["cleaned_up"] == (name == "cleaned_up")
         assert move["test_passed"] == (name in AFTER_THE_TEST)
         assert (move["pause_reason"] == "signed_out") == (name in ("paused_test", "signed_out"))
 
@@ -67,6 +73,15 @@ async def test_songs_need_the_user_in_every_way(tmp_path: Path) -> None:
         assert {len(song["candidates"]) for song in review} == {0, 1, 2, 3, 4, 5}
         kinds = {one["kind"] for song in await rig.get("/failures") for one in song["reasons"]}
         assert kinds == {"rating_disabled", "video_removed", "unknown"}
+
+
+async def test_a_finished_move_with_and_without_a_rest(tmp_path: Path) -> None:
+    async with open_scene("finished", "unsure", tmp_path / "all") as rig:
+        report = (await rig.get("/migration"))["report"]
+        assert (report["songs_moved"], report["songs_total"]) == (120, 120)
+        assert report["spotify_checked"] and report["youtube_checked"]
+    async with open_scene("finished_with_rest", "unsure", tmp_path / "rest") as rig:
+        assert set((await rig.statuses()).values()) == {"moved", "review", "failed", "skipped"}
 
 
 @pytest.mark.parametrize("library", LIBRARIES)

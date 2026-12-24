@@ -396,7 +396,20 @@ async def test_songs_that_were_not_moved_go_on_the_by_hand_list(rig: Rig) -> Non
     assert late.url == "https://music.youtube.com/search?q=" + quote(f"Late {ARTIST}")
     report = Report(**rig.report())
     assert report.songs_total - report.songs_moved == 6  # as many as are listed
+    assert report.songs_skipped == 1
     assert b"on file" not in stored_bytes(rig)
+
+
+async def test_the_report_counts_what_was_skipped_after_the_final_check(rig: Rig) -> None:
+    rig.library(["One", "Two"], videos=False)
+    rig.topic_video("One")
+    await to_the_end(rig)
+    assert rig.report()["songs_skipped"] == 0
+    rig.skip("Two")  # which leaves the move finished
+    await clean_up(rig.sessions, rig.sign_ins, rig.clock)
+    assert Report(**rig.report()) == Report(1, 2, 0, False, True, 0, 0, True, songs_skipped=1)
+    await clean_up(rig.sessions, rig.sign_ins, rig.clock)
+    assert rig.report()["songs_skipped"] == 1  # now that nothing else knows it
 
 
 async def test_a_failure_in_a_list_that_was_dropped_is_not_on_the_by_hand_list(rig: Rig) -> None:

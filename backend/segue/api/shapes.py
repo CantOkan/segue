@@ -148,7 +148,8 @@ class FinalReport(Answer):
     youtube_checked: bool
     missing: int
     repeats_refused: int
-    access_revoked: bool | None  # null before the clean-up
+    access_revoked: bool | None  # null before the clean-up, and if there was no access to end
+    songs_skipped: int  # by the user; they are not in `songs_moved`
 
 
 class MoveInfo(Answer):
@@ -158,6 +159,7 @@ class MoveInfo(Answer):
     account_name: str | None  # of the YouTube channel
     test_passed: bool
     report: FinalReport | None  # only when the move is finished
+    finished_at: datetime | None  # the end of its last check, or of a move without one
     cleaned_up: bool
     restart_needed: bool  # the next start of the app finishes the clean-up
 
@@ -178,6 +180,8 @@ class SongTest(Answer):
 
 
 class Consent(Body):
+    """Checking a finished move again needs none, although that can add songs: see `/start`."""
+
     version: str  # of what the user has read: a `Plan` or a `SongTest`
 
 

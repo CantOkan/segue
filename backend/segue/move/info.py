@@ -21,6 +21,7 @@ def move_info(sessions: sessionmaker[Session], waiting_for: WaitingFor | None) -
         account_name=account.account_name if account is not None else None,
         test_passed=move.test_passed,
         report=FinalReport.model_validate(move.report) if is_reported else None,
+        finished_at=move.finished_at if is_reported else None,
         cleaned_up=move.cleaned_up_at is not None,
         restart_needed=move.restart_needed,
     )

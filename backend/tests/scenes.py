@@ -41,7 +41,7 @@ from conftest import (  # noqa: E402
 from fakes import FakeService, Internet  # noqa: E402
 from fakes.spotify import FakeSpotify  # noqa: E402
 from fakes.youtube import FakeYouTube  # noqa: E402
-from made_up import LIBRARIES  # noqa: E402
+from made_up import LIBRARIES, complete  # noqa: E402
 
 from segue.__main__ import Server  # noqa: E402
 from segue.config import Settings  # noqa: E402
@@ -158,12 +158,13 @@ async def ready(rig: AppRig) -> None:
     await rig.post("/migration/test/answer", {"appeared": True})
 
 
-async def _started(rig: AppRig, days_ago: int) -> int:
+async def _started(rig: AppRig, days_ago: int, *, is_smooth: bool = False) -> int:
     """The move began on an earlier day, if it is long enough for that. Returns how
-    many days ago that was."""
+    many days ago that was. Some videos of a large library cannot be liked, unless all is smooth."""
     assert isinstance(rig.internet, SlowInternet)
     videos = sorted(rig.youtube.videos)
-    rig.internet.without_likes = set(random.Random(1).sample(videos, len(videos) // 90))
+    if not is_smooth:
+        rig.internet.without_likes = set(random.Random(1).sample(videos, len(videos) // 90))
     days_ago = min(days_ago, (await _all_chosen(rig))["days"] - 1)
     rig.clock.now = datetime.now(UTC) - timedelta(days=days_ago)
     await rig.post("/migration/test")
@@ -178,7 +179,10 @@ async def _day_is_over(rig: AppRig) -> bool:
     def is_waiting() -> bool:
         return rig.app.state.runner.waiting_for == "tomorrow"
 
-    await until(lambda: is_waiting() or rig.migration().state == "checking", seconds=300)
+    def is_last() -> bool:
+        return rig.migration().state in ("checking", "finished")
+
+    await until(lambda: is_waiting() or is_last(), seconds=300)
     if is_waiting():
         await rig.asleep()
     return is_waiting()
@@ -254,6 +258,38 @@ async def needs_you(rig: AppRig) -> None:
         await rig.until_state("finished")
 
 
+async def _to_the_end(rig: AppRig, *, is_smooth: bool = False) -> None:
+    """The move ends today, or later if it takes more than a month."""
+    await _started(rig, days_ago=30, is_smooth=is_smooth)
+    if not is_smooth:  # one more, for the small libraries
+        rig.youtube.fail_next_call("videos.rate", 403, "videoRatingDisabled")
+    await rig.post("/migration/start")
+    while await _day_is_over(rig):
+        await _next_day(rig)
+    await rig.until_state("finished")
+    rig.clock.now = max(rig.clock.now, datetime.now(UTC))
+
+
+async def finished(rig: AppRig) -> None:
+    """Every song was moved, whatever the library."""
+    complete(rig)
+    await _to_the_end(rig, is_smooth=True)
+
+
+async def finished_with_rest(rig: AppRig) -> None:
+    """Some songs were not moved, and the user has skipped one of them."""
+    await _to_the_end(rig)
+    unsure = await rig.get("/review")
+    if unsure:
+        await rig.post(f"/review/{unsure[0]['track_id']}", {"skip": True})
+
+
+async def cleaned_up(rig: AppRig) -> None:
+    """The same, and then the user has removed the access and the data."""
+    await finished_with_rest(rig)
+    await rig.post("/finish")
+
+
 async def checking(rig: AppRig) -> None:
     """All songs are handled. Spotify does not answer the final check, so it stays on."""
     assert isinstance(rig.internet, SlowInternet)
@@ -280,6 +316,9 @@ SCENES: dict[str, Callable[[AppRig], Awaitable[None]]] = {
         signed_out,
         needs_you,
         checking,
+        finished,
+        finished_with_rest,
+        cleaned_up,
     )
 }
 

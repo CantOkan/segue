@@ -1,0 +1,364 @@
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, test } from "vitest";
+import type { Move, Report, Shelf } from "../api/client";
+import { queries } from "../api/queries";
+import {
+  FakeEventSource,
+  aMove,
+  aReport,
+  aReviewSong,
+  aShelf,
+  fakeApi,
+  google,
+  limits,
+  refuse,
+  spotify,
+} from "../test/fakeApi";
+import { open } from "../test/open";
+
+const CANCEL = "You can cancel Spotify Premium now.";
+const KEEP = "Keep Spotify Premium for now:";
+const REMOVE = "Remove access and data";
+const GOOGLE_PAGE = "https://security.google.com/settings/security/permissions";
+
+function finished(report: Partial<Report> = {}, more: Partial<Move> = {}): Move {
+  return aMove({
+    state: "finished",
+    test_passed: true,
+    finished_at: "2027-01-02T12:05:00Z",
+    report: aReport(report),
+    ...more,
+  });
+}
+
+/** The songs of the shelf, and a report that fits them. */
+function server(
+  shelf: Shelf,
+  report: Partial<Report> = {},
+  { connections = [spotify, google], ...more }: Record<string, unknown> = {},
+) {
+  const skipped = shelf.boards.flatMap((one) => one.songs).filter((s) => s.status === "skipped");
+  return fakeApi({
+    "GET /migration": finished({
+      songs_moved: shelf.moved,
+      songs_total: shelf.total,
+      songs_skipped: skipped.length,
+      ...report,
+    }),
+    "GET /migration/shelf": shelf,
+    "GET /connections": connections,
+    "GET /by-hand": [],
+    "GET /limits": limits,
+    "GET /review": [],
+    "GET /failures": [],
+    ...more,
+  });
+}
+
+/** What the server says from the clean-up on. */
+function cleanedUp(moved: number, total: number, report: Partial<Report> = {}, restart = false) {
+  return {
+    "GET /migration": finished(
+      { songs_moved: moved, songs_total: total, access_revoked: true, ...report },
+      { cleaned_up: true, restart_needed: restart },
+    ),
+    "GET /migration/shelf": { ...aShelf(), moved, total, finishes_at: null },
+    "GET /connections": [
+      { ...spotify, status: null, account_name: null, has_keys: false },
+      { ...google, status: null, account_name: null, has_keys: false },
+    ],
+  };
+}
+
+const title = () => screen.findByRole("heading", { level: 1 });
+const verdict = (name: string) => screen.queryByRole("heading", { level: 2, name });
+const button = (name: string) => screen.getByRole("button", { name });
+
+test("Finished shows songs moved, songs left with reasons, and whether Spotify was checked again", async () => {
+  const shelf = aShelf(["moved", "failed", "moved", "review", "skipped", "review"]);
+  const failed = shelf.boards[0]?.songs[1];
+  if (failed) failed.reason = "The video was removed.";
+  server(shelf, { spotify_checked: false });
+  open("/");
+  expect(await title()).toHaveTextContent("2 of 6 songs are in YouTube Music.");
+  expect(window.location.pathname).toBe("/finished");
+  expect(screen.getByText(/^Segue could not read all of Spotify again/)).toBeVisible();
+  const left = within(screen.getByRole("region", { name: "The 4 songs that are left" }));
+  expect(left.getByRole("img", { name: "Spotify" })).toBeVisible();
+  const rows = (reason: string) =>
+    within(left.getByRole("list", { name: reason }))
+      .getAllByRole("listitem")
+      .map((row) => row.textContent);
+  expect(rows("Segue is not sure which video is right.")).toEqual([
+    "Tune 4 Paper Lanterns",
+    "Tune 6 Paper Lanterns",
+  ]);
+  expect(rows("The video was removed.")).toEqual(["Tune 2 Paper Lanterns"]);
+  expect(rows("Skipped by you.")).toEqual(["Tune 5 Paper Lanterns"]);
+  expect(left.getByRole("link", { name: "Tune 5" })).toHaveAttribute("href", "/needs-you#song-5");
+});
+
+describe("Finished says Spotify can be cancelled only when nothing is waiting, in review or failed", () => {
+  test("all moved", async () => {
+    server(aShelf(["moved", "moved", "moved"]));
+    open("/finished");
+    expect(await title()).toHaveTextContent("All 3 songs are in YouTube Music.");
+    expect(verdict(CANCEL)).toBeVisible();
+    expect(screen.getByText(/read Spotify once more and found nothing new/)).toBeVisible();
+    expect(screen.queryByText(KEEP)).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /left/ })).not.toBeInTheDocument();
+  });
+
+  test.each([
+    ["waiting", "1 song has not been moved yet."],
+    ["review", "1 song needs your choice."],
+    ["failed", "1 song could not be moved."],
+  ] as const)("one is %s", async (status, reason) => {
+    server(aShelf(["moved", "moved", status]));
+    open("/finished");
+    await title();
+    expect(verdict(KEEP)).toBeVisible();
+    expect(screen.getByText(reason)).toBeVisible();
+    expect(screen.queryByText(CANCEL)).not.toBeInTheDocument();
+  });
+
+  test("the user has skipped the others", async () => {
+    server(aShelf(["moved", "moved", "skipped"]));
+    open("/finished");
+    expect(await title()).toHaveTextContent("2 of 3 songs are in YouTube Music.");
+    expect(verdict(CANCEL)).toBeVisible();
+    expect(screen.getByText("The song that is left is one you skipped.")).toBeVisible();
+  });
+
+  test("an older answer is never enough", async () => {
+    const all = aShelf(["moved", "moved", "moved"]);
+    const { routes } = server(all);
+    const { user, queries: client } = open("/finished");
+    await title();
+    expect(verdict(CANCEL)).toBeVisible();
+    await user.click(screen.getByRole("link", { name: "Settings" }));
+    // Meanwhile a check has found that one is gone. The page still has the old answers.
+    let answer: (shelf: Shelf) => void = () => undefined;
+    routes["GET /migration/shelf"] = () => new Promise<Shelf>((resolve) => (answer = resolve));
+    routes["GET /migration"] = finished({ songs_moved: 2, missing: 1 });
+    await user.click(screen.getByRole("link", { name: "Segue" }));
+    await waitFor(() => {
+      expect(client.isFetching(queries.shelf)).toBe(1);
+    });
+    expect(screen.queryByText(CANCEL)).not.toBeInTheDocument();
+    act(() => {
+      answer(aShelf(["moved", "moved", "failed"]));
+    });
+    expect(await screen.findByText(/^1 song was moved, but is not on YouTube/)).toBeVisible();
+    expect(verdict(KEEP)).toBeVisible();
+  });
+});
+
+describe("Check again", () => {
+  test("is offered when a check did not happen, and first says what it can add", async () => {
+    const { routes, asked } = server(aShelf(["moved", "moved", "moved"]), {
+      spotify_checked: false,
+    });
+    const checking = aMove({ state: "checking", test_passed: true });
+    routes["POST /migration/start"] = checking;
+    const { user } = open("/finished");
+    await title();
+    expect(screen.getByText("Spotify was not read again.")).toBeVisible();
+    const what = screen.getByText(/also adds what is new on Spotify.*if you chose every playlist/);
+    const check = button("Check again");
+    expect(check).toHaveClass("main");
+    expect(what.compareDocumentPosition(check)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    routes["GET /migration"] = checking;
+    await user.click(check);
+    expect(asked).toContainEqual({ route: "POST /migration/start", body: undefined });
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/");
+    });
+    expect(await title()).toHaveTextContent("Checking that everything arrived.");
+  });
+
+  test.each([
+    ["Spotify", [{ ...spotify, status: "expired" as const }, google]],
+    ["Google", [spotify, { ...google, status: "expired" as const }]],
+  ])("needs access to %s", async (name, connections) => {
+    server(aShelf(["moved"]), { spotify_checked: false }, { connections });
+    open("/finished");
+    expect(await screen.findByText(`Access to ${name} has ended.`)).toBeVisible();
+    expect(screen.getByRole("link", { name: `Sign in to ${name} again` })).toHaveAttribute(
+      "href",
+      "/setup",
+    );
+    expect(screen.queryByRole("button", { name: "Check again" })).not.toBeInTheDocument();
+  });
+
+  test("is not needed while songs need a choice: a check follows by itself", async () => {
+    server(aShelf(["moved", "review"]), {}, { "GET /review": [aReviewSong(2)] });
+    const { user } = open("/finished");
+    await title();
+    expect(screen.queryByRole("button", { name: "Check again" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("link", { name: "Choose videos" }));
+    expect(window.location.pathname).toBe("/needs-you");
+    expect(await title()).toHaveTextContent("1 song needs your choice");
+    await user.click(screen.getByRole("link", { name: "Result" }));
+    expect(await title()).toHaveTextContent("1 of 2 songs is in YouTube Music.");
+  });
+
+  test("says why it was refused", async () => {
+    server(
+      aShelf(["moved"]),
+      {},
+      { "POST /migration/start": refuse(409, "Sign in to YouTube again.") },
+    );
+    const { user } = open("/finished");
+    await title();
+    await user.click(button("Check again"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Sign in to YouTube again.");
+  });
+});
+
+describe("Remove access and data asks first and says what is deleted", () => {
+  const dialog = async () => within(await screen.findByRole("dialog"));
+
+  test("and does nothing without a yes", async () => {
+    const { asked } = server(aShelf(["moved", "moved", "skipped"]));
+    const { user } = open("/finished");
+    await title();
+    expect(screen.getByText(/30 days at most/)).toBeVisible();
+    await user.click(button(REMOVE));
+    const ask = await dialog();
+    expect(ask.getByRole("heading")).toHaveTextContent("Remove access and data?");
+    expect(ask.getByText(/^This ends the move for good/)).toBeVisible();
+    expect(ask.getByText(/The song that is left goes onto your list/)).toBeVisible();
+    expect(ask.getByText(/your sign-ins.*everything that came from YouTube/)).toBeVisible();
+    expect(ask.getByText(/your list of songs.*add yourself.*download/)).toBeVisible();
+    const keep = ask.getByRole("button", { name: "Keep them" });
+    expect(keep).toHaveFocus();
+    await user.click(keep);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(button(REMOVE)).toHaveFocus();
+    expect(asked.map((one) => one.route)).not.toContain("POST /finish");
+  });
+
+  test("and then says that it is done", async () => {
+    const { routes, asked } = server(aShelf(["moved", "moved", "skipped"]));
+    routes["POST /finish"] = () => {
+      Object.assign(routes, cleanedUp(2, 3, { songs_skipped: 1 }));
+      return { google_access_revoked: true, restart_needed: false };
+    };
+    routes["GET /by-hand"] = [];
+    const { user } = open("/finished");
+    await title();
+    await user.click(button(REMOVE));
+    await user.click((await dialog()).getByRole("button", { name: REMOVE }));
+    const done = await screen.findByRole("heading", { name: "Access and data are removed" });
+    await waitFor(() => {
+      expect(done).toHaveFocus();
+    });
+    expect(asked.filter((one) => one.route === "POST /finish")).toHaveLength(1);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByText(/^Google has confirmed/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: REMOVE })).not.toBeInTheDocument();
+    expect(await title()).toHaveTextContent("2 of 3 songs are in YouTube Music.");
+    expect(verdict(CANCEL)).toBeVisible(); // it was so before, and nothing has changed
+    expect(screen.queryByRole("button", { name: "Check again" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /^Needs you/ })).not.toBeInTheDocument();
+  });
+
+  test("and says so if it is refused", async () => {
+    const busy = "The worker is still finishing its last step. Try again in a minute.";
+    server(aShelf(["moved"]), {}, { "POST /finish": refuse(409, busy) });
+    const { user } = open("/finished");
+    await title();
+    await user.click(button(REMOVE));
+    const ask = await dialog();
+    await user.click(ask.getByRole("button", { name: REMOVE }));
+    expect(await ask.findByRole("alert")).toHaveTextContent(busy);
+  });
+
+  test("and asks the server only once", async () => {
+    const { routes, asked } = server(aShelf(["moved"]));
+    routes["POST /finish"] = () => new Promise(() => undefined);
+    const { user } = open("/finished");
+    await title();
+    await user.click(button(REMOVE));
+    const ask = await dialog();
+    await user.click(ask.getByRole("button", { name: REMOVE }));
+    await user.click(ask.getByRole("button", { name: "Removing access and data" }));
+    expect(asked.filter((one) => one.route === "POST /finish")).toHaveLength(1);
+  });
+});
+
+describe("after the clean-up", () => {
+  test("songs that were not moved are on the by-hand list", async () => {
+    const byHand = { id: 1, kind: "song", name: "One", detail: "", url: null, done: false };
+    server(aShelf(), {}, { ...cleanedUp(4, 6, { songs_skipped: 1 }), "GET /by-hand": [byHand] });
+    open("/finished");
+    expect(await title()).toHaveTextContent("4 of 6 songs are in YouTube Music.");
+    expect(verdict(KEEP)).toBeVisible();
+    expect(screen.getByText("1 song was not moved.")).toBeVisible();
+    expect(screen.getByText("You also skipped 1 song.")).toBeVisible();
+    expect(await screen.findByRole("link", { name: /^1\s+song to add yourself$/ })).toHaveAttribute(
+      "href",
+      "/by-hand",
+    );
+    expect(screen.queryByRole("link", { name: /Choose/ })).not.toBeInTheDocument();
+  });
+
+  test("a move that ended halfway claims nothing", async () => {
+    const report = { spotify_checked: false, youtube_checked: false };
+    server(aShelf(), {}, cleanedUp(244, 1000, report));
+    open("/finished");
+    expect(await title()).toHaveTextContent("244 of 1,000 songs were added to YouTube Music.");
+    expect(screen.getByText(/^The move ended before its final check/)).toBeVisible();
+    expect(verdict(KEEP)).toBeVisible();
+  });
+
+  test("Google did not confirm it", async () => {
+    server(aShelf(), {}, cleanedUp(3, 3, { access_revoked: false }));
+    open("/finished");
+    await screen.findByRole("heading", { name: "Google hasn’t confirmed that the access is over" });
+    expect(screen.getByRole("link", { name: /^your account’s connections/ })).toHaveAttribute(
+      "href",
+      GOOGLE_PAGE,
+    );
+  });
+
+  test("Segue was never signed in to Google", async () => {
+    server(aShelf(), {}, cleanedUp(0, 3, { access_revoked: null }));
+    open("/finished");
+    expect(await screen.findByText(/had no access to Google/)).toBeVisible();
+    expect(screen.queryByText(/confirmed/)).not.toBeInTheDocument();
+  });
+
+  test("a restart finishes it", async () => {
+    server(aShelf(), {}, cleanedUp(3, 3, {}, true));
+    open("/finished");
+    expect(await screen.findByText("Restart Segue to finish deleting.")).toBeVisible();
+    expect(screen.queryByText(/are removed/)).not.toBeInTheDocument();
+  });
+});
+
+test("a move that goes on is not finished", async () => {
+  const { routes } = server(aShelf(["moved", "review"]));
+  open("/finished");
+  await title();
+  routes["GET /migration"] = aMove({ state: "running", test_passed: true });
+  act(() => {
+    FakeEventSource.send({ type: "state", state: "running", reason: null });
+  });
+  await waitFor(() => {
+    expect(window.location.pathname).toBe("/");
+  });
+  expect(await title()).toHaveTextContent("Today’s songs are moving.");
+});
+
+test("without an answer the page says why", async () => {
+  server(
+    aShelf(),
+    {},
+    { "GET /migration/shelf": refuse(500, "Something went wrong inside Segue.") },
+  );
+  open("/finished");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Something went wrong");
+  expect(screen.queryByText(CANCEL)).not.toBeInTheDocument();
+});

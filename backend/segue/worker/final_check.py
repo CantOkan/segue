@@ -6,7 +6,7 @@ After it the user cancels Spotify, so a song that is not on YouTube must show up
 import asyncio
 import logging
 from collections import Counter
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence, Set
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence, Set
 from dataclasses import asdict, dataclass, replace
 from functools import partial
 from itertools import batched, groupby
@@ -31,7 +31,7 @@ from segue.planner.order import CHOSEN, song_order
 from segue.planner.writes import sync_writes
 from segue.sources.base import ByHand, Library, Source
 from segue.worker.context import Context, PassEnded
-from segue.worker.status import song_statuses
+from segue.worker.status import SongStatus, song_statuses
 
 log = logging.getLogger(__name__)
 
@@ -72,6 +72,7 @@ class Report:
     repeats_refused: int  # playlist entries, not songs
     # Whether Google confirmed at the clean-up that Segue has no access any more. None before it.
     access_revoked: bool | None = None
+    songs_skipped: int = 0  # by the user; they are not in `songs_moved`
 
 
 async def final_check(context: Context, source: Source | None) -> Report | None:
@@ -127,7 +128,12 @@ def current_report(
         youtube_checked=youtube_checked,
         missing=session.scalars(missing).one(),
         repeats_refused=session.scalars(refused).one(),
+        songs_skipped=skipped_songs(statuses),
     )
+
+
+def skipped_songs(statuses: Mapping[int, SongStatus]) -> int:
+    return sum(1 for status in statuses.values() if status == "skipped")
 
 
 # ---- Spotify

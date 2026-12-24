@@ -10,7 +10,18 @@ class NoResizes {
   disconnect() {}
 }
 
-Element.prototype.scrollIntoView = () => {}; // jsdom has none
+// What jsdom does not have
+Element.prototype.scrollIntoView = () => {};
+let opener: Element | null = null;
+HTMLDialogElement.prototype.showModal = function () {
+  opener = document.activeElement;
+  this.open = true;
+};
+HTMLDialogElement.prototype.close = function () {
+  this.open = false;
+  if (opener instanceof HTMLElement) opener.focus();
+  this.dispatchEvent(new Event("close"));
+};
 
 beforeEach(() => {
   // Always the day before Christmas 2026, 15:00 in Istanbul: the days in `fakeApi.ts` are around it.
