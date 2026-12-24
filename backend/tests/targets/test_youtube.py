@@ -587,16 +587,17 @@ async def test_errors(
     assert error.message.endswith(".") and error.message[0].isupper()
 
 
-async def test_an_unexpected_reason_is_named_when_it_is_plain(
-    rig: Rig, fake_youtube: FakeYouTube
+async def test_an_unexpected_reason_is_only_in_the_log_and_only_when_it_is_plain(
+    rig: Rig, fake_youtube: FakeYouTube, caplog: pytest.LogCaptureFixture
 ) -> None:
-    fake_youtube.fail_next_call("videos.rate", 400, "somethingNew")
-    error = await failure_of(rig.youtube.like("AAAAAAAAAAA"))
-    assert error.message == "YouTube refused the request (somethingNew)."
-    for reason in ("has spaces!", "x" * 61, "with-dash", "digits123", ""):
+    for reason in ("somethingNew", "has spaces!", "x" * 61, "with-dash", "digits123", ""):
+        caplog.clear()
         fake_youtube.fail_next_call("videos.rate", 400, reason)
         error = await failure_of(rig.youtube.like("AAAAAAAAAAA"))
         assert error.message == "YouTube refused the request."
+        logged = [r.getMessage().strip() for r in caplog.records if r.name.startswith("segue")]
+        named = " somethingNew" if reason == "somethingNew" else ""
+        assert logged == [f"YouTube answered 400{named}"]
 
 
 async def test_answers_that_are_not_json_are_still_handled(

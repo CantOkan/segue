@@ -436,8 +436,7 @@ class YouTube(Target):
             return ServiceError(kind, message)
         if status == 401:
             return ServiceError("signed_out", _BY_REASON["authError"][1])
-        named = f" ({reason})" if reason else ""
-        return ServiceError("unknown", f"YouTube refused the request{named}.")
+        return ServiceError("unknown", "YouTube refused the request.")
 
 
 def video_id_from_link(text: str) -> str | None:
