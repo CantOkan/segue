@@ -7,7 +7,7 @@ import logging
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from segue.errors import ServiceError
+from segue.errors import NoConnection, ServiceError
 from segue.library import save_library
 from segue.models import Connection, Migration, MigrationState
 from segue.move.existing import ExistingPlaylists
@@ -28,6 +28,12 @@ SIGNED_IN = (
     "You signed in to Spotify again while the library was being read, so nothing was saved. "
     "Read it once more."
 )
+
+
+def _sentence(error: ServiceError) -> str:
+    if isinstance(error, NoConnection):
+        return error.message
+    return PROBLEMS.get(error.kind, PROBLEMS["unknown"])
 
 
 class LibraryReading:
@@ -108,7 +114,7 @@ class LibraryReading:
         except ServiceError as error:
             log.warning("reading the library failed: %s", error.kind)
             # After the end of the move, for example, there is no sign-in any more.
-            self.problem = self._in_vain(sign_ins) or PROBLEMS.get(error.kind, PROBLEMS["unknown"])
+            self.problem = self._in_vain(sign_ins) or _sentence(error)
         except Exception as error:
             log.warning("reading the library failed: %s", type(error).__name__)
             self.problem = SAVE_PROBLEM

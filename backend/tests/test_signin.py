@@ -300,10 +300,25 @@ async def test_a_refused_token_request_fails(rig: Rig) -> None:
     assert rig.connection("spotify") is None
 
 
-async def test_unreachable_service_fails_cleanly(rig: Rig) -> None:
+@pytest.mark.parametrize("error", [httpx.ReadTimeout, httpx.RemoteProtocolError])
+async def test_a_service_without_an_answer_fails_cleanly(
+    rig: Rig, error: type[httpx.TransportError]
+) -> None:
     callback = await rig.approve(rig.start("spotify"))
-    rig.internet.break_host("accounts.spotify.com")
+    rig.internet.break_host("accounts.spotify.com", error)
     assert await problem_of(rig, "spotify", callback["state"], callback["code"]) == "failed"
+
+
+@pytest.mark.parametrize("error", [httpx.ConnectError, httpx.ConnectTimeout])
+@pytest.mark.parametrize("host", ["accounts.spotify.com", "api.spotify.com"])
+async def test_no_way_to_the_service(
+    rig: Rig, host: str, error: type[httpx.TransportError]
+) -> None:
+    callback = await rig.approve(rig.start("spotify"))
+    rig.internet.break_host(host, error)
+    problem = await problem_of(rig, "spotify", callback["state"], callback["code"])
+    assert problem == "spotify_unreachable"
+    assert rig.connection("spotify") is None
 
 
 async def finish_problem(rig: Rig, service: Service) -> str:

@@ -1,7 +1,7 @@
 import type { Move, Shelf, ShelfSong } from "../../api/client";
 import { dayNumber, dayOf } from "../../copy/days";
 import { checkGoesOn, waiting } from "../../copy/limits";
-import { firstSentence, pauseReason } from "../../copy/move";
+import { firstSentence, noConnection, pauseReason } from "../../copy/move";
 import { count, number } from "../../copy/words";
 
 interface Facts {
@@ -37,9 +37,9 @@ export function headingOf({ move, shelf, isSignedIn, nextReset }: Facts): {
     return say(...firstSentence(reason));
   }
   if (move.state === "checking") {
-    const isWaiting = move.waiting_for === "tomorrow";
-    return say("Checking that everything arrived.", isWaiting ? checkGoesOn(nextReset) : "");
+    return say("Checking that everything arrived.", whyCheckWaits(move, nextReset));
   }
+  if (move.waiting_for === "connection") return say(noConnection);
   if (move.waiting_for === "youtube") {
     return say("YouTube asked Segue to slow down. It goes on by itself in a few minutes.");
   }
@@ -50,6 +50,11 @@ export function headingOf({ move, shelf, isSignedIn, nextReset }: Facts): {
     );
   }
   return say("Today’s songs are moving.");
+}
+
+function whyCheckWaits({ waiting_for }: Move, nextReset: Date): string {
+  if (waiting_for === "connection") return noConnection;
+  return waiting_for === "tomorrow" ? checkGoesOn(nextReset) : "";
 }
 
 /** When the move ends, or what it is that does not end by itself. */

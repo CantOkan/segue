@@ -1,11 +1,11 @@
 """Whole random moves over HTTP, from the first sign-in to the end of the final check. In the end
 YouTube has to hold what Spotify holds, and the report has to say what is really there.
 
-On the way there are crashes, lost answers, refusals, days with a small allowance, late decisions,
-and songs that come and go on Spotify; in some moves also a clock that jumps, and videos and
-playlists that are removed on YouTube. The number of the test decides everything, so a move that
-goes wrong goes wrong again. SEGUE_RANDOM_MOVES=1000-4000 plays others than usual, and
-SEGUE_ALL_TROUBLES=1 has every kind of trouble in each of them.
+On the way there are crashes, lost answers, hours without a connection, refusals, days with a small
+allowance, late decisions, and songs that come and go on Spotify; in some moves also a clock that
+jumps, and videos and playlists that are removed on YouTube. The number of the test decides
+everything, so a move that goes wrong goes wrong again. SEGUE_RANDOM_MOVES=1000-4000 plays others
+than usual, and SEGUE_ALL_TROUBLES=1 has every kind of trouble in each of them.
 """
 
 import asyncio
@@ -14,7 +14,7 @@ import os
 import random
 from collections import Counter, defaultdict
 from collections.abc import AsyncIterator, Callable, Iterable, Sequence
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -56,9 +56,35 @@ LINES = (
     "playlists.list",
     "videos.getRating",
 )
-TROUBLES = ("none", "crash", "crash", "crash", "lose", "lose", "error", "hide", "off", "conflict")
+TROUBLES = (
+    *("none", "crash", "crash", "crash", "lose", "lose", "error", "hide", "off", "conflict"),
+    *("no connection", "no connection"),
+)
+OUTAGES = (90, 700, 700, 3 * 3600, 26 * 3600)  # seconds
 JUMPS = (600, 5 * 3600, 2 * 86400 + 1234, 31 * 86400)  # seconds
 CALIFORNIA = ZoneInfo("America/Los_Angeles")
+
+
+class Outage:
+    """For a while, no connection to these hosts can be opened, or only now and then."""
+
+    def __init__(self, random: random.Random) -> None:
+        self._random = random
+        self.where = random.choice(["spotify", "google", "google", ""])  # "" is everywhere
+        self.seconds = random.choice(OUTAGES)
+        self._is_flaky = random.random() < 0.4
+        self._after = random.randint(0, 12)  # requests
+        self._ends: datetime | None = None
+        self.error = random.choice([httpx.ConnectError, httpx.ConnectTimeout])
+
+    def meets(self, request: httpx.Request, now: datetime) -> bool:
+        if self.where not in request.url.host:
+            return False
+        if self._after > 0:
+            self._after -= 1
+            return False
+        self._ends = self._ends or now + timedelta(seconds=self.seconds)
+        return now < self._ends and not (self._is_flaky and self._random.random() < 0.5)
 
 
 class Line(httpx.AsyncBaseTransport):
@@ -69,8 +95,14 @@ class Line(httpx.AsyncBaseTransport):
         self._clock = clock
         self.received: dict[date, Counter[str]] = defaultdict(Counter)
         self.then: tuple[int, Callable[[], Any]] | None = None  # after so many requests, do this
+        self._outage: Outage | None = None
+
+    def cut(self, outage: Outage | None) -> None:
+        self._outage = outage
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        if self._outage is not None and self._outage.meets(request, self._clock.now):
+            raise self._outage.error("no way", request=request)
         path = request.url.path
         if path.startswith("/youtube/v3") and not path.endswith("/channels"):
             day = (self._clock.now - timedelta(minutes=5)).astimezone(CALIFORNIA).date()
@@ -165,6 +197,10 @@ class RandomMove:
         elif what == "conflict":
             times = self.random.randint(1, 3)
             youtube.fail_next_call("playlistItems.insert", 409, "SERVICE_UNAVAILABLE", times=times)
+        elif what == "no connection":
+            outage = Outage(random.Random(self.random.random()))
+            self.say("to", outage.where or "anywhere", "for", outage.seconds)
+            self.line.cut(outage)
         if self.sometimes(0.2):
             requests = self.random.randint(1, 30)
             self.say("pause after", requests)
@@ -301,6 +337,7 @@ class RandomMove:
         youtube = self.rig.youtube
         youtube._queued.clear()
         youtube._crash, youtube._lose_answer, self.line.then = None, False, None
+        self.line.cut(None)
         has_checked_again = False
         for _ in range(20):
             await self.run_to("finished", is_quiet=True)

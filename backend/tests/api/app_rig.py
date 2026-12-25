@@ -25,7 +25,7 @@ from segue.main import create_app
 from segue.models import Match, Migration, SourceList, Track, Write
 
 ARTIST = "Paper Lanterns"  # invented
-NAP = 60  # the worker's sleep between two days; everything shorter only moves the clock
+NAP = 60  # the worker's sleep between two days; every other one only moves the clock
 RATE = "/youtube/v3/videos/rate"
 SEARCH = "/youtube/v3/search"
 PLAYLISTS = "/youtube/v3/playlists"
@@ -101,7 +101,7 @@ class AppRig:
     async def sleep(self, seconds: float) -> None:
         if self.on_sleep is not None:
             self.on_sleep(seconds)
-        if seconds < NAP:
+        if seconds < NAP or self.app.state.runner.waiting_for == "connection":
             self.clock.advance(seconds)
             await asyncio.sleep(0)
             return

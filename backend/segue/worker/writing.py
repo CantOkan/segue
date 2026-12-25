@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from segue.errors import ErrorKind, ServiceError
+from segue.errors import ErrorKind, NoConnection, ServiceError
 from segue.models import Entry, Match, SourceList, Write, WriteKind, WriteState
 from segue.ref_code import reference
 from segue.worker.context import MAX_EQUAL_FAILURES, RETRY_DELAYS, Context, PassEnded
@@ -47,6 +47,14 @@ class _Job:
     entry_id: int | None
     appends: bool  # to a playlist that was there before the move
     playlist_id: str | None  # the target playlist, once it exists
+
+
+@dataclass(frozen=True)
+class _Earlier:
+    """What a write says about the tries before this one."""
+
+    attempts: int
+    video_id: str | None
 
 
 class Writer:
@@ -235,10 +243,21 @@ class Writer:
         contents.append(job.video_id)
 
     async def _send[T](self, job: _Job, request: Callable[[], Awaitable[T]]) -> T:
+        earlier = _Earlier(0, None)
+
+        def before() -> None:
+            nonlocal earlier
+            earlier = self._mark_sending(job)
+
+        async def send() -> T:
+            try:
+                return await request()
+            except NoConnection:
+                self._was_not_sent(job, earlier)
+                raise
+
         try:
-            return await self._context.call(
-                request, playlist_id=job.playlist_id, before=lambda: self._mark_sending(job)
-            )
+            return await self._context.call(send, playlist_id=job.playlist_id, before=before)
         except (ServiceError, PassEnded):
             with self._context.sessions.begin() as session:
                 _put_back(session, job)
@@ -312,21 +331,32 @@ class Writer:
 
     # ---- saving
 
-    def _mark_sending(self, job: _Job) -> None:
+    def _mark_sending(self, job: _Job) -> _Earlier:
         """The last look at what the user decided: an outdated job is not sent."""
+        this = update(Write).where(Write.id == job.write_id)
         with self._context.sessions.begin() as session:
-            session.execute(  # first, for the lock (see _put_back)
-                update(Write)
-                .where(Write.id == job.write_id)
-                .values(
-                    state="sending",
-                    attempts=Write.attempts + 1,
-                    video_id=None if job.kind == "playlist" else job.video_id,
-                )
-            )
+            attempts, video_id = session.execute(  # first, for the lock (see _put_back)
+                this.values(state="sending").returning(Write.attempts, Write.video_id)
+            ).one()
             match = session.get(Match, job.track_id)
             if match is None or match.state != "matched" or _is_outdated(session, job):
                 raise _Outdated  # which undoes the change
+            sent_video = None if job.kind == "playlist" else job.video_id
+            session.execute(this.values(attempts=attempts + 1, video_id=sent_video))
+        return _Earlier(attempts, video_id)
+
+    def _was_not_sent(self, job: _Job, earlier: _Earlier) -> None:
+        """Nothing of this try can have arrived, so it does not count. An earlier one may have: the
+        write is looked for then, before it is sent again.
+
+        If the write is not `sending` any more, the user has just started it over.
+        """
+        with self._context.sessions.begin() as session:
+            session.execute(
+                update(Write)
+                .where(Write.id == job.write_id, Write.state == "sending")
+                .values(state="waiting", attempts=earlier.attempts, video_id=earlier.video_id)
+            )
 
     def _finish(
         self,

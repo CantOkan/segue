@@ -3,7 +3,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from segue.allowance.ledger import Allowance
 from segue.db import open_database
@@ -68,6 +68,39 @@ def test_100_searches_then_stop(allowance: Allowance) -> None:
     assert "search" in error.message.lower()
     assert allowance.searches_left() == 0
     allowance.take_write()  # searches are counted apart from units
+
+
+def test_a_charge_can_be_given_back(allowance: Allowance, sessions) -> None:  # type: ignore[no-untyped-def]
+    for take in (allowance.take_search, allowance.take_read, allowance.take_write):
+        take()
+        allowance.give_back(take())
+    with sessions() as session:
+        row = session.scalars(select(AllowanceDay)).one()
+        assert (row.searches, row.read_units, row.write_units) == (1, 1, 50)
+
+
+def test_a_charge_goes_back_to_the_day_it_was_taken_from(
+    allowance: Allowance, moment: Moment
+) -> None:
+    taken = [allowance.take_search(), allowance.take_write()]
+    moment.set("2026-12-24T08:05Z")
+    allowance.take_search()
+    allowance.take_write()
+    for one in taken:
+        allowance.give_back(one)
+    assert (allowance.searches_left(), allowance.writes_left()) == (99, 195)
+    moment.set("2026-12-23T12:00Z")
+    assert (allowance.searches_left(), allowance.writes_left()) == (100, 196)
+
+
+def test_giving_back_after_the_clean_up_changes_nothing(allowance: Allowance, sessions) -> None:  # type: ignore[no-untyped-def]
+    taken = allowance.take_search()
+    with sessions.begin() as session:
+        session.execute(delete(AllowanceDay))
+    allowance.give_back(taken)
+    allowance.take_write()
+    allowance.give_back(taken)
+    assert allowance.searches_left() == 100
 
 
 def test_new_day_starts_full(allowance: Allowance, moment: Moment) -> None:

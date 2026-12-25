@@ -219,14 +219,13 @@ describe("during the test", () => {
     );
   });
 
-  test("a wait is explained", async () => {
-    server({ state: "testing", waiting_for: "youtube" });
+  test.each([
+    ["youtube", "YouTube asked Segue to slow down. It goes on by itself in a few minutes."],
+    ["connection", "No connection to YouTube. Segue tries again every few minutes."],
+  ] as const)("a wait for the %s is explained", async (what, sentence) => {
+    server({ state: "testing", waiting_for: what });
     open("/test");
-    expect(
-      await screen.findByText(
-        "YouTube asked Segue to slow down. It goes on by itself in a few minutes.",
-      ),
-    ).toBeVisible();
+    expect(await screen.findByText(sentence)).toBeVisible();
   });
 
   test("a wait for tomorrow says when", async () => {

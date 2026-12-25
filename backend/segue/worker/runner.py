@@ -3,7 +3,7 @@
 import asyncio
 import logging
 from dataclasses import asdict
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import update
 from sqlalchemy.orm import Session, sessionmaker
@@ -29,6 +29,7 @@ log = logging.getLogger(__name__)
 TEST_SONGS = 5
 TEST_SONGS_LOOKED_AT = 15
 NAP = 60  # seconds
+CONNECTION_NAPS = (1, 2, 4, 5)  # before each new try to reach YouTube; then always the last
 MAX_ERRORS = 10  # unexpected ones in a row
 
 
@@ -156,6 +157,7 @@ class Runner:
         self._woken.clear()  # before reading the state, so that no change is missed
         self._state = state = self._context.migration_state()
         if state not in ACTIVE_STATES:
+            self._context.set_waiting_for(None)
             await self._woken.wait()
             return
         # Taken before the pass: one that runs past midnight has a new allowance to use at once.
@@ -172,6 +174,8 @@ class Runner:
             self._idle.set()
         if reason == "allowance":
             await self._wait_until(reset)
+        elif reason == "connection":
+            await self._wait_for_connection()
         elif reason in ("signed_out", "repeated_failures"):
             self._change_state(state, "paused", kind)
         elif reason == "done" and state == "testing":
@@ -187,6 +191,18 @@ class Runner:
                 await self._nap()
         finally:
             self._context.set_waiting_for(None)
+
+    async def _wait_for_connection(self) -> None:
+        """Wait a few minutes, or until something wakes the worker. Then it tries again, for as long
+        as it takes. The interface says that it waits until YouTube answers."""
+        context = self._context
+        context.set_waiting_for("connection")
+        naps = CONNECTION_NAPS[min(context.tries_to_connect, len(CONNECTION_NAPS)) - 1]
+        end = context.clock() + timedelta(seconds=naps * NAP)
+        for _ in range(naps):  # not by the clock alone, which can be set back
+            if self._woken.is_set() or context.clock() >= end:
+                return
+            await self._nap()
 
     async def _nap(self) -> None:
         """Sleep a minute at most, so that a computer that was asleep notices the new day."""

@@ -22,7 +22,7 @@ from starlette.types import ASGIApp
 _HERE = Path(__file__).parent
 sys.path[:0] = [str(_HERE), str(_HERE / "api")]
 
-from app_rig import RATE, SEARCH, AppRig  # noqa: E402
+from app_rig import NAP, RATE, SEARCH, AppRig  # noqa: E402
 from app_rig import until as until  # noqa: E402
 from conftest import (  # noqa: E402
     GOOGLE_CLIENT_ID,
@@ -79,6 +79,7 @@ class SlowInternet(Internet):
             GOOGLE_PAGES: httpx.ASGITransport(app=youtube),
         }
         self.spotify_host = urlparse(settings.spotify_api_url).hostname or ""
+        self.youtube_host = urlparse(settings.youtube_api_url).hostname or ""
         self._youtube = youtube
         self.seconds_per_search = 0.0
         self.searches_until_stop: int | None = None  # after so many, YouTube stops to answer
@@ -106,6 +107,13 @@ class SlowInternet(Internet):
 class LiveRig(AppRig):
     clock: LiveClock
     internet: SlowInternet
+
+    async def sleep(self, seconds: float) -> None:
+        """Whoever looks at a missing connection has time for it."""
+        if seconds == NAP and self.app.state.runner.waiting_for == "connection":
+            await asyncio.sleep(seconds)
+        else:
+            await super().sleep(seconds)
 
 
 @asynccontextmanager

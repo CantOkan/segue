@@ -4,6 +4,7 @@ import { Link, Navigate } from "react-router";
 import { type Connection, type Move, type Service, api } from "../api/client";
 import { queries } from "../api/queries";
 import { waiting } from "../copy/limits";
+import { noConnection } from "../copy/move";
 import { count } from "../copy/words";
 import { Button } from "../ui/Button";
 import { Notice } from "../ui/Notice";
@@ -173,6 +174,7 @@ export function Test() {
       {view === "testing" && move.data.waiting_for === "youtube" && (
         <p>YouTube asked Segue to slow down. It goes on by itself in a few minutes.</p>
       )}
+      {view === "testing" && move.data.waiting_for === "connection" && <p>{noConnection}</p>}
       {view === "question" && (
         <>
           <TestSongs songs={songs} />

@@ -16,6 +16,7 @@ STATES = {
     "tenth_day": "running",
     "waiting": "running",
     "signed_out": "paused",
+    "no_connection": "running",
     "needs_you": "finished",
     "finished_unchecked": "finished",
     "one_left": "finished",
@@ -30,6 +31,7 @@ AFTER_THE_TEST = (
     "waiting",
     "paused",
     "signed_out",
+    "no_connection",
     "needs_you",
     "checking",
     "finished",
@@ -48,6 +50,7 @@ async def test_every_scene_is_in_its_state(name: str, tmp_path: Path) -> None:
         assert move["account_name"] == (None if name == "cleaned_up" else "Jane Doe")
         assert move["cleaned_up"] == (name == "cleaned_up")
         assert move["test_passed"] == (name in AFTER_THE_TEST)
+        assert (move["waiting_for"] == "connection") == (name == "no_connection")
         assert (move["pause_reason"] == "signed_out") == (name in ("paused_test", "signed_out"))
 
 

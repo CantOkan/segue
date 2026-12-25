@@ -63,6 +63,13 @@ describe("while the move is on", () => {
     );
   });
 
+  test("there is no connection", () => {
+    expect(heading({ waiting_for: "connection" })).toEqual({
+      title: "No connection to YouTube. Segue tries again every few minutes.",
+      lead: "244 of 1,000 songs moved. Expected to finish on Sat 2 Jan.",
+    });
+  });
+
   test("the last day is today", () => {
     expect(heading({}, { shelf: { finishes_at: "2026-12-24T18:00:00Z" } }).lead).toBe(
       "244 of 1,000 songs moved. Expected to finish today.",
@@ -108,6 +115,14 @@ describe("while it checks", () => {
     );
     expect(title).toBe("Checking that everything arrived.");
     expect(lead).toMatch(/^YouTube’s limit for today is used up\. The check goes on at 11:05\. /);
+  });
+});
+
+test("a check without a connection says that it waits", () => {
+  const all = { ...aShelf(["moved", "moved"]), finishes_at: null };
+  expect(heading({ state: "checking", waiting_for: "connection" }, { shelf: all })).toEqual({
+    title: "Checking that everything arrived.",
+    lead: "No connection to YouTube. Segue tries again every few minutes. 2 of 2 songs moved.",
   });
 });
 

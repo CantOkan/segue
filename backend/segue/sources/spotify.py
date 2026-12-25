@@ -13,7 +13,7 @@ import httpx
 
 from segue.clock import Sleep
 from segue.config import Settings
-from segue.errors import ServiceError
+from segue.errors import CANNOT_CONNECT, NoConnection, ServiceError
 from segue.signin import SignIns
 from segue.sources.base import ByHand, Library, ReadList, Source, SourceSong
 
@@ -438,9 +438,10 @@ class Spotify(Source):
                     params=params,
                     headers={"Authorization": f"Bearer {token}"},
                 )
-            except httpx.TransportError:  # includes timeouts
+            except httpx.TransportError as error:  # includes timeouts
                 failures += 1
-                await self._wait_or_give_up(failures, 2**failures)
+                problem = NoConnection("Spotify") if isinstance(error, CANNOT_CONNECT) else _busy()
+                await self._wait_or_give_up(failures, 2**failures, problem)
                 continue
             except httpx.HTTPError:
                 raise _unknown() from None
@@ -462,9 +463,11 @@ class Spotify(Source):
             else:
                 return response
 
-    async def _wait_or_give_up(self, failures: int, seconds: float) -> None:
+    async def _wait_or_give_up(
+        self, failures: int, seconds: float, problem: ServiceError | None = None
+    ) -> None:
         if failures >= MAX_TRIES:
-            raise _busy()
+            raise problem or _busy()
         await self._sleep(seconds)
 
     @staticmethod

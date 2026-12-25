@@ -1,8 +1,9 @@
 """YouTube Music through the YouTube Data API.
 
 Every request goes through `YouTube._call`, which charges the daily allowance before it sends
-and turns each failure into a `ServiceError`. Apart from one more try after a rejected token,
-nothing is retried here: the worker waits and tries again.
+and turns each failure into a `ServiceError`. The charge comes back only if there was no way to
+YouTube at all (`NoConnection`). Apart from one more try after a rejected token, nothing is retried
+here: the worker waits and tries again.
 """
 
 import logging
@@ -14,9 +15,9 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 
-from segue.allowance.ledger import Allowance
+from segue.allowance.ledger import Allowance, Charge
 from segue.config import Settings
-from segue.errors import ErrorKind, ServiceError
+from segue.errors import CANNOT_CONNECT, ErrorKind, NoConnection, ServiceError
 from segue.matching.clean import credits_from_description
 from segue.matching.score import Video
 from segue.signin import SignIns
@@ -35,7 +36,7 @@ MAX_TITLE = 150
 MAX_DESCRIPTION_BYTES = 5_000  # YouTube counts bytes
 UNTITLED = "Untitled playlist"
 
-Charge = Literal["search", "read", "write"]
+Use = Literal["search", "read", "write"]  # of the allowance
 
 _ID = re.compile(r"[A-Za-z0-9_-]{11}")
 _REASON = re.compile(r"[A-Za-z]{1,60}")
@@ -354,7 +355,7 @@ class YouTube(Target):
         self,
         method: str,
         path: str,
-        charge: Charge,
+        use: Use,
         *,
         params: dict[str, Any],
         body: dict[str, Any] | None = None,
@@ -363,7 +364,7 @@ class YouTube(Target):
         token = await self._signins.token("youtube")
         retried = False
         while True:
-            self._take(charge)
+            charge = self._take(use)
             try:
                 response = await self._http.request(
                     method,
@@ -372,6 +373,9 @@ class YouTube(Target):
                     json=body,
                     headers={"Authorization": f"Bearer {token}"},
                 )
+            except CANNOT_CONNECT:
+                self._allowance.give_back(charge)
+                raise NoConnection("YouTube") from None
             except (httpx.TransportError, httpx.DecodingError):  # includes timeouts
                 # A write may have landed: "busy" makes the worker look before it writes again.
                 raise ServiceError("busy", _BUSY) from None
@@ -386,16 +390,15 @@ class YouTube(Target):
             retried = True
             token = await self._signins.token("youtube", rejected=token)
         if not 200 <= response.status_code < 300:
-            raise self._failure(response, charge)
+            raise self._failure(response, use)
         return self._parsed(response, empty_ok)
 
-    def _take(self, charge: Charge) -> None:
-        if charge == "search":
-            self._allowance.take_search()
-        elif charge == "read":
-            self._allowance.take_read()
-        else:
-            self._allowance.take_write()
+    def _take(self, use: Use) -> Charge:
+        if use == "search":
+            return self._allowance.take_search()
+        if use == "read":
+            return self._allowance.take_read()
+        return self._allowance.take_write()
 
     @staticmethod
     def _parsed(response: httpx.Response, empty_ok: bool) -> dict[str, Any]:
@@ -411,18 +414,18 @@ class YouTube(Target):
             raise _unknown()
         return body
 
-    def _failure(self, response: httpx.Response, charge: Charge) -> ServiceError:
+    def _failure(self, response: httpx.Response, use: Use) -> ServiceError:
         """What a refused request means. YouTube's own words are never passed on."""
         status = response.status_code
         reason = _reason(response)
         log.warning("YouTube answered %s %s", status, reason or "")
         is_quota = reason in ("quotaExceeded", "dailyLimitExceeded")
         is_daily_limit = _is_daily_limit(response)
-        if is_daily_limit and charge == "search" and not is_quota:
+        if is_daily_limit and use == "search" and not is_quota:
             # Some searches still get through after this, so the worker decides when it is over.
             return ServiceError("busy", _SEARCH_LIMIT, daily_limit=True)
         if is_quota or is_daily_limit:
-            self._allowance.mark_spent("searches" if charge == "search" else "units")
+            self._allowance.mark_spent("searches" if use == "search" else "units")
             reset = self._allowance.next_reset().strftime("%Y-%m-%d %H:%M")
             return ServiceError("allowance", _ALLOWANCE.format(reset=reset))
         if (

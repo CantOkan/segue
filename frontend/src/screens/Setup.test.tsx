@@ -517,6 +517,14 @@ describe("a sign-in that failed", () => {
     ],
     ["expired_link", "The sign-in took too long, or Segue was restarted meanwhile. Connect again."],
     ["denied", "You didn’t give permission, so nothing was connected. Connect again and allow access."],
+    [
+      "youtube_unreachable",
+      "Segue can’t reach YouTube right now. Check this computer’s internet connection, then connect again.",
+    ],
+    [
+      "spotify_unreachable",
+      "Segue can’t reach Spotify right now. Check this computer’s internet connection, then connect again.",
+    ],
     ["failed", FAILED],
     ["constructor", FAILED], // not a code
   ])("%s", async (code, text) => {

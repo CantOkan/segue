@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
@@ -12,6 +13,7 @@ from segue.models import AllowanceDay
 from segue.targets.base import Limits
 
 Bucket = Literal["searches", "units"]
+Column = Literal["searches", "read_units", "write_units"]
 
 # This computer's clock can be ahead of YouTube's. A request sent before YouTube starts its new
 # day is refused, and that refusal would then count as the end of the whole new day.
@@ -24,10 +26,20 @@ _UNITS_GONE = (
 )
 
 
+@dataclass(frozen=True)
+class Charge:
+    """What one request was charged, and on which day."""
+
+    day: date
+    column: Column
+    cost: int
+
+
 class Allowance:
     """Counts what is sent to YouTube against its daily allowance.
 
-    A request is charged before it is sent, so a crash can only over-count.
+    A request is charged before it is sent, so a crash can only over-count. The charge of one that
+    cannot have been sent is given back.
     Days start shortly after midnight in the limits' time zone.
     """
 
@@ -37,36 +49,46 @@ class Allowance:
         self._clock = clock
         self._zone = ZoneInfo(limits.timezone)
 
-    def take_search(self) -> None:
+    def take_search(self) -> Charge:
         row = AllowanceDay
-        self._take(
+        return self._take(
             "searches",
+            1,
             row.searches_spent == 0,
             row.searches + 1 <= self._limits.searches_per_day,
-            values={"searches": row.searches + 1},
         )
 
-    def take_read(self) -> None:
+    def take_read(self) -> Charge:
         row = AllowanceDay
         cost = self._limits.read_cost
-        self._take(
-            "units",
+        return self._take(
+            "read_units",
+            cost,
             row.units_spent == 0,
             row.write_units + row.read_units + cost <= self._limits.units_per_day,
-            values={"read_units": row.read_units + cost},
         )
 
-    def take_write(self) -> None:
+    def take_write(self) -> Charge:
         row = AllowanceDay
         cost = self._limits.write_cost
         limits = self._limits
-        self._take(
-            "units",
+        return self._take(
+            "write_units",
+            cost,
             row.units_spent == 0,
             row.write_units + cost <= limits.units_per_day - limits.units_for_reads,
             row.write_units + row.read_units + cost <= limits.units_per_day,
-            values={"write_units": row.write_units + cost},
         )
+
+    def give_back(self, charge: Charge) -> None:
+        """Only for a request of which nothing can have arrived."""
+        column = getattr(AllowanceDay, charge.column)
+        with self._sessions.begin() as session:
+            session.execute(
+                update(AllowanceDay)
+                .where(AllowanceDay.day == charge.day, column >= charge.cost)
+                .values({charge.column: column - charge.cost})
+            )
 
     def mark_spent(self, bucket: Bucket) -> None:
         """YouTube said the allowance is gone: stop until the next reset."""
@@ -117,22 +139,20 @@ class Allowance:
         # Writing first takes SQLite's write lock, so what follows cannot interleave.
         session.execute(insert(AllowanceDay).values(day=day).on_conflict_do_nothing())
 
-    def _take(
-        self,
-        bucket: Bucket,
-        *conditions: ColumnElement[bool],
-        values: dict[str, ColumnElement[int]],
-    ) -> None:
+    def _take(self, column: Column, cost: int, *conditions: ColumnElement[bool]) -> Charge:
         today = self.today()
         with self._sessions.begin() as session:
             self._ensure_row(session, today)
             result = session.execute(
-                update(AllowanceDay).where(AllowanceDay.day == today, *conditions).values(values)
+                update(AllowanceDay)
+                .where(AllowanceDay.day == today, *conditions)
+                .values({column: getattr(AllowanceDay, column) + cost})
             )
             taken = result.rowcount == 1  # type: ignore[attr-defined]
         if not taken:
-            template = _SEARCHES_GONE if bucket == "searches" else _UNITS_GONE
+            template = _SEARCHES_GONE if column == "searches" else _UNITS_GONE
             raise ServiceError("allowance", template.format(reset=self._reset_text()))
+        return Charge(today, column, cost)
 
     def _reset_text(self) -> str:
         return self.next_reset().strftime("%Y-%m-%d %H:%M")

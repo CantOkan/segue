@@ -656,7 +656,7 @@ export interface components {
             /** Pause Reason */
             pause_reason: ("busy" | "allowance" | "signed_out" | "no_channel" | "video_removed" | "rating_disabled" | "playlist_full" | "playlist_gone" | "already_there" | "not_found_at_check" | "unknown") | null;
             /** Waiting For */
-            waiting_for: ("youtube" | "tomorrow") | null;
+            waiting_for: ("youtube" | "tomorrow" | "connection") | null;
             /** Account Name */
             account_name: string | null;
             /** Test Passed */

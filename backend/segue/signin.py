@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from segue.clock import Clock
 from segue.config import Settings
 from segue.crypto import Vault
-from segue.errors import ServiceError, VaultError
+from segue.errors import CANNOT_CONNECT, NoConnection, ServiceError, VaultError
 from segue.models import Connection, Migration
 from segue.move.new_account import plan_for_new_channel
 
@@ -31,7 +31,16 @@ log = logging.getLogger(__name__)
 
 Service = Literal["spotify", "youtube"]
 SERVICES: tuple[Service, ...] = ("spotify", "youtube")
-ProblemCode = Literal["expired_link", "denied", "no_channel", "api_off", "other_account", "failed"]
+ProblemCode = Literal[
+    "expired_link",
+    "denied",
+    "no_channel",
+    "api_off",
+    "other_account",
+    "spotify_unreachable",
+    "youtube_unreachable",
+    "failed",
+]
 
 GOOGLE_SCOPE = "https://www.googleapis.com/auth/youtube"
 SPOTIFY_SCOPE = (
@@ -41,7 +50,12 @@ _STATE_LIFETIME = timedelta(minutes=10)
 _MAX_WAITING = 20
 _REFRESH_MARGIN = 60  # seconds before expiry at which a new access token is fetched
 _DEFAULT_LIFETIME = 3600
-_NAMES = {"spotify": "Spotify", "youtube": "Google"}
+_NAMES = {"spotify": "Spotify", "youtube": "Google"}  # where one signs in
+_SERVICES = {"spotify": "Spotify", "youtube": "YouTube"}  # what for
+_UNREACHABLE: dict[Service, ProblemCode] = {
+    "spotify": "spotify_unreachable",
+    "youtube": "youtube_unreachable",
+}
 _NO_KEYS = {
     "spotify": "Segue doesn't know the client ID of your Spotify app. Paste it first.",
     "youtube": "Segue doesn't know the client ID and secret of your Google app. Paste them first.",
@@ -298,6 +312,8 @@ class SignIns:
             data["client_secret"] = waiting.keys.client_secret
         try:
             response = await self._http.post(self._token_url(service), data=data)
+        except CANNOT_CONNECT:
+            raise SignInProblem(_UNREACHABLE[service]) from None
         except httpx.HTTPError:
             raise SignInProblem("failed") from None
         body = _json(response)
@@ -320,6 +336,8 @@ class SignIns:
             response = await self._http.get(
                 url, params=params, headers={"Authorization": f"Bearer {access_token}"}
             )
+        except CANNOT_CONNECT:
+            raise SignInProblem(_UNREACHABLE[service]) from None
         except httpx.HTTPError:
             raise SignInProblem("failed") from None
         if service == "youtube":
@@ -439,7 +457,7 @@ class SignIns:
         log.warning("%s needs a new sign-in", _NAMES[service])
 
     async def token(self, service: Service, *, rejected: str | None = None) -> str:
-        """A working access token. Raises ServiceError "signed_out" or "busy".
+        """A working access token. Raises ServiceError "signed_out" or "busy", or NoConnection.
 
         Pass `rejected` when the service refused a token: if it is still the saved one it is
         renewed whatever its expiry, otherwise the saved (newer) one is returned.
@@ -490,6 +508,8 @@ class SignIns:
         busy = ServiceError("busy", f"{_NAMES[service]} is busy. Try again in a moment.")
         try:
             response = await self._http.post(self._token_url(service), data=data)
+        except CANNOT_CONNECT:
+            raise NoConnection(_SERVICES[service]) from None
         except httpx.HTTPError:
             raise busy from None
         if response.status_code == 429 or response.status_code >= 500:

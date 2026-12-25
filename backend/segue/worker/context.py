@@ -9,15 +9,15 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from segue.allowance.ledger import Allowance
 from segue.clock import Clock, Sleep
-from segue.errors import ErrorKind, ServiceError
+from segue.errors import ErrorKind, NoConnection, ServiceError
 from segue.models import Migration, MigrationState, Track
 from segue.targets.base import Target
 from segue.worker.events import Events
 from segue.worker.status import SongStatus, song_statuses
 
-StopReason = Literal["done", "allowance", "signed_out", "repeated_failures", "paused"]
+StopReason = Literal["done", "allowance", "signed_out", "repeated_failures", "connection", "paused"]
 ActiveState = Literal["testing", "running", "checking"]
-WaitingFor = Literal["youtube", "tomorrow"]
+WaitingFor = Literal["youtube", "tomorrow", "connection"]
 
 ACTIVE_STATES: tuple[MigrationState, ...] = get_args(ActiveState)
 RETRY_DELAYS = (2, 4, 8, 16, 32)  # seconds, after "busy"
@@ -59,8 +59,10 @@ class Context:
         self.sleep = sleep
         self.events = events
         # Why nothing moves although the move is on: YouTube refused a search and is asked again
-        # in a few minutes, or the day's allowance for the next step is used up.
+        # in a few minutes, the day's allowance for the next step is used up, or there is no way
+        # to YouTube at all.
         self.waiting_for: WaitingFor | None = None
+        self.tries_to_connect = 0  # that failed since the last answer
 
     def set_waiting_for(self, what: WaitingFor | None) -> None:
         if what != self.waiting_for:
@@ -92,7 +94,8 @@ class Context:
         """The only way to the target.
 
         `before` runs once it is sure that the request is made. A `ServiceError` that comes
-        out of here is about this request; what stops everything comes out as `PassEnded`.
+        out of here is about this request; what stops everything comes out as `PassEnded`. So does
+        a missing connection: it is nobody's failure, and whatever was asked for is still to do.
 
         Name the playlist that the request is about, if it is about one. YouTube can answer "not
         found" for a moment, so `playlist_gone` is only believed when the playlist is not listed
@@ -102,8 +105,12 @@ class Context:
         if before is not None:
             before()
         try:
-            return await request()
+            answer = await request()
+        except NoConnection:
+            self.tries_to_connect += 1
+            raise PassEnded("connection") from None
         except ServiceError as error:
+            self._is_connected()
             if error.kind in _ENDS_THE_PASS:
                 raise PassEnded(_ENDS_THE_PASS[error.kind], error.kind) from None
             if error.kind == "playlist_gone" and playlist_id is not None:
@@ -111,8 +118,17 @@ class Context:
                 if any(playlist.id == playlist_id for playlist in listed):
                     raise ServiceError("busy", "YouTube lost sight of a playlist.") from None
             raise
+        else:
+            self._is_connected()
+            return answer
         finally:
             self.events.publish({"type": "allowance"})
+
+    def _is_connected(self) -> None:
+        """Only now: while the worker tried again, the interface went on saying that it waits."""
+        self.tries_to_connect = 0
+        if self.waiting_for == "connection":
+            self.set_waiting_for(None)
 
     async def retry_while_busy[T](self, ask: Callable[[], Awaitable[T]]) -> T:
         """Ask, and as long as the target is busy wait and ask again. `ask` uses `call`.

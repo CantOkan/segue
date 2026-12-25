@@ -186,6 +186,14 @@ async def signed_out(rig: LiveRig) -> None:
     await rig.until_state("paused")
 
 
+async def no_connection(rig: LiveRig) -> None:
+    """In the middle of day 3, the computer loses its connection."""
+    await running(rig)
+    rig.internet.break_host(rig.internet.youtube_host)
+    rig.internet.go_on.set()
+    await until(lambda: rig.app.state.runner.waiting_for == "connection")
+
+
 async def needs_you(rig: LiveRig) -> None:
     """The songs of the first day are done. YouTube was not sure about some and refused three, so
     this fits best with the library `unsure`."""
@@ -273,6 +281,7 @@ SCENES: dict[str, Callable[[LiveRig], Awaitable[None]]] = {
         waiting,
         paused,
         signed_out,
+        no_connection,
         needs_you,
         checking,
         finished,

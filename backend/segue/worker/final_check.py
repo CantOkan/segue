@@ -4,6 +4,7 @@ After it the user cancels Spotify, so a song that is not on YouTube must show up
 """
 
 import asyncio
+import contextlib
 import logging
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence, Set
@@ -16,7 +17,7 @@ from sqlalchemy import ColumnElement, and_, distinct, func, or_, select, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
-from segue.errors import ErrorKind, ServiceError
+from segue.errors import ErrorKind, NoConnection, ServiceError
 from segue.library import added_later_key, save_library
 from segue.models import (
     ByHandItem,
@@ -39,6 +40,7 @@ log = logging.getLogger(__name__)
 ADDED_LATER = "Added on Spotify after you chose what to move"
 _VIDEOS_AT_ONCE = 50  # so that a pause, or a busy answer, costs no more than that
 _SECOND_LOOK_AFTER = 5  # seconds, so that one short fault does not spoil both looks
+_SPOTIFY_DELAYS = (60, 120, 240)  # seconds between the tries, if only Spotify cannot be reached
 _CHUNK = 500
 
 _FINISHED: tuple[WriteState, ...] = ("done", "already_there")
@@ -166,7 +168,7 @@ async def _read_spotify(context: Context, source: Source | None) -> _Reading:
     if source is None:
         return _Reading()
     try:
-        library = await source.read(lambda _message: context.check_active())
+        library = await _library_of(context, source)
         context.check_active()
         has_more = await asyncio.to_thread(_add_new, context.sessions, library)
         return _Reading(has_more, library.complete, _read_in_part(library))
@@ -177,6 +179,23 @@ async def _read_spotify(context: Context, source: Source | None) -> _Reading:
         cause = error.kind if isinstance(error, ServiceError) else type(error).__name__
         log.warning("Spotify could not be checked: %s", cause)
         return _Reading()
+
+
+async def _library_of(context: Context, source: Source) -> Library:
+    """Without a way to Spotify, look whether there is one to YouTube. If not, the whole check waits
+    for the connection. If only Spotify is out of reach, it is tried a few times more."""
+
+    def progress(_message: str) -> None:
+        context.check_active()
+
+    for delay in _SPOTIFY_DELAYS:
+        try:
+            return await source.read(progress)
+        except NoConnection:
+            with contextlib.suppress(ServiceError):  # which is an answer, too
+                await context.call(context.target.playlists)
+        await context.wait(delay)
+    return await source.read(progress)
 
 
 def _read_in_part(library: Library) -> list[str]:

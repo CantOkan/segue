@@ -79,13 +79,13 @@ async def test_a_short_outage_fails_only_the_songs_that_met_it(
     rig.library(playlists={"Mix": titles, "More": tunes(25)[20:]})
     await match_all(rig)
 
-    async def lose_connection(send: Callable[[], Awaitable[Any]]) -> Any:
-        internet.break_host(youtube(rig))
+    async def no_answers(send: Callable[[], Awaitable[Any]]) -> Any:
+        internet.break_host(youtube(rig), httpx.ReadTimeout)
         end = rig.clock() + timedelta(seconds=200)
         rig.on_sleep = lambda _: internet.mend_host(youtube(rig)) if rig.clock() >= end else None
         return await send()
 
-    around(rig, monkeypatch, "create_playlist", 1, lose_connection)
+    around(rig, monkeypatch, "create_playlist", 1, no_answers)
     assert await rig.runner.run_once() == "done"
     assert {rig.status(t) for t in titles[:3]} == {"failed"}  # 62 seconds of retries each
     assert rig.on_youtube("Mix") == titles[3:]
@@ -102,7 +102,7 @@ async def test_a_full_outage_pauses_the_move_before_it_fails_a_list(
     if not is_new:
         rig.append_to("Mix")
     await match_all(rig)
-    internet.break_host(youtube(rig))
+    internet.break_host(youtube(rig), httpx.ReadTimeout)
     async with running(rig):
         await until(lambda: rig.migration()[0] == "paused")
     assert rig.migration() == ("paused", "busy")

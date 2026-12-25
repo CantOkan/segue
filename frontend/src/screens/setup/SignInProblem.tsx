@@ -12,6 +12,8 @@ const TEXTS: Record<string, ReactNode> = {
   expired_link: "The sign-in took too long, or Segue was restarted meanwhile. Connect again.",
   denied: "You didn’t give permission, so nothing was connected. Connect again and allow access.",
   failed: FAILED,
+  spotify_unreachable: unreachable("Spotify"),
+  youtube_unreachable: unreachable("YouTube"),
   api_off: (
     <>
       YouTube Data API v3 isn’t enabled in your Google project.{" "}
@@ -23,6 +25,10 @@ const TEXTS: Record<string, ReactNode> = {
   other_account:
     "You signed in with a different account than before, and a move can’t change accounts halfway. Connect again with the account it started with.",
 };
+
+function unreachable(service: string): string {
+  return `Segue can’t reach ${service} right now. Check this computer’s internet connection, then connect again.`;
+}
 
 export function SignInProblem() {
   const [address, setAddress] = useSearchParams();

@@ -1,5 +1,10 @@
 from typing import Literal
 
+import httpx
+
+# Raised before anything of a request is sent: no such name, no answer, or not the right computer.
+CANNOT_CONNECT = (httpx.ConnectError, httpx.ConnectTimeout)
+
 ErrorKind = Literal[
     "busy",
     "allowance",
@@ -24,6 +29,16 @@ class ServiceError(Exception):
         self.message = message
         # With "busy": the day's searches are running out. Some may still get through.
         self.daily_limit = daily_limit
+
+
+class NoConnection(ServiceError):
+    """There is no way to the service, so nothing of this request can have arrived there."""
+
+    def __init__(self, service: str) -> None:
+        super().__init__(
+            "busy",
+            f"Segue can't reach {service} right now. Check this computer's internet connection.",
+        )
 
 
 class NotPossible(Exception):

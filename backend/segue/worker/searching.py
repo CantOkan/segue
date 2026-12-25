@@ -148,7 +148,8 @@ class Searcher:
                         context.set_waiting_for("youtube")
                 is_over = context.allowance.today() == day
         finally:
-            context.set_waiting_for(None)
+            if context.waiting_for == "youtube":
+                context.set_waiting_for(None)
         context.allowance.mark_spent("searches")
         context.events.publish({"type": "allowance"})
         raise PassEnded("allowance", "allowance")

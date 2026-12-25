@@ -1,5 +1,5 @@
 import logging
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -8,13 +8,14 @@ import pytest
 from conftest import StepClock, connect_youtube
 from fakes import Internet
 from fakes.youtube import PROJECT_NUMBER, FakeVideo, FakeYouTube, daily_limit_error
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from segue.allowance.ledger import Allowance
 from segue.config import Settings
 from segue.crypto import Vault
 from segue.db import open_database
-from segue.errors import ServiceError
+from segue.errors import NoConnection, ServiceError
 from segue.models import AllowanceDay
 from segue.signin import SignIns
 from segue.targets.youtube import (
@@ -387,16 +388,48 @@ async def test_like(rig: Rig, fake_youtube: FakeYouTube) -> None:
 # ---- the allowance ---------------------------------------------------------------------------
 
 
+def calls(rig: Rig) -> list[Awaitable[object]]:
+    """One for each charge."""
+    youtube = rig.youtube
+    return [
+        youtube.search("dreams"),
+        youtube.like("AAAAAAAAAAA"),
+        youtube.liked_among(["AAAAAAAAAAA"]),
+    ]
+
+
+@pytest.mark.parametrize(
+    "error", [httpx.ReadTimeout, httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError]
+)
 async def test_charges_before_sending(
-    rig: Rig, fake_youtube: FakeYouTube, internet: Internet, settings: Settings
+    rig: Rig, fake_youtube: FakeYouTube, internet: Internet, error: type[httpx.TransportError]
 ) -> None:
-    internet.break_host("www.googleapis.com", httpx.ConnectError)
-    assert (await failure_of(rig.youtube.search("dreams"))).kind == "busy"
-    assert (await failure_of(rig.youtube.like("AAAAAAAAAAA"))).kind == "busy"
-    assert (await failure_of(rig.youtube.liked_among(["AAAAAAAAAAA"]))).kind == "busy"
+    internet.break_host("www.googleapis.com", error)
+    for call in calls(rig):
+        failure = await failure_of(call)
+        assert failure.kind == "busy"
+        assert not isinstance(failure, NoConnection)  # it may have arrived
     row = rig.row()
     assert (row.searches, row.write_units, row.read_units) == (1, 50, 1)
     assert fake_youtube.requests_to(SEARCH) == []
+
+
+@pytest.mark.parametrize("host", ["www.googleapis.com", "oauth2.googleapis.com"])
+@pytest.mark.parametrize("error", [httpx.ConnectError, httpx.ConnectTimeout])
+async def test_what_cannot_have_arrived_is_not_charged(
+    rig: Rig, internet: Internet, clock: StepClock, host: str, error: type[httpx.TransportError]
+) -> None:
+    clock.advance(2 * 3600)  # so that a new token is needed
+    internet.break_host(host, error)
+    for call in calls(rig):
+        failure = await failure_of(call)
+        assert isinstance(failure, NoConnection)
+        assert failure.message == (
+            "Segue can't reach YouTube right now. Check this computer's internet connection."
+        )
+    assert (rig.allowance.searches_left(), rig.allowance.writes_left()) == (100, 196)
+    with rig.sessions() as session:
+        assert sum(day.read_units for day in session.scalars(select(AllowanceDay))) == 0
 
 
 async def test_nothing_is_sent_when_the_allowance_refuses(

@@ -128,6 +128,8 @@ export function pauseReason(reason: Move["pause_reason"], isSignedIn: boolean): 
   }
 }
 
+export const noConnection = "No connection to YouTube. Segue tries again every few minutes.";
+
 /** The first sentence, and everything after it. */
 export function firstSentence(text: string): [string, string] {
   const end = text.indexOf(". ");
