@@ -58,6 +58,7 @@ from segue.worker.final_check import Report, final_check
 pytestmark = pytest.mark.anyio
 
 ALL_BUSY = [2, 4, 8, 16, 32]
+LOST = ("failed", "not_found_at_check")
 ADDED_LATER = "Added on Spotify after you chose what to move"
 
 
@@ -754,6 +755,82 @@ async def test_a_video_is_not_removed_while_nobody_can_confirm_it(rig: Rig) -> N
     assert ends(rig, "One", "like") == [("done", None)]
 
 
+def rated(rig: Rig, *titles: str) -> dict[str, Any]:
+    """YouTube's answer when it knows only of the likes of these songs."""
+    return {"items": [{"videoId": rig.video_id(title), "rating": "like"} for title in titles]}
+
+
+def listed(rig: Rig, *titles: str) -> dict[str, Any]:
+    """YouTube's answer when it shows only these entries of a playlist."""
+    videos = [{"videoId": rig.video_id(title)} for title in titles]
+    return {"items": [{"snippet": {"resourceId": video}} for video in videos]}
+
+
+@pytest.mark.parametrize("found", [["One", "Two"], ["One"], []])
+async def test_likes_that_one_answer_leaves_out_are_looked_for_again(
+    rig: Rig, found: list[str]
+) -> None:
+    await moved(rig, ["One", "Two"])
+    rig.sleeps.clear()
+    before = len(asked_for(rig, RATINGS))
+    rig.fake.answer_next_call("videos.getRating", rated(rig, *found))
+    assert await check(rig) == Report(2, 2, 0, False, True, 0, 0)
+    left_out = {rig.video_id(title) for title in {"One", "Two"} - set(found)}
+    assert asked_for(rig, RATINGS)[before:] == [{"v-One", "v-Two"}, left_out][: 1 + bool(left_out)]
+    assert rig.sleeps == [5] * bool(left_out)
+
+
+@pytest.mark.parametrize(
+    "first", [["One", "Two", "One"], ["One", "Two"], ["Two", "One"], ["One"], ["Two"], []]
+)
+async def test_entries_that_one_answer_leaves_out_are_looked_for_again(
+    rig: Rig, first: list[str]
+) -> None:
+    await moved(rig, [], {"Mix": ["One", "Two", "One"]})
+    rig.sleeps.clear()
+    before = len(rig.fake.requests_to(ITEMS))
+    rig.fake.answer_next_call("playlistItems.list", listed(rig, *first))
+    assert await check(rig) == Report(2, 2, 0, False, True, 0, 0)
+    looks = 1 if len(first) == 3 else 2
+    assert len(rig.fake.requests_to(ITEMS)) == before + looks
+    assert rig.sleeps == [5] * (looks - 1)
+
+
+async def test_two_answers_that_each_leave_out_something_else_cost_no_song(rig: Rig) -> None:
+    await moved(rig, ["Three", "Four"], {"Mix": ["One", "Two"]})
+    rig.fake.answer_next_call("videos.getRating", rated(rig, "Three"))
+    rig.fake.answer_next_call("videos.getRating", rated(rig, "Four"))
+    rig.fake.answer_next_call("playlistItems.list", listed(rig, "One"))
+    rig.fake.answer_next_call("playlistItems.list", listed(rig, "Two"))
+    assert await check(rig) == Report(4, 4, 0, False, True, 0, 0)
+
+
+async def test_what_two_answers_leave_out_is_missing(rig: Rig) -> None:
+    await moved(rig, ["Three", "Four"], {"Mix": ["One", "Two"]})
+    remove(rig, "Mix", "Two")
+    rig.fake.likes.remove("v-Four")
+    rig.sleeps.clear()
+    assert await check(rig) == Report(2, 4, 0, False, True, 2, 0)
+    assert rig.sleeps == [5, 5]
+    assert ends(rig, "Two", "entry") + ends(rig, "Four", "like") == [LOST, LOST]
+
+
+@pytest.mark.parametrize("endpoint", ["videos.getRating", "playlistItems.list"])
+async def test_nothing_is_missing_while_nobody_can_confirm_it(rig: Rig, endpoint: str) -> None:
+    await moved(rig, ["One"], {"Mix": ["Two"]})
+    rig.fake.answer_next_call(endpoint, {"items": []})
+    rig.fake.answer_next_call(endpoint, {"error": "odd"}, status=400)
+    with pytest.raises(ServiceError):
+        await check(rig)
+    assert rig.status("One") == rig.status("Two") == "moved"
+
+    rig.on_sleep = lambda _: rig.set_state("paused")
+    rig.fake.answer_next_call(endpoint, {"items": []})
+    with pytest.raises(PassEnded):
+        await check(rig)
+    assert rig.status("One") == rig.status("Two") == "moved"
+
+
 async def test_a_video_that_came_back_is_compared_again(rig: Rig) -> None:
     await moved(rig, ["One", "Two"], {"Mix": ["One", "Two"]})
     for title in ("One", "Two"):
@@ -973,7 +1050,7 @@ async def test_what_cannot_be_read_does_not_hide_other_losses(rig: Rig, endpoint
     likes_failed = [] if endpoint == "videos.getRating" else ["One"]
     failed = [t for t in ("One", "Two", "Three", "Four") if rig.status(t) == "failed"]
     assert failed == [*likes_failed, "Three", "Four"]
-    assert rig.sleeps == []
+    assert set(rig.sleeps) == {5}  # the second looks, and no wait for the odd answer
     assert await check(rig) == Report(1, 4, 0, False, True, 3, 0)
 
 

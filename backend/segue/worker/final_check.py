@@ -453,9 +453,18 @@ async def _unusable(context: Context, videos: Iterable[str]) -> set[str]:
 
 
 async def _check_likes(context: Context, writes: dict[str, list[int]]) -> None:
-    liked = await _ask(context, lambda: context.target.liked_among(list(writes)))
-    _mark_missing(context, _writes_of(writes, writes.keys() - liked), "not_found_at_check")
-    _take_back(context, _writes_of(writes, writes.keys() & liked))
+    """As with the videos, a like is only missing if two answers say so."""
+    missing = await _not_liked(context, writes)
+    if missing:
+        await context.sleep(_SECOND_LOOK_AFTER)
+        missing = await _not_liked(context, missing)
+    _mark_missing(context, _writes_of(writes, missing), "not_found_at_check")
+    _take_back(context, _writes_of(writes, writes.keys() - missing))
+
+
+async def _not_liked(context: Context, videos: Iterable[str]) -> set[str]:
+    asked = sorted(videos)
+    return set(asked) - await _ask(context, partial(context.target.liked_among, asked))
 
 
 def _writes_of(writes: dict[str, list[int]], videos: Set[str]) -> list[int]:
@@ -463,30 +472,36 @@ def _writes_of(writes: dict[str, list[int]], videos: Set[str]) -> list[int]:
 
 
 async def _check_playlist(context: Context, entries: Sequence[_Sent]) -> None:
+    """As with the videos, an entry is only missing if two answers say so."""
+    writes = [entry.write_id for entry in entries]
+    try:
+        missing = _without_a_copy(entries, await _contents(context, entries[0].playlist_id))
+        if missing:
+            await context.sleep(_SECOND_LOOK_AFTER)
+            missing &= _without_a_copy(entries, await _contents(context, entries[0].playlist_id))
+    except ServiceError as error:
+        if error.kind != "playlist_gone":
+            raise
+        _mark_missing(context, writes, "playlist_gone")
+        return
+    _mark_missing(context, sorted(missing), "not_found_at_check")
+    _take_back(context, [write_id for write_id in writes if write_id not in missing])
+
+
+def _without_a_copy(entries: Sequence[_Sent], contents: Sequence[str]) -> set[int]:
     """Every entry needs its own copy of its video in the playlist.
 
     Except a repeat that YouTube refused: it added none, so any copy at all is enough for it.
     """
-    try:
-        contents = await _contents(context, entries[0].playlist_id)
-    except ServiceError as error:
-        if error.kind != "playlist_gone":
-            raise
-        _mark_missing(context, [entry.write_id for entry in entries], "playlist_gone")
-        return
     copies = Counter(contents)
     left = Counter(contents)
-    there: list[int] = []
-    missing: list[int] = []
+    missing: set[int] = set()
     for entry in entries:  # by position, so that the last ones find no copy left
         if (copies if entry.was_refused else left)[entry.video_id] <= 0:
-            missing.append(entry.write_id)
-            continue
-        there.append(entry.write_id)
-        if not entry.was_refused:
+            missing.add(entry.write_id)
+        elif not entry.was_refused:
             left[entry.video_id] -= 1
-    _mark_missing(context, missing, "not_found_at_check")
-    _take_back(context, there)
+    return missing
 
 
 async def _contents(context: Context, playlist_id: str | None) -> list[str]:
