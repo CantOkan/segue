@@ -1,20 +1,22 @@
-import type { ReviewSong } from "../../api/client";
+import type { Decision, ReviewSong } from "../../api/client";
 import { playingTime } from "../../copy/songs";
 import { Choice } from "./Choice";
+import { Refusal } from "./Refusal";
 import { SongTitle, titleId } from "./SongTitle";
+import type { Sent } from "./useSent";
 
 interface Props {
   songs: ReviewSong[];
   /** The one whose videos are shown. */
   openId: number | undefined;
   canSkip?: boolean;
+  sent: ReadonlyMap<number, Sent>;
   onOpen: (id: number) => void;
-  askAgain: () => Promise<unknown>;
-  onDecided: (id: number) => void;
+  onDecide: (song: ReviewSong, what: Decision) => void;
 }
 
 /** Songs that wait for a choice. One is open, and the others are rows that open. */
-export function ReviewSongs({ songs, openId, canSkip = true, onOpen, ...actions }: Props) {
+export function ReviewSongs({ songs, openId, canSkip = true, sent, onOpen, onDecide }: Props) {
   return (
     <ul className="rows needs">
       {songs.map((song) =>
@@ -28,9 +30,9 @@ export function ReviewSongs({ songs, openId, canSkip = true, onOpen, ...actions 
               song={song}
               titleId={titleId(song.track_id)}
               canSkip={canSkip}
-              askAgain={actions.askAgain}
-              onDecided={() => {
-                actions.onDecided(song.track_id);
+              sent={sent.get(song.track_id)}
+              onDecide={(what) => {
+                onDecide(song, what);
               }}
             />
           </li>
@@ -49,6 +51,7 @@ export function ReviewSongs({ songs, openId, canSkip = true, onOpen, ...actions 
                 <span className="time">{playingTime(song.duration_s)}</span>
               </button>
             </h3>
+            <Refusal sent={sent.get(song.track_id)} />
           </li>
         ),
       )}

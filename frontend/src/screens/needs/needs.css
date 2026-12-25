@@ -10,6 +10,11 @@
   margin-top: 6px;
 }
 
+/* About songs that are not on the page any more: it belongs to the text above. */
+.needs-you.gone {
+  margin-top: 24px;
+}
+
 .needs-you .spotify img {
   margin-top: 28px;
 }
@@ -144,6 +149,15 @@
 
 .needs-you .needs form > .notice {
   margin-top: 14px;
+}
+
+.needs-you .needs [role="status"] {
+  display: inline-block;
+}
+
+/* What was refused after the song had been closed */
+.needs-you .needs h3 + .notice {
+  padding-bottom: 10px;
 }
 
 /* Songs that failed. Their mark is what they look like on the shelf. */

@@ -42,7 +42,7 @@ function server(
     "POST /failures/retry": ({ track_ids }: { track_ids: number[] }) => {
       const tried = track_ids.length > 0 ? track_ids : failed.map((song) => song.track_id);
       for (const id of tried) decided(id)();
-      return { songs: tried.length };
+      return { songs: tried.length, left_out: 0 };
     },
     ...more,
   });
@@ -255,6 +255,235 @@ describe("one song after the other", () => {
   });
 });
 
+/** An answer that comes when the test says so. */
+function later(routes: Record<string, unknown>, route: string) {
+  const answers: (() => void)[] = [];
+  const now = routes[route];
+  routes[route] = (body: unknown) =>
+    new Promise((resolve) => {
+      answers.push(() => {
+        resolve(typeof now === "function" ? (now as (body: unknown) => unknown)(body) : now);
+      });
+    });
+  return async () => {
+    await waitFor(() => {
+      expect(answers).toHaveLength(1);
+    });
+    await act(async () => {
+      answers[0]?.();
+      await new Promise((done) => setTimeout(done, 20));
+    });
+  };
+}
+const heading = (name: string) => screen.getByRole("heading", { name });
+const closed = (name: string) => screen.getByRole("button", { name: new RegExp(`^${name}`) });
+
+describe("an answer that comes late", () => {
+  const songs = {
+    review: [1, 2, 3].map((id) => aReviewSong(id)),
+    failed: [aFailedSong(4, "busy")],
+  };
+
+  test("does not close the song that the user has opened since then", async () => {
+    const { routes } = server(songs);
+    const answer = later(routes, "POST /review/1");
+    const { user } = open("/needs-you");
+    await user.click(await screen.findByRole("radio", { name: /^Video 1a/ }));
+    await user.click(button("Use this match"));
+    await user.click(closed("Tune 3"));
+    await user.click(screen.getByRole("radio", { name: /^Video 3b/ }));
+    await answer();
+    expect(await title()).toHaveTextContent("2 songs need your choice, 1 could not be moved");
+    expect(screen.getByRole("radio", { name: /^Video 3b/ })).toBeChecked();
+    expect(screen.getByRole("radio", { name: /^Video 3b/ })).toHaveFocus();
+  });
+
+  test("opens the next song, but takes the focus from nothing else", async () => {
+    const { routes } = server(songs);
+    const answer = later(routes, "POST /review/1");
+    const { user } = open("/needs-you");
+    await user.click(await screen.findByRole("radio", { name: /^Video 1a/ }));
+    await user.click(button("Use this match"));
+    act(() => {
+      button("Retry Tune 4").focus();
+    });
+    await answer();
+    await openSong("Tune 2");
+    expect(button("Retry Tune 4")).toHaveFocus();
+  });
+
+  test("gives the focus to the next song if nothing else has it", async () => {
+    const { routes } = server(songs);
+    const answer = later(routes, "POST /review/1");
+    const { user } = open("/needs-you");
+    await user.click(await screen.findByRole("radio", { name: /^Video 1a/ }));
+    await user.click(button("Use this match"));
+    await user.click(document.body);
+    expect(document.body).toHaveFocus();
+    await answer();
+    await openSong("Tune 2");
+    expect(heading("Tune 2")).toHaveFocus();
+  });
+
+  test("the same for a retry", async () => {
+    const { routes } = server({ ...songs, failed: [4, 5].map((id) => aFailedSong(id, "busy")) });
+    const answer = later(routes, "POST /failures/retry");
+    const { user } = open("/needs-you");
+    await user.click(await screen.findByRole("button", { name: "Retry Tune 4" }));
+    await user.click(closed("Tune 2"));
+    await answer();
+    expect(await title()).toHaveTextContent("3 songs need your choice, 1 could not be moved");
+    expect(screen.getByRole("group", { name: "Tune 2" })).toBeVisible();
+    expect(heading("Tune 2")).toHaveFocus();
+  });
+
+  test("while a link is checked the page says so, and the buttons of the song wait", async () => {
+    const { routes, asked } = server(songs);
+    const answer = later(routes, "POST /review/1");
+    const { user } = open("/needs-you");
+    await user.click(await screen.findByRole("radio", { name: /^Paste/ }));
+    const status = within(
+      screen.getByRole("group", { name: "Tune 1" }).closest("li") as HTMLElement,
+    );
+    expect(status.getByRole("status")).toBeEmptyDOMElement(); // it is there before its text
+    await user.type(screen.getByRole("textbox"), `${LINK}{Enter}`);
+    expect(await screen.findByText("Checking the link…")).toHaveAttribute("role", "status");
+    for (const name of ["Use this match", "Skip this song"]) {
+      expect(button(name)).toHaveAttribute("aria-disabled", "true");
+      await user.click(button(name));
+    }
+    // It says so, too, if the user has looked at another song meanwhile.
+    await user.click(closed("Tune 2"));
+    expect(screen.queryByText("Checking the link…")).not.toBeInTheDocument();
+    await user.click(closed("Tune 1"));
+    expect(screen.getByText("Checking the link…")).toBeVisible();
+    expect(screen.getByRole("textbox")).toHaveValue(LINK);
+    await answer();
+    await openSong("Tune 2");
+    expect(heading("Tune 2")).toHaveFocus();
+    expect(posted(asked)).toEqual([["POST /review/1", { link: LINK }]]);
+  });
+});
+
+describe("a refusal", () => {
+  const two = { review: [aReviewSong(1), aReviewSong(2)] };
+  const DECIDED = "This song doesn't need a decision any more. Reload the page.";
+
+  test("that comes when another song is open stands on the closed row", async () => {
+    const { routes } = server(two);
+    const works = routes["POST /review/1"];
+    routes["POST /review/1"] = refuse(422, NOT_A_LINK);
+    const answer = later(routes, "POST /review/1");
+    const { user } = open("/needs-you");
+    await user.click(await screen.findByRole("radio", { name: /^Paste/ }));
+    await user.type(screen.getByRole("textbox"), "Layla{Enter}");
+    await user.click(closed("Tune 2"));
+    await user.click(screen.getByRole("radio", { name: /^Video 2a/ }));
+    await answer();
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(`Tune 1: ${NOT_A_LINK}`);
+    expect(alert.closest("li")).toContainElement(closed("Tune 1"));
+    expect(screen.getByRole("radio", { name: /^Video 2a/ })).toHaveFocus();
+
+    // Whoever opens it again finds the link and what is wrong with it.
+    await user.click(closed("Tune 1"));
+    const field = screen.getByRole("textbox", { name: "YouTube link" });
+    expect(field).toHaveValue("Layla");
+    expect(field).toHaveAccessibleDescription(new RegExp(`^${NOT_A_LINK}`));
+    expect(heading("Tune 1")).toHaveFocus();
+    routes["POST /review/1"] = works;
+    await user.clear(field);
+    await user.type(field, `${LINK}{Enter}`);
+    await openSong("Tune 2");
+    expect(screen.queryByText(new RegExp(NOT_A_LINK))).not.toBeInTheDocument();
+  });
+
+  test("does not take the focus from another row", async () => {
+    const { routes } = server(
+      { ...two, failed: [aFailedSong(4, "busy")] },
+      {},
+      { "POST /review/1": refuse(422, NOT_A_LINK) },
+    );
+    const answer = later(routes, "POST /review/1");
+    const { user } = open("/needs-you");
+    await user.click(await screen.findByRole("radio", { name: /^Paste/ }));
+    await user.type(screen.getByRole("textbox"), "Layla{Enter}");
+    act(() => {
+      button("Retry Tune 4").focus();
+    });
+    await answer();
+    expect(await screen.findByText(NOT_A_LINK)).toBeVisible();
+    expect(button("Retry Tune 4")).toHaveFocus();
+  });
+
+  test("for a song that was decided in another window stands above the list", async () => {
+    const { routes } = server(two);
+    routes["POST /review/1"] = () => {
+      routes["GET /review"] = two.review.slice(1);
+      return refuse(409, DECIDED);
+    };
+    const { user } = open("/needs-you");
+    await user.click(await screen.findByRole("radio", { name: /^Video 1a/ }));
+    await user.click(button("Use this match"));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("“Tune 1” was already decided in another window.");
+    expect(await title()).toHaveTextContent("1 song needs your choice");
+    expect(alert.compareDocumentPosition(screen.getByRole("region", { name: "To review" }))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(screen.queryByText(DECIDED)).not.toBeInTheDocument();
+    // It has been read when the user goes on.
+    await openSong("Tune 2");
+    await user.click(button("Skip this song"));
+    await waitFor(() => {
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+  });
+
+  test("after a clean-up in another window is told as it is", async () => {
+    const over = "This move is finished and its data was removed.";
+    const { routes } = server(two);
+    routes["POST /review/1"] = () => {
+      routes["GET /review"] = [];
+      routes["GET /migration"] = aMove({ state: "finished", cleaned_up: true });
+      return refuse(409, over);
+    };
+    const { user } = open("/needs-you");
+    await user.click(await screen.findByRole("button", { name: "Skip this song" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(over);
+  });
+
+  test("is forgotten when all songs are tried again", async () => {
+    const both = [aFailedSong(1, "busy"), aFailedSong(2, "busy")];
+    const { routes } = server({ failed: both });
+    const works = routes["POST /failures/retry"];
+    routes["POST /failures/retry"] = refuse(503, "YouTube is busy right now.");
+    const { user } = open("/needs-you");
+    await user.click(await screen.findByRole("button", { name: "Retry Tune 1" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Tune 1: YouTube is busy");
+    routes["POST /failures/retry"] = works;
+    await user.click(button("Retry all"));
+    await waitFor(async () => {
+      expect(await title()).toHaveTextContent("Nothing needs you right now.");
+    });
+    routes["GET /failures"] = both; // they have failed once more
+    send({ type: "song", id: 1, status: "failed" });
+    await screen.findByRole("button", { name: "Retry Tune 1" });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("of a retry stands above the list if the song is gone", async () => {
+    const { routes } = server({ failed: [aFailedSong(1, "busy"), aFailedSong(2, "busy")] });
+    routes["POST /failures/retry"] = () => {
+      routes["GET /failures"] = [aFailedSong(2, "busy")];
+      return refuse(503, "YouTube is busy right now. Try again in a little while.");
+    };
+    const { user } = open("/needs-you");
+    await user.click(await screen.findByRole("button", { name: "Retry Tune 1" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("“Tune 1” was already decided");
+  });
+});
+
 describe("the order of the likes", () => {
   const note = "Songs you approve now will appear nearer the top of your likes.";
 
@@ -361,6 +590,53 @@ describe("songs that failed", () => {
     ).toBeVisible();
   });
 
+  test("Retry all says how many songs were left out because YouTube did not answer", async () => {
+    const [removed, busy] = [
+      [1, 2].map((id) => aFailedSong(id, "video_removed")),
+      aFailedSong(3, "busy"),
+    ];
+    const { routes } = server({ failed: [...removed, busy] });
+    const works = routes["POST /failures/retry"];
+    routes["POST /failures/retry"] = () => {
+      routes["GET /failures"] = removed;
+      return { songs: 1, left_out: 2 };
+    };
+    const { user } = open("/needs-you");
+    await user.click(await screen.findByRole("button", { name: "Retry all" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "2 songs were left out because YouTube didn’t answer. Try them again in a few minutes.",
+    );
+    expect(await title()).toHaveTextContent("2 songs could not be moved");
+    routes["POST /failures/retry"] = works;
+    await user.click(button("Retry all"));
+    await waitFor(async () => {
+      expect(await title()).toHaveTextContent("Nothing needs you right now.");
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("the only song that was left out", async () => {
+    const removed = aFailedSong(1, "video_removed");
+    const { routes } = server({ failed: [removed, aFailedSong(2, "busy")] });
+    routes["POST /failures/retry"] = () => {
+      routes["GET /failures"] = [removed];
+      return { songs: 1, left_out: 1 };
+    };
+    const { user } = open("/needs-you");
+    await user.click(await screen.findByRole("button", { name: "Retry all" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "1 song was left out because YouTube didn’t answer. Try it again in a few minutes.",
+    );
+    // With another video it is not left out any more.
+    await user.click(button("Choose another match for Tune 1"));
+    await user.click(screen.getByRole("radio", { name: /^Video 1a/ }));
+    await user.click(button("Use this match"));
+    await waitFor(async () => {
+      expect(await title()).toHaveTextContent("Nothing needs you right now.");
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   test("why a retry was refused stands next to that song", async () => {
     const busy = "YouTube is busy right now. Try again in a little while.";
     server(
@@ -434,6 +710,60 @@ describe("a link from the shelf", () => {
     await openSong("Tune 2");
     expect(screen.getByRole("heading", { name: "Tune 2" })).toHaveFocus();
     expect(asked.map((one) => one.route)).not.toContain("GET /skipped"); // not needed
+  });
+
+  test("the page never goes away again, whatever is decided", async () => {
+    const { asked } = server(songs);
+    const { user } = open("/needs-you#song-2");
+    await openSong("Tune 2");
+    const page = await title();
+    await user.click(button("Skip this song"));
+    await openSong("Tune 1");
+    expect(heading("Tune 1")).toHaveFocus();
+    await user.click(button("Skip this song"));
+    await waitFor(() => {
+      expect(page).toHaveTextContent("2 songs could not be moved");
+    });
+    expect(page).toHaveFocus();
+    expect(page).toBeInTheDocument();
+    expect(asked.map((one) => one.route)).not.toContain("GET /skipped");
+  });
+
+  test("after the last song the focus is on the heading", async () => {
+    server({ review: songs.review.slice(0, 1) });
+    const { user } = open("/needs-you#song-1");
+    await openSong("Tune 1");
+    const page = await title();
+    await user.click(button("Skip this song"));
+    await waitFor(() => {
+      expect(page).toHaveTextContent("Nothing needs you right now.");
+    });
+    expect(page).toHaveFocus();
+  });
+
+  test("to another song while the page is open does not empty it", async () => {
+    const { routes } = server(songs);
+    const answer = later(routes, "GET /skipped");
+    open("/needs-you#song-2");
+    await openSong("Tune 2");
+    const page = await title();
+    act(() => {
+      window.history.pushState(null, "", "/needs-you#song-5");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await openSong("Tune 1");
+    expect(page).toBeInTheDocument();
+    await answer();
+    await openSong("Tune 5");
+    expect(heading("Tune 5")).toHaveFocus();
+  });
+
+  test("a skipped song stays on the page while the user looks at another one", async () => {
+    server(songs);
+    const { user } = open("/needs-you#song-5");
+    await openSong("Tune 5");
+    await user.click(closed("Tune 1"));
+    expect((await part("You skipped this song")).getByRole("button")).toHaveTextContent("Tune 5");
   });
 
   test("leads to a failed song too", async () => {

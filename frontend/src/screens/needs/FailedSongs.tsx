@@ -1,22 +1,28 @@
-import { type FailedSong, api } from "../../api/client";
+import { useState } from "react";
+import { type Decision, type FailedSong, api } from "../../api/client";
+import { leftOut } from "../../copy/needsYou";
 import { playingTime } from "../../copy/songs";
 import { Button } from "../../ui/Button";
 import { Notice } from "../../ui/Notice";
 import { SpotifyLogo } from "../../ui/SpotifyLogo";
 import { useAction } from "../../ui/useAction";
 import { Choice } from "./Choice";
+import { Refusal } from "./Refusal";
 import { SongTitle, titleId } from "./SongTitle";
+import type { Sent } from "./useSent";
 
 interface Actions {
   onOpen: (id: number) => void;
-  askAgain: () => Promise<unknown>;
-  onDecided: (id: number) => void;
-  onRetried: (id: number) => void;
+  onDecide: (song: FailedSong, what: Decision) => void;
+  onRetry: (song: FailedSong) => void;
 }
 
 interface Props extends Actions {
   songs: FailedSong[];
   openId: number | undefined;
+  sent: ReadonlyMap<number, Sent>;
+  /** Asks again for the songs of the page. */
+  askAgain: () => Promise<unknown>;
   onAllRetried: () => void;
 }
 
@@ -25,22 +31,28 @@ export function needsAnotherVideo({ reasons }: Pick<FailedSong, "reasons">): boo
   return reasons.some(({ kind }) => kind === "video_removed" || kind === "rating_disabled");
 }
 
-export function FailedSongs({ songs, openId, onAllRetried, ...actions }: Props) {
+export function FailedSongs({ songs, openId, sent, askAgain, onAllRetried, ...actions }: Props) {
   const { problem, run } = useAction();
+  const [notAsked, setNotAsked] = useState(0);
   // Where likes are turned off, nothing changes by itself.
   const canRetry = songs.filter((song) =>
     song.reasons.some(({ kind }) => kind !== "rating_disabled"),
   );
-  const isSearching = canRetry.some((song) =>
+  const removed = canRetry.filter((song) =>
     song.reasons.some(({ kind }) => kind === "video_removed"),
-  );
+  ).length;
+  // Only those can be left out. The user can have done something about them since then.
+  const stillLeftOut = Math.min(notAsked, removed);
   const retryAll = () => {
     run(
       async () => {
-        await api.retry([]);
+        setNotAsked(0);
+        const { left_out } = await api.retry([]);
         onAllRetried();
+        await askAgain();
+        setNotAsked(left_out);
       },
-      { askAgain: actions.askAgain },
+      { askAgain },
     );
   };
 
@@ -49,10 +61,11 @@ export function FailedSongs({ songs, openId, onAllRetried, ...actions }: Props) 
       {canRetry.length > 1 && (
         <div className="retry-all">
           <Button onClick={retryAll}>Retry all</Button>
-          {isSearching && <p>Segue searches again for songs whose video was removed.</p>}
+          {removed > 0 && <p>Segue searches again for songs whose video was removed.</p>}
         </div>
       )}
       {problem !== undefined && <Notice>{problem}</Notice>}
+      {stillLeftOut > 0 && <Notice>{leftOut(stillLeftOut)}</Notice>}
       <SpotifyLogo />
       <ul className="rows needs">
         {songs.map((song) => (
@@ -60,6 +73,7 @@ export function FailedSongs({ songs, openId, onAllRetried, ...actions }: Props) 
             key={song.track_id}
             song={song}
             isOpen={song.track_id === openId && needsAnotherVideo(song)}
+            sent={sent.get(song.track_id)}
             {...actions}
           />
         ))}
@@ -71,21 +85,11 @@ export function FailedSongs({ songs, openId, onAllRetried, ...actions }: Props) 
 interface FailedProps extends Actions {
   song: FailedSong;
   isOpen: boolean;
+  sent: Sent | undefined;
 }
 
-function Failed({ song, isOpen, onOpen, askAgain, onDecided, onRetried }: FailedProps) {
+function Failed({ song, isOpen, sent, onOpen, onDecide, onRetry }: FailedProps) {
   const id = song.track_id;
-  const { problem, run } = useAction();
-  const retry = () => {
-    run(
-      async () => {
-        await api.retry([id]);
-        onRetried(id);
-      },
-      { askAgain },
-    );
-  };
-
   const reasons = song.reasons.map(({ text }) => <p key={text}>{text}</p>);
   if (isOpen) {
     return (
@@ -100,9 +104,9 @@ function Failed({ song, isOpen, onOpen, askAgain, onDecided, onRetried }: Failed
           titleId={titleId(id)}
           canSkip
           nothingFound="Segue found no other video for this song."
-          askAgain={askAgain}
-          onDecided={() => {
-            onDecided(id);
+          sent={sent}
+          onDecide={(what) => {
+            onDecide(song, what);
           }}
         />
       </li>
@@ -123,11 +127,15 @@ function Failed({ song, isOpen, onOpen, askAgain, onDecided, onRetried }: Failed
           Choose another match <span className="unseen">for {song.title}</span>
         </Button>
       ) : (
-        <Button onClick={retry}>
+        <Button
+          onClick={() => {
+            onRetry(song);
+          }}
+        >
           Retry <span className="unseen">{song.title}</span>
         </Button>
       )}
-      {problem !== undefined && <Notice>{problem}</Notice>}
+      <Refusal sent={sent} />
     </li>
   );
 }

@@ -12,6 +12,17 @@ export function needsYouTitle(review: number, failed: number): string {
     : `${choice}, ${number(failed)} ${missing}`;
 }
 
+/** Above the songs, for one that is no longer among them. */
+export function decidedElsewhere(title: string): string {
+  return `“${title}” was already decided in another window.`;
+}
+
+/** Songs whose video was removed. Whether YouTube has it again decides what a retry does. */
+export function leftOut(songs: number): string {
+  const [were, them] = songs === 1 ? ["was", "it"] : ["were", "them"];
+  return `${count(songs, "song")} ${were} left out because YouTube didn’t answer. Try ${them} again in a few minutes.`;
+}
+
 /** What the rest of the move does meanwhile. */
 export function needsYouLead(state: MoveState, hasSongs: boolean): string | undefined {
   if (!hasSongs) {

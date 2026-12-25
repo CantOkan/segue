@@ -1,13 +1,13 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
-import { type Decision, type ReviewSong, type VideoChoice, api } from "../../api/client";
+import type { Decision, ReviewSong, VideoChoice } from "../../api/client";
 import { difference, playingTime } from "../../copy/songs";
 import { Button } from "../../ui/Button";
 import { Field } from "../../ui/Field";
 import { Notice } from "../../ui/Notice";
 import { OutsideLink } from "../../ui/OutsideLink";
 import { YouTubeIcon } from "../../ui/YouTubeIcon";
-import { useAction } from "../../ui/useAction";
 import { searchAddress, videoAddress } from "../../ui/youtube";
+import type { Sent } from "./useSent";
 
 const PASTE = "Paste a YouTube link";
 
@@ -20,9 +20,8 @@ interface Props {
   canSkip: boolean;
   /** Instead of videos, if there are none. */
   nothingFound?: string;
-  /** Asks again for the songs of the page. */
-  askAgain: () => Promise<unknown>;
-  onDecided: () => void;
+  sent: Sent | undefined;
+  onDecide: (what: Decision) => void;
 }
 
 /** The videos that Segue has found for a song, and the way to another one. */
@@ -31,22 +30,25 @@ export function Choice({
   titleId,
   canSkip,
   nothingFound = "Segue found no video for this song.",
-  askAgain,
-  onDecided,
+  sent,
+  onDecide,
 }: Props) {
-  const { track_id, candidates } = song;
+  const { candidates } = song;
   const hasCandidates = candidates.length > 0;
   const name = useId();
-  const [chosen, setChosen] = useState<string>();
-  const [link, setLink] = useState("");
-  /** The link, if that is what was sent last. */
-  const [sentLink, setSentLink] = useState<string>();
+  // The row can have been closed since a link was sent.
+  const [chosen, setChosen] = useState(sent?.link === undefined ? undefined : PASTE);
+  const [link, setLink] = useState(sent?.link ?? "");
+  const form = useRef<HTMLFormElement>(null);
   const linkField = useRef<HTMLInputElement>(null);
-  const { problem, run } = useAction();
-  const linkProblem = sentLink === link.trim() ? problem : undefined;
+  const isChecking = sent?.isBusy === true && sent.link !== undefined;
+  const problem = sent?.problem;
+  const linkProblem = sent?.link === link.trim() ? problem : undefined;
 
   useEffect(() => {
-    if (linkProblem !== undefined) linkField.current?.focus(); // there it is read out
+    if (linkProblem === undefined) return;
+    // There it is read out. But the user can be somewhere else by now.
+    if (form.current?.contains(document.activeElement)) linkField.current?.focus();
   }, [linkProblem]);
 
   const isLink = !hasCandidates || chosen === PASTE;
@@ -57,17 +59,6 @@ export function Choice({
     : chosen === undefined
       ? undefined
       : { video_id: chosen };
-
-  const decide = (what: Decision) => {
-    run(
-      async () => {
-        setSentLink("link" in what ? what.link : undefined);
-        await api.decide(track_id, what);
-        onDecided();
-      },
-      { askAgain },
-    );
-  };
 
   const field = (
     <Field
@@ -91,10 +82,11 @@ export function Choice({
 
   return (
     <form
+      ref={form}
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        if (decision) decide(decision);
+        if (decision) onDecide(decision);
       }}
     >
       <fieldset className="choices" aria-labelledby={titleId}>
@@ -132,21 +124,28 @@ export function Choice({
         {!hasCandidates && <p>{nothingFound}</p>}
         {isLink && field}
       </fieldset>
-      {problem !== undefined && sentLink === undefined && <Notice>{problem}</Notice>}
+      {problem !== undefined && sent?.link === undefined && <Notice>{problem}</Notice>}
       <div className="decide">
-        <Button kind="main" type="submit" disabled={decision === undefined}>
+        <Button
+          kind="main"
+          type="submit"
+          isWaiting={isChecking}
+          disabled={decision === undefined && !isChecking}
+        >
           Use this match
         </Button>
         {canSkip && (
           <Button
             kind="text"
+            isWaiting={isChecking}
             onClick={() => {
-              decide({ skip: true });
+              onDecide({ skip: true });
             }}
           >
             Skip this song
           </Button>
         )}
+        <span role="status">{isChecking && "Checking the link…"}</span>
       </div>
     </form>
   );
