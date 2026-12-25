@@ -425,7 +425,11 @@ describe("after the clean-up", () => {
     expect(verdict(KEEP)).toBeVisible();
     expect(screen.getByText(/^Spotify was not read again, and Segue can’t/)).toBeVisible();
     expect(screen.getByText(/^YouTube was not compared.*, and Segue can’t/)).toBeVisible();
-    expect(screen.getByText("You added 2 songs yourself.")).toBeVisible();
+    // Nothing is left on the list, but a tick there by mistake can still be taken back.
+    expect(screen.getByRole("link", { name: "You added 2 songs yourself." })).toHaveAttribute(
+      "href",
+      "/by-hand",
+    );
     expect(screen.queryByText(CANCEL)).not.toBeInTheDocument();
   });
 

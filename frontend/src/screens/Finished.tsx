@@ -89,8 +89,8 @@ function Verdict({ result, isOver, byHand, leftOut }: VerdictProps) {
   const isDone = canCancelSpotify(result);
   const { skipped, addedByUser: added } = result;
   const toAdd = leftToYou(byHand);
+  const addedText = added > 0 && addedByUser(added);
   const also = [
-    added > 0 && addedByUser(added),
     skipped > 0 && isDone && onlySkipped(skipped),
     skipped > 0 && !isDone && isOver && alsoSkipped(skipped), // before, the list of songs says it
     leftOut,
@@ -114,7 +114,17 @@ function Verdict({ result, isOver, byHand, leftOut }: VerdictProps) {
           <Link to="/by-hand">{toAdd}</Link>
         </p>
       )}
-      {also.length > 0 && <p>{also.join(" ")}</p>}
+      {(addedText || also.length > 0) && (
+        <p>
+          {/* Its ticks count here, so there is always a way to the list. */}
+          {toAdd === undefined && addedText ? (
+            <Link to="/by-hand">{addedText}</Link>
+          ) : (
+            addedText
+          )}{" "}
+          {also.join(" ")}
+        </p>
+      )}
       {!isOver && <NextSteps result={result} />}
     </section>
   );
