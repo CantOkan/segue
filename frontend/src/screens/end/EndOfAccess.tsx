@@ -82,7 +82,7 @@ export function EndOfAccess({ move, isNext = false }: Props) {
 function Question({ move, onClose }: { move: Move; onClose: () => void }) {
   const client = useQueryClient();
   const keep = useRef<HTMLButtonElement>(null);
-  const shelf = useQuery({ ...queries.shelf, enabled: move.test_passed });
+  const shelf = useQuery(queries.shelf);
   const { problem, run } = useAction();
   const [isRemoving, setIsRemoving] = useState(false);
 
@@ -113,6 +113,9 @@ function Question({ move, onClose }: { move: Move; onClose: () => void }) {
             This ends the move for good: after it, Segue can’t add or check anything.
             {left > 0 && ` ${goToByHand(left)}`}
           </p>
+          {move.state !== "finished" && (
+            <p>To start another move later, Segue needs a new data folder.</p>
+          )}
           <p>
             <strong>Deleted:</strong> your sign-ins, the client IDs and the client secret, and
             everything that came from YouTube, such as which video belongs to which song.

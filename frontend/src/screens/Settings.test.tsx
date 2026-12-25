@@ -163,6 +163,38 @@ describe("ending the move halfway", () => {
     expect(asked.map((one) => one.route)).not.toContain("POST /finish");
   });
 
+  const DATA_FOLDER = "To start another move later, Segue needs a new data folder.";
+  const ask = async () => {
+    const { user } = open("/settings");
+    await title();
+    await user.click(screen.getByRole("button", { name: REMOVE }));
+    return within(await screen.findByRole("dialog"));
+  };
+
+  test.each([
+    ["before the test", { state: "choosing", test_passed: false }],
+    ["after a test that stopped", { state: "paused", test_passed: false }],
+    ["after the test", { state: "paused", test_passed: true }],
+  ] as const)("says what becomes of the rest and of a next move: %s", async (_, move) => {
+    server(move);
+    const dialog = await ask();
+    expect(dialog.getByText(DATA_FOLDER)).toBeVisible();
+    expect(await dialog.findByText(/The 2 songs that are left go onto your list/)).toBeVisible();
+  });
+
+  test("before Spotify was read there are no songs that are left", async () => {
+    const { asked } = server(
+      { state: "choosing", test_passed: false },
+      { "GET /migration/shelf": aShelf([]) },
+    );
+    const dialog = await ask();
+    await waitFor(() => {
+      expect(asked.map((one) => one.route)).toContain("GET /migration/shelf");
+    });
+    expect(dialog.getByText(DATA_FOLDER)).toBeVisible();
+    expect(dialog.queryByText(/left go/)).not.toBeInTheDocument();
+  });
+
   test("asks first, and then the page has nothing left to set", async () => {
     const { routes } = server();
     routes["POST /finish"] = () => {

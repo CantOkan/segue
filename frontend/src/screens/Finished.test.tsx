@@ -309,6 +309,7 @@ describe("the end of the access", () => {
     expect(ask.getByText(/The song that is left goes onto your list/)).toBeVisible();
     expect(ask.getByText(/your sign-ins.*everything that came from YouTube/)).toBeVisible();
     expect(ask.getByText(/your list of songs.*add yourself.*download/)).toBeVisible();
+    expect(ask.queryByText(/data folder/)).not.toBeInTheDocument(); // this move is over
     const keep = ask.getByRole("button", { name: "Keep them" });
     expect(keep).toHaveFocus();
     await user.click(keep);
