@@ -16,6 +16,7 @@ import { Start } from "./screens/Start";
 import { Test } from "./screens/Test";
 import { Notice } from "./ui/Notice";
 import { LastPage, Page } from "./ui/Page";
+import { useDailyNotification } from "./ui/notifications";
 
 /** The screens that fit each state. The first one is where the start address leads. */
 const FITTING: Record<MoveState, [string, ...string[]]> = {
@@ -32,6 +33,7 @@ const ALWAYS_OPEN = ["/settings", "/privacy", "/needs-you", "/by-hand"];
 
 export function App() {
   useEvents();
+  useDailyNotification();
   useLeaveWhatNoLongerFits();
   const lastPage = useRef<string>(undefined);
   return (

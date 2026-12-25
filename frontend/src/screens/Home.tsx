@@ -13,6 +13,7 @@ import { Button } from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import { Page } from "../ui/Page";
 import { SpotifyLogo } from "../ui/SpotifyLogo";
+import { useNotifications } from "../ui/notifications";
 import { useAction } from "../ui/useAction";
 import { useSpoken } from "../ui/useSpoken";
 import { headingOf } from "./home/heading";
@@ -27,6 +28,7 @@ export function Home({ move }: { move: Move }) {
   const connections = useQuery({ ...queries.connections, enabled: isPaused });
   const { problem, run } = useAction();
   const [view, setView] = useView();
+  const notifications = useNotifications();
   const today = useToday();
   useNextReset();
   /** What the server said to the last click. */
@@ -97,6 +99,20 @@ export function Home({ move }: { move: Move }) {
           {view === "shelf" ? "Show as a list" : "Show as a shelf"}
         </Button>
         {!isPaused && <Button onClick={change(api.pause)}>Pause</Button>}
+        {notifications.supported && (
+          <Button
+            disabled={notifications.blocked}
+            onClick={() => {
+              void notifications.toggle();
+            }}
+          >
+            {notifications.blocked
+              ? "Notifications are blocked"
+              : notifications.enabled
+                ? "Turn off notifications"
+                : "Notify when today’s songs are done"}
+          </Button>
+        )}
       </div>
       {view === "list" && (
         <>

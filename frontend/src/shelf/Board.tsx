@@ -149,7 +149,7 @@ function needsUser({ status }: ShelfSong): boolean {
   return status === "review" || status === "failed";
 }
 
-/** A date is in the language of the browser, the rest of the page is not. */
+/** The label for a day on the shelf or in the list. */
 export function DayName({ name, startsAt }: { name: BoardName; startsAt: string }) {
   const start = new Date(startsAt);
   if (name === "today") return boardName(name, start);
@@ -160,11 +160,7 @@ export function DayName({ name, startsAt }: { name: BoardName; startsAt: string 
       </>
     );
   }
-  return (
-    <time dateTime={startsAt} lang={navigator.language}>
-      {boardName(name, start)}
-    </time>
-  );
+  return <time dateTime={startsAt}>{boardName(name, start)}</time>;
 }
 
 /** An open spine is wide enough for its title, and never narrower than it was. Otherwise it could

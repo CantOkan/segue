@@ -21,21 +21,11 @@ export function timeOf(moment: Date, timeZone?: string): string {
   }).format(moment);
 }
 
-/** A day for a label that stands alone, in the language of the browser. */
-export function dayLabel(moment: Date): string {
-  if (navigator.language.startsWith("en")) return dayOf(moment);
-  return new Intl.DateTimeFormat(navigator.language, {
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-  }).format(moment);
-}
-
 /** What a board is called: "Today", "Today, from 11:05", or by its date. */
 export type BoardName = "today" | "later" | "date";
 
 export function boardName(name: BoardName, startsAt: Date): string {
-  if (name === "date") return dayLabel(startsAt);
+  if (name === "date") return dayOf(startsAt);
   return name === "today" ? "Today" : `Today, from ${timeOf(startsAt)}`;
 }
 

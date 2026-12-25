@@ -1,20 +1,15 @@
 /* The boards. Each one is only laid out when it is on the screen, and then nothing is drawn outside
    its box. So the box has room for raised spines and for the focus. */
 
-.source,
 .board {
   display: grid;
   grid-template-columns: 104px minmax(0, 1fr) 190px;
   column-gap: 24px;
 }
 
-/* Beside the shelf, where its titles appear */
-.source .spotify {
-  grid-column: 3;
-}
-
+/* Anchored on the left under the page heading, above the shelf */
 .source .spotify img {
-  margin: 26px 0 0;
+  margin: 24px 0 0;
 }
 
 .shelf {
@@ -290,31 +285,18 @@
 }
 
 /* A move that is long enough for low boards. On a screen that is 800 px high, today's board is still
-   on it on the tenth day: there is less air above, and the logo stands beside the heading. There it
-   takes no room, whatever is under the heading, and nothing that is read ever lies over it. */
+   on it on the tenth day: there is less air above the shelf. */
 @media (min-width: 901px) {
   .page:has(.board.low) header {
     margin-bottom: 32px;
   }
 
-  main:has(.board.low) {
-    position: relative;
-  }
-
-  .source:has(+ .shelf .low) {
-    display: block;
-    position: absolute;
-    top: 6px;
-    right: 0;
-    width: 190px; /* the column beside the shelf */
-  }
-
   .source:has(+ .shelf .low) img {
-    margin: 0;
+    margin: 16px 0 0;
   }
 
   .shelf:has(.low) {
-    margin-top: 22px;
+    margin-top: 12px;
   }
 
   .shelf:has(.low) .usual {
@@ -422,10 +404,6 @@
 
 /* No room for columns: a board has the full width, and its day and counts stand above it. */
 @media (max-width: 900px) {
-  .source {
-    display: block;
-  }
-
   .board,
   .board.tall {
     --above: 10px; /* between the day and the spines */
