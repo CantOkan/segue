@@ -76,6 +76,7 @@ class AppRig:
 
     async def start(self) -> None:
         """A new app on the same data directory."""
+        self._napping = 0  # a crash leaves this behind
         self.app = create_app(self.settings, clock=self.clock, sleep=self.sleep, http=self.http)
         self._life = self.app.router.lifespan_context(self.app)
         await self._life.__aenter__()
@@ -112,11 +113,29 @@ class AppRig:
 
     async def asleep(self) -> None:
         """Until the worker waits for the next day."""
-        await until(lambda: self._napping > 0)
+        await until(lambda: self.is_napping)
+
+    @property
+    def is_napping(self) -> bool:
+        return self._napping > 0
+
+    @property
+    def is_idle(self) -> bool:
+        """Whether the worker has nothing under way."""
+        return self.app.state.runner._idle.is_set()  # type: ignore[no-any-return]
+
+    @property
+    def has_crashed(self) -> bool:
+        """Whether the worker is gone. Also true for a moment after the start."""
+        return self.app.state.runner._loop is None
 
     def next_day(self) -> None:
         """The allowance starts again, and the worker notices."""
         self.clock.now = self.allowance.next_reset()
+        self.end_nap()
+
+    def end_nap(self) -> None:
+        """The minute is over, whatever the clock says now."""
         waiting, self._new_day = self._new_day, asyncio.Event()
         waiting.set()
 
