@@ -11,6 +11,7 @@ from segue.api.shapes import ByHandEntry, FailedSong, FailureReason, ReviewSong,
 from segue.errors import NotThere
 from segue.models import ByHandItem, Candidate, Match, SourceList, Track, Write
 from segue.planner.order import CHOSEN, song_order
+from segue.sources.base import is_short
 from segue.worker.status import Failure, failures_of_songs
 
 _CHUNK = 500
@@ -111,6 +112,7 @@ def _entry(item: ByHandItem) -> ByHandEntry:
         id=item.id,
         kind=item.kind,
         cause=item.cause,
+        tick_settles=is_short(item.key),
         name=item.name,
         detail=item.detail,
         url=item.url,

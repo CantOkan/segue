@@ -14,7 +14,7 @@ from segue.crypto import Vault
 from segue.db import open_database
 from segue.errors import ServiceError
 from segue.signin import SignIns
-from segue.sources.base import ByHand, Library, ReadList
+from segue.sources.base import ByHand, Library, ReadList, is_short
 from segue.sources.spotify import Spotify
 
 pytestmark = pytest.mark.anyio
@@ -445,6 +445,15 @@ async def test_a_total_that_is_always_wrong_keeps_the_read_and_says_so(
     odd = next(i for i in notes if i.name.startswith("Odd one"))
     assert "3" in odd.detail and "2" in odd.detail
     assert len({i.key for i in notes}) == len(notes)
+    # The key says whether it is the same problem: both numbers are in it.
+    again = await rig.read()
+    assert {i.key for i in again.by_hand} == {i.key for i in library.by_hand}
+    fake_spotify.playlists[0].items.append(song("c", "Rosanna"))
+    longer = next(i for i in (await rig.read()).by_hand if i.name.startswith("Odd one"))
+    fake_spotify.total_error = 2
+    wronger = next(i for i in (await rig.read()).by_hand if i.name.startswith("Odd one"))
+    assert len({odd.key, longer.key, wronger.key}) == 3
+    assert all(is_short(i.key) for i in (odd, longer, wronger))
 
 
 @pytest.mark.parametrize(

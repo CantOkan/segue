@@ -15,7 +15,7 @@ from segue.clock import Sleep
 from segue.config import Settings
 from segue.errors import CANNOT_CONNECT, NoConnection, ServiceError
 from segue.signin import SignIns
-from segue.sources.base import ByHand, Library, ReadList, Source, SourceSong
+from segue.sources.base import SHORT, ByHand, Library, ReadList, Source, SourceSong
 
 log = logging.getLogger(__name__)
 
@@ -356,7 +356,7 @@ class Spotify(Source):
             f"{name}: some entries may be missing",
             f"Spotify said {said} entries but only {len(got.rows):,} could be read. "
             "Check this by hand.",
-            _key("short", list_id),
+            _key(SHORT, list_id, reported, len(got.rows)),
             is_problem=True,
         )
         return _Result(got.rows, [note])

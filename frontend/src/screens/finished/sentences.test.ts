@@ -2,7 +2,15 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { Report } from "../../api/client";
 import { aLibrary, aPlaylist, aReport, likes } from "../../test/fakeApi";
 import type { Reason, Result } from "./result";
-import { checkText, finishedTitle, leftOut, leftTitle, reasonText, whyLeft } from "./sentences";
+import {
+  checkText,
+  finishedTitle,
+  leftOut,
+  leftTitle,
+  reasonText,
+  toSettle,
+  whyLeft,
+} from "./sentences";
 
 const when = "2027-01-02T12:05:00Z";
 
@@ -20,6 +28,9 @@ function aResult(changes: Partial<Result> = {}): Result {
     isSpotifyChecked: true,
     isSpotifyReadInPart: false,
     isYouTubeChecked: true,
+    toCompare: 0,
+    compared: 0,
+    unopened: 0,
     ...changes,
   };
 }
@@ -114,6 +125,19 @@ describe("the final check", () => {
     );
     expect(say({}, aReport({ read_in_part: ["album", "artist", "podcast"] }))).toContain(
       "Not all of your saved albums, followed artists and saved podcasts could be read, so",
+    );
+  });
+
+  test("lists that the user has compared", () => {
+    expect(say({}, aReport({ lists_checked_by_user: 1 }))).toBe(
+      "On Sat 2 Jan at 15:05, Segue read Spotify once more and found nothing new in the lists you moved. You checked 1 list yourself that Segue could not read in full. Then it compared YouTube with your list: everything it moved is there.",
+    );
+    expect(say({}, aReport({ lists_checked_by_user: 2 }))).toContain(
+      " You checked 2 lists yourself that Segue could not read in full.",
+    );
+    // The user has taken a tick back.
+    expect(say({ isSpotifyChecked: false }, aReport({ lists_checked_by_user: 1 }))).not.toContain(
+      "You checked",
     );
   });
 
@@ -226,6 +250,41 @@ test("the same after the clean-up, when Segue can do nothing any more", () => {
   expect(say("left", 1200)).toBe(
     "1,200 songs are not in YouTube Music, and you haven’t ticked them off yet.",
   );
+});
+
+describe("lists that Segue could not read in full", () => {
+  const say = (changes: Partial<Result>) =>
+    toSettle(aResult({ isSpotifyChecked: false, isSpotifyReadInPart: true, ...changes }))
+      .map((part) => (typeof part === "string" ? part : `[${part.byHand}]`))
+      .join("");
+
+  test.each<[string, Partial<Result>, string]>([
+    [
+      "one",
+      { toCompare: 1 },
+      " In 1 list, Spotify says that there is more than it shows. [Compare it yourself and tick it off], then check again. That settles it.",
+    ],
+    [
+      "several",
+      { toCompare: 2, compared: 1 },
+      " In 2 lists, Spotify says that there is more than it shows. [Compare them yourself and tick them off], then check again. That settles it.",
+    ],
+    [
+      "and one that could not be opened",
+      { toCompare: 1, unopened: 1 },
+      " In 1 list, Spotify says that there is more than it shows. [Compare it yourself and tick it off].",
+    ],
+    [
+      "ticked off after the check",
+      { compared: 1 },
+      " You have ticked off 1 list since then. Check again to settle it.",
+    ],
+    ["ticked off, but another one could not be opened", { compared: 1, unopened: 1 }, ""],
+    ["none", { unopened: 1 }, ""],
+    ["all is settled", { compared: 1, isSpotifyChecked: true }, ""],
+  ])("%s", (_, result, text) => {
+    expect(say(result)).toBe(text);
+  });
 });
 
 describe("what the user left out", () => {

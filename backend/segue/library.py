@@ -42,9 +42,10 @@ def save_library(
 ) -> int:
     """Save everything from one read, or nothing. Returns the number of new entries.
 
-    Reading again adds only what is new: songs go at the end of their list, nothing is removed,
-    and what the user chose (selected, mode, done marks, handled dates) is kept. Only the library
-    of another Spotify account replaces what was there. Once the move has begun there can be no
+    Reading again adds only what is new: songs go at the end of their list, nothing is removed
+    but the notes on problems that this read did not have, and what the user chose (selected,
+    mode, done marks, handled dates) is kept. Only the library of another Spotify account
+    replaces what was there. Once the move has begun there can be no
     other, so `account` is not needed then.
     """
     with sessions.begin() as session:
@@ -58,6 +59,7 @@ def save_library(
             added += _save_entries(session, row, read_list, tracks)
         for item in library.by_hand:
             _save_by_hand(session, item)
+        _forget_solved_problems(session, library)
         return added
 
 
@@ -221,6 +223,14 @@ def _save_by_hand(session: Session, item: ByHand) -> None:
     row.kind, row.name, row.detail = item.kind, item.name, item.detail  # type: ignore[assignment]
     row.cause = "problem" if item.is_problem else None
     row.url = _link_for(item)
+
+
+def _forget_solved_problems(session: Session, library: Library) -> None:
+    """The notes on what could not be read, unless this read had the same problem."""
+    problems = {item.key for item in library.by_hand if item.is_problem}
+    for row in session.scalars(select(ByHandItem).where(ByHandItem.cause == "problem")):
+        if row.key not in problems:
+            session.delete(row)
 
 
 # ---- export ----------------------------------------------------------------------------------

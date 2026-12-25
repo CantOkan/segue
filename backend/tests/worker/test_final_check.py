@@ -109,6 +109,7 @@ async def test_new_spotify_songs_are_added_to_the_plan(rig: Rig) -> None:
         "read_in_part": [],
         "spotify_read_at": rig.clock().isoformat(),
         "spotify_not_read_at": None,
+        "lists_checked_by_user": 0,
     }
     with rig.sessions() as session:
         assert session.scalars(select(Migration.finished_at)).one() == rig.clock()
@@ -270,19 +271,19 @@ async def test_an_incomplete_read_is_saved_but_not_called_checked(rig: Rig) -> N
     assert Report(**rig.report()) == Report(2, 2, 1, False, True, 0, 0, read_in_part=in_part)
 
 
-async def test_a_note_about_an_incomplete_read_shows_again(rig: Rig) -> None:
+async def test_a_note_about_an_unread_list_shows_again(rig: Rig) -> None:
     await moved(rig, ["One"])
-    short = ByHand("playlist", "Mix: some entries may be missing", "", "short:1", is_problem=True)
+    closed = ByHand("playlist", "Mix", "This playlist could not be opened", "p:1", is_problem=True)
     source = rig.on_spotify(["One"])
     source.library = replace(
-        source.library, by_hand=(short, ByHand("album", "Rumours", "", "album:1")), complete=False
+        source.library, by_hand=(closed, ByHand("album", "Rumours", "", "album:1")), complete=False
     )
     await check(rig)
     with rig.sessions.begin() as session:
         session.execute(update(ByHandItem).values(done=True))
     await check(rig)
     assert [(name, done) for _, name, _, done in by_hand(rig)] == [
-        ("Mix: some entries may be missing", False),
+        ("Mix", False),
         ("Rumours", True),
     ]
 

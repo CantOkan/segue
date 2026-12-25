@@ -208,6 +208,24 @@ describe("what is left for the user", () => {
     expect(screen.getByText("You left out 1 playlist with 12 songs.")).toBeVisible();
   });
 
+  test("a list that Segue could not read in full says how to settle it", async () => {
+    const note = anItem("playlist", "Mix: some entries may be missing", {
+      cause: "problem",
+      tick_settles: true,
+    });
+    const inPart = { spotify_checked: false, read_in_part: ["playlist" as const] };
+    server(aShelf(["moved"]), inPart, { "GET /by-hand": [note] });
+    open("/finished");
+    await title();
+    expect(verdict(KEEP)).toBeVisible();
+    const reason = screen.getByText(/^Not all of Spotify could be read again\./);
+    expect(reason).toHaveTextContent(
+      "In 1 list, Spotify says that there is more than it shows. Compare it yourself and tick it off, then check again. That settles it.",
+    );
+    expect(within(reason).getByRole("link")).toHaveAttribute("href", "/by-hand");
+    expect(button("Check again")).toBeVisible();
+  });
+
   test("has a way to the list also when all of it is ticked off", async () => {
     const ticked = things.map((one) => ({ ...one, done: true }));
     server(aShelf(["moved"]), {}, { "GET /by-hand": ticked });

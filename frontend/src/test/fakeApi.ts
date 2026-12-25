@@ -121,6 +121,7 @@ export function aReport(changes: Partial<Report> = {}): Report {
     spotify_checked: true,
     spotify_read_at: "2027-01-02T12:03:00Z",
     spotify_not_read_at: null,
+    lists_checked_by_user: 0,
     youtube_checked: true,
     missing: 0,
     repeats_refused: 0,
@@ -277,7 +278,17 @@ export function anItem(
   changes: Partial<ByHandItem> = {},
 ): ByHandItem {
   lastItem += 1;
-  return { id: lastItem, kind, name, cause: null, detail: "", url: null, done: false, ...changes };
+  return {
+    id: lastItem,
+    kind,
+    name,
+    cause: null,
+    tick_settles: false,
+    detail: "",
+    url: null,
+    done: false,
+    ...changes,
+  };
 }
 
 type Song = Shelf["boards"][number]["songs"][number];

@@ -18,6 +18,12 @@ export interface Result {
   isSpotifyChecked: boolean;
   /** It is not checked then. */
   isSpotifyReadInPart: boolean;
+  /** Of the lists with less in them than Spotify says. A tick on the by-hand list means that the
+   * user has compared one, and the next check counts it. */
+  toCompare: number;
+  compared: number;
+  /** Lists that Segue could not even open. A tick does not help there, only another try. */
+  unopened: number;
   isYouTubeChecked: boolean;
 }
 
@@ -26,12 +32,20 @@ export interface Result {
 export function resultOf(
   { report, cleaned_up }: Move,
   shelf: Shelf,
-  byHand: Pick<ByHandItem, "cause" | "done">[],
+  byHand: Pick<ByHandItem, "kind" | "cause" | "done" | "tick_settles">[],
 ): Result {
+  const unread = byHand.filter((item) => item.cause === "problem" && item.kind === "playlist");
+  const short = unread.filter((item) => item.tick_settles);
+  const toCompare = short.filter((item) => !item.done).length;
+  // The user can have taken back a tick that the last check has counted.
+  const isUndone = toCompare > 0 && (report?.lists_checked_by_user ?? 0) > 0;
   const checks = {
-    isSpotifyChecked: report?.spotify_checked ?? false,
-    isSpotifyReadInPart: report?.read_in_part.includes("playlist") ?? false,
+    isSpotifyChecked: (report?.spotify_checked ?? false) && !isUndone,
+    isSpotifyReadInPart: (report?.read_in_part.includes("playlist") ?? false) || isUndone,
     isYouTubeChecked: report?.youtube_checked ?? false,
+    toCompare,
+    compared: short.length - toCompare,
+    unopened: unread.length - short.length,
   };
   if (cleaned_up) return { ...afterCleanUp(report, shelf, byHand), ...checks };
   const songs = shelf.boards.flatMap((board) => board.songs);

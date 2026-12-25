@@ -24,6 +24,7 @@ import {
   newSongsNeedACheck,
   onlySkipped,
   reasonText,
+  toSettle,
   whyLeft,
 } from "./finished/sentences";
 import { AccessEnded } from "./setup/SignInAgain";
@@ -106,7 +107,10 @@ function Verdict({ result, isOver, byHand, leftOut }: VerdictProps) {
           <h2>Keep Spotify Premium for now:</h2>
           <ul className="reasons">
             {reasonsToKeepSpotify(result).map((reason) => (
-              <li key={reason.kind}>{reasonText(reason, isOver)}</li>
+              <li key={reason.kind}>
+                {reasonText(reason, isOver)}
+                {reason.kind === "spotify-in-part" && !isOver && toSettle(result).map(linked)}
+              </li>
             ))}
           </ul>
         </>

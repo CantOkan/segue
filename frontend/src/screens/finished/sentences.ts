@@ -35,6 +35,22 @@ interface Check {
   timeZone?: string;
 }
 
+/** What the user has to do about lists that Segue could not read in full, before Spotify can go.
+ * Nothing, if a tick on the by-hand list does not help. */
+export function toSettle({ isSpotifyChecked, toCompare, compared, unopened }: Result): Part[] {
+  if (isSpotifyChecked) return [];
+  if (toCompare > 0) {
+    const them = toCompare === 1 ? "it" : "them";
+    return [
+      ` In ${count(toCompare, "list")}, Spotify says that there is more than it shows. `,
+      { byHand: `Compare ${them} yourself and tick ${them} off` },
+      unopened === 0 ? ", then check again. That settles it." : ".",
+    ];
+  }
+  if (compared === 0 || unopened > 0) return [];
+  return [` You have ticked off ${count(compared, "list")} since then. Check again to settle it.`];
+}
+
 /** Some words, or some that link to the by-hand list. */
 export type Part = string | { byHand: string };
 
@@ -50,7 +66,7 @@ export function checkText({ result, report, when, timeZone }: Check): Part[] {
   const moment = `On ${at(when)}`;
   const lastRead = lastReadOfSpotify(report, timeZone);
   const news = [...whatIsNew(report, isSpotifyChecked && lastRead === undefined), "."];
-  const others = unreadThings(report);
+  const others = [...unreadThings(report), ...(isSpotifyChecked ? checkedByUser(report) : [])];
   const hasNews = report.new_from_spotify + report.new_by_hand > 0;
   const andDidFind = hasNews ? [" It did find ", ...news] : [];
   if (!isYouTubeChecked) {
@@ -127,6 +143,11 @@ function unreadThings({ read_in_part }: Report): string[] {
   const things = read_in_part.map((kind) => THINGS[kind]).filter((name) => name !== undefined);
   if (things.length === 0) return [];
   return [` Not all of your ${list(things)} could be read, so some may be missing on your list.`];
+}
+
+function checkedByUser({ lists_checked_by_user: lists }: Report): string[] {
+  if (lists === 0) return [];
+  return [` You checked ${count(lists, "list")} yourself that Segue could not read in full.`];
 }
 
 /** `missing`: when it looked. The user can have skipped these songs since then. */

@@ -24,6 +24,16 @@ class ReadList:
     songs: tuple[SourceSong, ...]
 
 
+SHORT = "short"  # begins the key of the note on a list with less in it than Spotify says
+
+
+def is_short(key: str) -> bool:
+    """Whether this item of the by-hand list is such a note. Some totals of Spotify never fit, so
+    the user can settle it: while both numbers, and with them the key, stay the same, a tick says
+    that somebody has compared the list."""
+    return key.startswith(f"{SHORT}:")
+
+
 @dataclass(frozen=True)
 class ByHand:
     """Something that cannot be moved and goes on the by-hand list."""

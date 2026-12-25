@@ -478,6 +478,8 @@ export interface components {
             kind: "album" | "podcast" | "artist" | "playlist" | "song" | "episode";
             /** Cause */
             cause: ("problem" | "not_moved" | "skipped") | null;
+            /** Tick Settles */
+            tick_settles: boolean;
             /** Name */
             name: string;
             /** Detail */
@@ -582,6 +584,8 @@ export interface components {
             spotify_read_at: string | null;
             /** Spotify Not Read At */
             spotify_not_read_at: string | null;
+            /** Lists Checked By User */
+            lists_checked_by_user: number;
         };
         /** FinishResult */
         FinishResult: {

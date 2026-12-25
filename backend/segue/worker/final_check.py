@@ -32,7 +32,7 @@ from segue.models import (
 )
 from segue.planner.order import CHOSEN, song_order
 from segue.planner.writes import sync_writes
-from segue.sources.base import ByHand, Library, Source
+from segue.sources.base import ByHand, Library, Source, is_short
 from segue.worker.context import Context, PassEnded
 from segue.worker.status import SongStatus, song_statuses
 
@@ -87,10 +87,19 @@ class Report:
     # are ISO 8601.
     spotify_read_at: str | None = None
     spotify_not_read_at: str | None = None
+    # Of the lists that count as read, those with less in them than Spotify says. The user has
+    # compared them and ticked off their notes.
+    lists_checked_by_user: int = 0
 
 
 # What a read of Spotify says. After a complete one, the user may cancel Spotify.
-_ABOUT_SPOTIFY = ("spotify_checked", "read_in_part", "spotify_read_at", "spotify_not_read_at")
+_ABOUT_SPOTIFY = (
+    "spotify_checked",
+    "read_in_part",
+    "spotify_read_at",
+    "spotify_not_read_at",
+    "lists_checked_by_user",
+)
 
 
 async def final_check(context: Context, source: Source | None) -> Report | None:
@@ -172,10 +181,16 @@ class _Reading:
     has_more: bool = False  # there are new songs, which are in the plan now
     is_complete: bool = False
     in_part: list[str] = field(default_factory=list)  # as in the report
+    lists_checked_by_user: int = 0
+    has_new_numbers: bool = False  # there is a note that the user can tick off, but has not
 
     def added_to(self, report: Report) -> Report:
         """This report after the read. One that was not complete takes nothing back from an earlier
-        one that was: the user may have cancelled Spotify since then, as the interface advised."""
+        one that was: the user may have cancelled Spotify since then, as the interface advised.
+
+        Except from one that was only complete because the user had compared a list: with other
+        numbers, that has to be done again.
+        """
         began = self.began.isoformat()
         if self.is_complete:
             return replace(
@@ -184,10 +199,19 @@ class _Reading:
                 read_in_part=self.in_part,
                 spotify_read_at=began,
                 spotify_not_read_at=None,
+                lists_checked_by_user=self.lists_checked_by_user,
             )
-        if report.spotify_read_at is not None:
-            return replace(report, spotify_not_read_at=began)
-        return replace(report, read_in_part=self.in_part)
+        if report.spotify_read_at is None:
+            return replace(report, read_in_part=self.in_part)
+        report = replace(report, spotify_not_read_at=began)
+        if report.lists_checked_by_user > 0 and self.has_new_numbers:
+            return replace(
+                report,
+                spotify_checked=False,
+                read_in_part=self.in_part,
+                lists_checked_by_user=0,
+            )
+        return report
 
 
 async def _read_spotify(context: Context, source: Source | None) -> _Reading:
@@ -229,11 +253,6 @@ async def _library_of(context: Context, source: Source) -> Library:
     return await source.read(progress)
 
 
-def _read_in_part(library: Library) -> list[str]:
-    kinds = {one.kind for one in library.by_hand if one.is_problem} - {"playlist"}
-    return [*([] if library.complete else ["playlist"]), *sorted(kinds)]
-
-
 def _add_new(sessions: sessionmaker[Session], library: Library, began: datetime) -> _Reading:
     """Save what was read and plan what is new in it.
 
@@ -263,11 +282,7 @@ def _add_new(sessions: sessionmaker[Session], library: Library, began: datetime)
                 .where(SourceList.spotify_id.in_(list(left_out)))
                 .values(selected=False)
             )
-            # The user may have ticked off the same problem of an earlier read.
-            problems = [one.key for one in library.by_hand if one.is_problem]
-            session.execute(
-                update(ByHandItem).where(ByHandItem.key.in_(problems)).values(done=False)
-            )
+            reading = _judge(session, library, began)
             planned = set(session.scalars(select(Write.key)))
             sync_writes(session)
             new = [
@@ -278,7 +293,7 @@ def _add_new(sessions: sessionmaker[Session], library: Library, began: datetime)
             songs = len({track_id for track_id in new if track_id is not None})
             # Not the notes on what could not be read: those are nothing that the user could add.
             things = len({one.key for one in by_hand if not one.is_problem} - listed)
-            reading = _Reading(began, bool(new), library.complete, _read_in_part(library))
+            reading = replace(reading, has_more=bool(new))
             report = reading.added_to(current_report(session, youtube_checked=False))
             report = replace(
                 report,
@@ -289,6 +304,25 @@ def _add_new(sessions: sessionmaker[Session], library: Library, began: datetime)
                 update(Migration).where(Migration.id == 1).values(report=asdict(report))
             )
             return reading
+
+
+def _judge(session: Session, library: Library, began: datetime) -> _Reading:
+    """How much of Spotify was read, after everything was saved."""
+    problems = {one.key: one.kind for one in library.by_hand if one.is_problem}
+    # The user may have ticked off the same problem of an earlier read.
+    again = [key for key in problems if not is_short(key)]
+    session.execute(update(ByHandItem).where(ByHandItem.key.in_(again)).values(done=False))
+    done = set(session.scalars(select(ByHandItem.key).where(ByHandItem.done)))
+    lists = {key for key, kind in problems.items() if kind == "playlist"}
+    is_complete = library.complete or (bool(lists) and lists <= done)
+    others = sorted(set(problems.values()) - {"playlist"})
+    return _Reading(
+        began,
+        is_complete=is_complete,
+        in_part=others if is_complete else ["playlist", *others],
+        lists_checked_by_user=len(lists & done),
+        has_new_numbers=any(is_short(key) for key in lists - done),
+    )
 
 
 def _playlists_to_leave_out(session: Session, library: Library) -> dict[str, str]:

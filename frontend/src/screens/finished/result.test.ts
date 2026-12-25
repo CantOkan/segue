@@ -6,7 +6,12 @@ import { canCancelSpotify, reasonsToKeepSpotify, resultOf } from "./result";
 type Status = Shelf["boards"][number]["songs"][number]["status"];
 
 /** A finished move with these songs, whose report says so too. */
-function finished(songs: Status[], report: Partial<Report> = {}, move: Partial<Move> = {}) {
+function finished(
+  songs: Status[],
+  report: Partial<Report> = {},
+  move: Partial<Move> = {},
+  byHand: ByHandItem[] = [],
+) {
   const shelf = aShelf(songs);
   const said = aReport({
     songs_moved: shelf.moved,
@@ -14,7 +19,7 @@ function finished(songs: Status[], report: Partial<Report> = {}, move: Partial<M
     songs_skipped: songs.filter((status) => status === "skipped").length,
     ...report,
   });
-  return resultOf(aMove({ state: "finished", report: said, ...move }), shelf, []);
+  return resultOf(aMove({ state: "finished", report: said, ...move }), shelf, byHand);
 }
 
 /** The same after the clean-up of a move with 10 songs, of which 7 were moved and the user skipped
@@ -27,6 +32,10 @@ function cleanedUp(byHand: ByHandItem[], report: Partial<Report> = {}) {
 const notMoved = (done: boolean) => anItem("song", "One", { cause: "not_moved", done });
 const skipped = (done = false) => anItem("song", "Two", { cause: "skipped", done });
 const album = anItem("album", "Three");
+/** Spotify says that there are more songs in it than it shows. */
+const short = (done: boolean) =>
+  anItem("playlist", "Mix", { cause: "problem", tick_settles: true, done });
+const unopened = anItem("playlist", "Gym", { cause: "problem" });
 
 const MOVED: Status[] = ["moved", "moved", "moved"];
 const GONE = {
@@ -50,6 +59,18 @@ describe("“You can cancel Spotify Premium now.” is only for", () => {
       cleanedUp([skipped(), album], { songs_total: 8 }),
     ],
     ["Spotify read in full once, and gone at a later check", finished(MOVED, GONE)],
+    [
+      "a list that the user has compared",
+      finished(MOVED, { lists_checked_by_user: 1 }, {}, [short(true)]),
+    ],
+    [
+      "that, after Spotify is gone and no playlist opens any more",
+      finished(MOVED, { ...GONE, lists_checked_by_user: 1 }, {}, [short(true), unopened]),
+    ],
+    [
+      "a list that was read in full once, and not at a later check",
+      finished(MOVED, GONE, {}, [short(false)]),
+    ],
     ["the same with a skipped song", finished([...MOVED, "skipped"], GONE)],
     ["the same after the clean-up", cleanedUp([skipped()], { songs_total: 8, ...GONE })],
     [
@@ -100,6 +121,21 @@ describe("Spotify stays with", () => {
       "Spotify gone, and YouTube not compared",
       finished(MOVED, { ...GONE, youtube_checked: false }),
       [["youtube", 0]],
+    ],
+    [
+      "a list that nobody has compared yet",
+      finished(MOVED, { spotify_checked: false, read_in_part: ["playlist"] }, {}, [short(false)]),
+      [["spotify-in-part", 0]],
+    ],
+    [
+      "one that was compared after the check",
+      finished(MOVED, { spotify_checked: false, read_in_part: ["playlist"] }, {}, [short(true)]),
+      [["spotify-in-part", 0]],
+    ],
+    [
+      "a tick that the user has taken back",
+      finished(MOVED, { lists_checked_by_user: 1 }, {}, [short(false)]),
+      [["spotify-in-part", 0]],
     ],
     ["YouTube not compared", finished(MOVED, { youtube_checked: false }), [["youtube", 0]]],
     [

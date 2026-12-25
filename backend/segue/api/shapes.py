@@ -158,6 +158,7 @@ class FinalReport(Answer):
     read_in_part: list[ByHandKind]
     spotify_read_at: datetime | None  # the last time that a check has read all of Spotify
     spotify_not_read_at: datetime | None  # the last one that could not do it again, after that
+    lists_checked_by_user: int  # which Spotify did not show in full
 
 
 class MoveInfo(Answer):
@@ -315,6 +316,9 @@ class ByHandEntry(Answer):
     kind: ByHandKind
     # What could not be read or, after the clean-up, a song that was not moved. The rest: null.
     cause: ByHandCause | None
+    # With "problem": Spotify says that the list is longer than what it returns. For the next check,
+    # a tick says that the user has compared it.
+    tick_settles: bool
     name: str
     detail: str
     url: str | None
