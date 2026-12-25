@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ByHandItem, api } from "../api/client";
 import { queries } from "../api/queries";
-import { GROUPS, NOT_MOVED, byHandTitle } from "../copy/byHand";
+import { GROUPS, NOT_MOVED, byHandTitle, groupOf } from "../copy/byHand";
 import { Notice } from "../ui/Notice";
 import { OutsideLink } from "../ui/OutsideLink";
 import { Page } from "../ui/Page";
@@ -26,22 +26,23 @@ export function ByHand() {
   const isCleanedUp = move.data.cleaned_up;
   const groups = GROUPS.map((group) => ({
     ...group,
-    why: group.kind === "song" && isCleanedUp ? NOT_MOVED : group.why,
-    items: items.data.filter((item) => item.kind === group.kind),
+    why: group.id === "song" && isCleanedUp ? NOT_MOVED : group.why,
+    items: items.data.filter((item) => groupOf(item) === group.id),
   })).filter((group) => group.items.length > 0);
 
   return (
     <Page
       title={byHandTitle(items.data)}
       lead={
-        groups.length > 0 &&
-        "Each link opens a search on YouTube Music. Tick off what you have added, because Segue can’t see it."
+        groups.some(({ id }) => id !== "problem")
+          ? "Each link opens a search on YouTube Music. Tick off what you have added, because Segue can’t see it."
+          : undefined
       }
     >
       {groups.length > 0 && <SpotifyLogo />}
-      {groups.map(({ kind, title, why, items }) => (
-        <section key={kind} className="by-hand" aria-labelledby={kind}>
-          <h2 id={kind}>{title}</h2>
+      {groups.map(({ id, title, why, items }) => (
+        <section key={id} className="by-hand" aria-labelledby={id}>
+          <h2 id={id}>{title}</h2>
           <p>{why}</p>
           <ul className="rows">
             {items.map((item) => (

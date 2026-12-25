@@ -118,6 +118,24 @@ describe("songs", () => {
   });
 });
 
+test("what could not be read has its own group, and says what to do", async () => {
+  const problem = { cause: "problem" } as const;
+  server([
+    anItem("playlist", "Discover Weekly", { detail: "Made by Spotify" }),
+    anItem("playlist", "Gym", { detail: "This playlist could not be opened", ...problem }),
+    anItem("playlist", "Liked Songs: some entries may be missing", problem),
+    anItem("album", "Saved albums: some entries may be missing", problem),
+  ]);
+  open("/by-hand");
+  expect(await title()).toHaveTextContent("1 playlist to add yourself, 3 lists to check");
+  const unread = await group("Lists that Segue could not read in full");
+  expect(unread.getAllByRole("checkbox")).toHaveLength(3);
+  expect(unread.getByText(/^Compare them on Spotify with/)).toBeVisible();
+  expect(unread.getByText("This playlist could not be opened")).toBeVisible();
+  expect((await group("Playlists")).getAllByRole("checkbox")).toHaveLength(1);
+  expect(screen.queryByRole("region", { name: "Albums" })).not.toBeInTheDocument();
+});
+
 test("an empty list says so", async () => {
   server([]);
   open("/by-hand");
