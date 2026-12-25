@@ -13,7 +13,7 @@ from sqlalchemy import select
 from segue.allowance.ledger import Allowance
 from segue.api import attention, connect, library, migration, plan
 from segue.api.connect import hide_callback_queries
-from segue.api.shapes import Health
+from segue.api.shapes import Health, Problem
 from segue.clock import Clock, Sleep, utc_now
 from segue.config import Settings
 from segue.crypto import Vault
@@ -153,4 +153,6 @@ async def _invalid_request(_request: Request, _error: Exception) -> JSONResponse
 
 async def _refused(_request: Request, error: Exception) -> JSONResponse:
     status = next(code for kind, code in _REFUSALS.items() if isinstance(error, kind))
-    return JSONResponse({"detail": str(error)}, status_code=status)
+    moment = error.starts_again_at if isinstance(error, ServiceError) else None
+    problem = Problem(detail=str(error), starts_again_at=moment)
+    return JSONResponse(problem.model_dump(mode="json", exclude_none=True), status_code=status)

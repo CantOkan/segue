@@ -730,6 +730,8 @@ export interface components {
         Problem: {
             /** Detail */
             detail: string;
+            /** Starts Again At */
+            starts_again_at?: string | null;
         };
         /** ReadingStarted */
         ReadingStarted: {

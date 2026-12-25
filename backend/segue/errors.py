@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Literal
 
 import httpx
@@ -23,12 +24,21 @@ ErrorKind = Literal[
 class ServiceError(Exception):
     """A failure of Spotify or YouTube that the worker knows how to handle."""
 
-    def __init__(self, kind: ErrorKind, message: str, *, daily_limit: bool = False) -> None:
+    def __init__(
+        self,
+        kind: ErrorKind,
+        message: str,
+        *,
+        daily_limit: bool = False,
+        starts_again_at: datetime | None = None,
+    ) -> None:
         super().__init__(message)
         self.kind: ErrorKind = kind
         self.message = message
         # With "busy": the day's searches are running out. Some may still get through.
         self.daily_limit = daily_limit
+        # With "allowance": when the next day begins. The interface says it in the user's own time.
+        self.starts_again_at = starts_again_at
 
 
 class NoConnection(ServiceError):

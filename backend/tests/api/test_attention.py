@@ -218,6 +218,20 @@ async def test_a_link_when_youtube_does_not_answer(rig: AppRig) -> None:
     assert rig.match("Unknown").state == "review"
 
 
+async def test_a_link_when_the_day_is_used_up_says_when_the_next_one_begins(rig: AppRig) -> None:
+    """The moment and not a time in words: only the browser knows what the user's clock shows."""
+    rig.likes(["Unknown"], videos=False)
+    await rig.tested()
+    path = f"/review/{rig.track_id('Unknown')}"
+    rig.youtube.fail_next_call("videos.list", 403, "quotaExceeded")
+    ours = "Today's YouTube allowance for adding and reading songs is used up."
+    for said in ("YouTube says today's allowance is used up.", ours):
+        assert await rig.post(path, {"link": LINK + OTHER}, 503) == {
+            "detail": said,
+            "starts_again_at": "2026-12-24T08:05:00Z",
+        }
+
+
 async def test_skipping(rig: AppRig) -> None:
     rig.likes(["Fine", "One", "Two"], videos=False)
     rig.videos("Fine")

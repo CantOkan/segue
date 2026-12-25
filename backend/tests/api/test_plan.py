@@ -274,6 +274,20 @@ async def test_same_name_is_unknown_until_youtube_answers(rig: AppRig) -> None:
     assert (await rig.post("/plan", append))["existing_playlists"] == 1
 
 
+async def test_a_choice_when_the_day_is_used_up_says_when_the_next_one_begins(rig: AppRig) -> None:
+    rig.playlist("Drive", ["One"])
+    await rig.connect("spotify")
+    await rig.connect("youtube")
+    rig.youtube.fail_next_call("playlists.list", 403, "quotaExceeded")
+    await rig.read_library()
+    body = {"lists": [{"id": rig.list_id("Drive"), "mode": "append"}], "first": [], "country": None}
+    assert await rig.post("/plan", body, 503) == {
+        "detail": "YouTube says today's allowance is used up.",
+        "starts_again_at": "2026-12-24T08:05:00Z",
+    }
+    assert rig.calls(PLAYLISTS) == 1  # the page has asked already, and the answer is remembered
+
+
 async def test_existing_playlists_are_read_once_for_each_account(rig: AppRig) -> None:
     rig.playlist("Mix", ["One"])
     there = rig.youtube.add_playlist("Mix")

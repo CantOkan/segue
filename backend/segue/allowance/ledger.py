@@ -19,11 +19,8 @@ Column = Literal["searches", "read_units", "write_units"]
 # day is refused, and that refusal would then count as the end of the whole new day.
 DAY_STARTS_AFTER_MIDNIGHT = timedelta(minutes=5)
 
-_SEARCHES_GONE = "Today's YouTube search allowance is used up. It starts again at {reset} UTC."
-_UNITS_GONE = (
-    "Today's YouTube allowance for adding and reading songs is used up. "
-    "It starts again at {reset} UTC."
-)
+_SEARCHES_GONE = "Today's YouTube search allowance is used up."
+_UNITS_GONE = "Today's YouTube allowance for adding and reading songs is used up."
 
 
 @dataclass(frozen=True)
@@ -150,9 +147,6 @@ class Allowance:
             )
             taken = result.rowcount == 1  # type: ignore[attr-defined]
         if not taken:
-            template = _SEARCHES_GONE if column == "searches" else _UNITS_GONE
-            raise ServiceError("allowance", template.format(reset=self._reset_text()))
+            message = _SEARCHES_GONE if column == "searches" else _UNITS_GONE
+            raise ServiceError("allowance", message, starts_again_at=self.next_reset())
         return Charge(today, column, cost)
-
-    def _reset_text(self) -> str:
-        return self.next_reset().strftime("%Y-%m-%d %H:%M")

@@ -45,6 +45,8 @@ class Problem(Answer):
     """Every refusal. The sentence is meant for the user."""
 
     detail: str
+    # Only when YouTube's daily limit is the reason: when its next day begins.
+    starts_again_at: datetime | None = None
 
 
 class Health(Answer):

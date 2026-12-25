@@ -49,7 +49,7 @@ _SHORT_HOST = "youtu.be"
 
 _BUSY = "YouTube is busy right now. Try again in a little while."
 _UNKNOWN = "YouTube answered in a way this app does not understand."
-_ALLOWANCE = "YouTube says today's allowance is used up. It starts again at {reset} UTC."
+_ALLOWANCE = "YouTube says today's allowance is used up."
 _SEARCH_LIMIT = "YouTube refused the search, because today's searches are running out."
 _BY_REASON: dict[str, tuple[ErrorKind, str]] = {
     "authError": ("signed_out", "Sign in to YouTube again."),
@@ -426,8 +426,8 @@ class YouTube(Target):
             return ServiceError("busy", _SEARCH_LIMIT, daily_limit=True)
         if is_quota or is_daily_limit:
             self._allowance.mark_spent("searches" if use == "search" else "units")
-            reset = self._allowance.next_reset().strftime("%Y-%m-%d %H:%M")
-            return ServiceError("allowance", _ALLOWANCE.format(reset=reset))
+            reset = self._allowance.next_reset()
+            return ServiceError("allowance", _ALLOWANCE, starts_again_at=reset)
         if (
             reason in ("rateLimitExceeded", "userRateLimitExceeded")
             or status == 429

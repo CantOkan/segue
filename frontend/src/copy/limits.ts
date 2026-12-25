@@ -75,6 +75,11 @@ export function usage(limits: DailyLimits, timeZone?: string): string {
   return `${searched} and ${written} used today. Both start again ${again}.`;
 }
 
+/** After a refusal of the server because of the daily limit. */
+export function startsAgain(next: Date): string {
+  return `It starts again ${start(next)}.`;
+}
+
 /** "at 11:00", or "on Sat 26 Dec at 11:00" if that is later than tomorrow. */
 function start(moment: Date, timeZone?: string): string {
   const time = timeOf(moment, timeZone);

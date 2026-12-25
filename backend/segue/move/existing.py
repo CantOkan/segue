@@ -66,7 +66,7 @@ class ExistingPlaylists:
         if self._failure is not None:
             failed_at, error = self._failure
             if timedelta(0) <= self._clock() - failed_at < ASK_AGAIN_AFTER:
-                raise ServiceError(error.kind, error.message)
+                raise ServiceError(error.kind, error.message, starts_again_at=error.starts_again_at)
 
 
 def with_same_name(

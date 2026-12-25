@@ -1,5 +1,6 @@
 // Everything the interface asks the server.
 
+import { startsAgain } from "../copy/limits";
 import type { components } from "./types";
 
 type Shapes = components["schemas"];
@@ -59,8 +60,10 @@ async function request<T>(method: "GET" | "POST", path: string, body?: unknown):
 }
 
 function detail(answer: unknown): string | undefined {
-  const isRefusal = typeof answer === "object" && answer !== null && "detail" in answer;
-  return isRefusal && typeof answer.detail === "string" ? answer.detail : undefined;
+  if (typeof answer !== "object" || answer === null || !("detail" in answer)) return undefined;
+  if (typeof answer.detail !== "string") return undefined;
+  const { detail, starts_again_at: next } = answer as Shapes["Problem"];
+  return next ? `${detail} ${startsAgain(new Date(next))}` : detail;
 }
 
 export const api = {
