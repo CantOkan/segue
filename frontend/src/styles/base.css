@@ -229,6 +229,12 @@ a:hover {
   text-decoration-thickness: 2px;
 }
 
+.button.text:is(:disabled, [aria-disabled]) {
+  background: none;
+  color: var(--waiting);
+  text-decoration-thickness: 1px;
+}
+
 input[type="checkbox"],
 input[type="radio"] {
   flex: none;
