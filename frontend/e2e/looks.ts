@@ -39,6 +39,9 @@ const KNOWN = [
   },
 ];
 
+/** The bar at the end of the window on the choice screen. The lists scroll by behind it. */
+const BAR = ".estimate";
+
 /** With all the rules that axe has switched on. */
 async function axeFindings(page: Page): Promise<string[]> {
   const { violations, incomplete } = await new AxeBuilder({ page }).analyze();
@@ -46,12 +49,13 @@ async function axeFindings(page: Page): Promise<string[]> {
   for (const { id, nodes } of incomplete) {
     for (const { target } of nodes) {
       const element = page.locator(target.join());
-      const again = await lookAgain(page, id, target.join());
-      findings.push(...again.violations.flatMap(described));
-      if (again.incomplete.length === 0 && again.passes.length + again.violations.length > 0) {
+      const looks = await lookAgain(page, id, target.join());
+      findings.push(...looks.flatMap((look) => look.violations.flatMap(described)));
+      const last = looks.at(-1);
+      if (last?.incomplete.length === 0 && last.passes.length + last.violations.length > 0) {
         continue;
       }
-      const text = again.incomplete.flatMap(described).join() || `${id}: ${target.join()}`;
+      const text = last?.incomplete.flatMap(described).join() || `${id}: ${target.join()}`;
       const isKnown = await element.evaluate(
         (one, reasons) => reasons.some((selector) => one.matches(selector)),
         KNOWN.filter((one) => one.rule === id && text.includes(one.message)).map(
@@ -67,20 +71,31 @@ async function axeFindings(page: Page): Promise<string[]> {
   return findings;
 }
 
-/** Something can lie over the element, like the bar at the end of a window: not so in the middle of
- * it. Or the element is in that bar, which then lies over something else: not so at the end of the
- * page. Free of that, axe decides. */
-async function lookAgain(page: Page, rule: string, target: string): Promise<Results> {
+/** Something can lie over the element, like the bar at the end of a window. In the middle of the
+ * window it is free of that, and axe decides.
+ *
+ * An element in the bar itself stays where it is, and axe also counts what is hidden behind the
+ * bar. For it alone there is a second look at the end of the page, where that is nothing. */
+async function lookAgain(page: Page, rule: string, target: string): Promise<Results[]> {
   const look = () => new AxeBuilder({ page }).include(target).withRules(rule).analyze();
-  await page.locator(target).evaluate((one) => {
+  const element = page.locator(target);
+  await element.evaluate((one) => {
     one.scrollIntoView({ block: "center" });
   });
-  const inTheMiddle = await look();
-  if (inTheMiddle.incomplete.length === 0) return inTheMiddle;
+  const first = await look();
+  if (first.incomplete.length === 0 || !(await element.evaluate(isInOpaque, BAR))) return [first];
   await page.evaluate(() => {
     window.scrollTo(0, document.documentElement.scrollHeight);
   });
-  return look();
+  return [first, await look()];
+}
+
+/** Whether nothing behind the bar can be seen through it, so that it does not matter there. */
+function isInOpaque(element: Element, bar: string): boolean {
+  const found = element.closest(bar);
+  if (found === null) return false;
+  const { backgroundColor, opacity } = getComputedStyle(found);
+  return opacity === "1" && !/^rgba|\//.test(backgroundColor); // these have an alpha below 1
 }
 
 function described({ id, nodes }: Result): string[] {
