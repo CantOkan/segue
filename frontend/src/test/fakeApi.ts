@@ -115,6 +115,8 @@ export function aReport(changes: Partial<Report> = {}): Report {
     songs_total: 3,
     songs_skipped: 0,
     new_from_spotify: 0,
+    new_by_hand: 0,
+    read_in_part: [],
     spotify_checked: true,
     youtube_checked: true,
     missing: 0,

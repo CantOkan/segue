@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 import pytest
 from app_rig import (
+    ARTIST,
     NOTHING_CONNECTED,
     RATE,
     SEARCH,
@@ -430,6 +431,37 @@ async def test_start_when_finished_checks_again(rig: AppRig) -> None:
     assert set(videos(titles)) == rig.youtube.likes
     assert (await rig.get("/migration"))["report"]["missing"] == 0
     assert rig.calls(SEARCH) == searches
+
+
+async def test_each_check_of_a_finished_move_counts_its_own_news(rig: AppRig) -> None:
+    def news(move: dict[str, Any]) -> tuple[int, int]:
+        return move["report"]["new_from_spotify"], move["report"]["new_by_hand"]
+
+    rig.likes(tunes(6))
+    await rig.finished()
+    assert news(await rig.get("/migration")) == (0, 0)
+    rig.likes(["Unknown"], videos=False)
+    rig.unsure_video("Unknown")
+    rig.spotify.add_album("al1", "Example Album", ARTIST)
+    await rig.post("/migration/start")
+    await rig.until_state("finished")
+    assert news(await rig.get("/migration")) == (1, 1)
+
+    # The user chooses its video, so the move goes on, and another check follows.
+    (unsure,) = await rig.get("/review")
+    choice = {"video_id": unsure["candidates"][0]["video_id"]}
+    await rig.post(f"/review/{unsure['track_id']}", choice)
+    await rig.until_state("finished")
+    assert news(await rig.get("/migration")) == (0, 0)
+
+    rig.likes(["Tune 7"])
+    rig.youtube.likes.discard(video_id("Tune 3"))
+    await rig.post("/migration/start")
+    await rig.until_state("finished")
+    assert news(await rig.get("/migration")) == (1, 0)
+    await rig.post("/failures/retry", {"track_ids": []})
+    await rig.until_state("finished")
+    assert news(await rig.get("/migration")) == (0, 0)
 
 
 async def test_nothing_starts_after_the_clean_up(rig: AppRig) -> None:

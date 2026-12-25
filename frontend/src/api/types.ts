@@ -572,6 +572,10 @@ export interface components {
             access_revoked: boolean | null;
             /** Songs Skipped */
             songs_skipped: number;
+            /** New By Hand */
+            new_by_hand: number;
+            /** Read In Part */
+            read_in_part: ("album" | "podcast" | "artist" | "playlist" | "song" | "episode")[];
         };
         /** FinishResult */
         FinishResult: {

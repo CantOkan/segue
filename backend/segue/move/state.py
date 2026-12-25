@@ -18,6 +18,7 @@ from segue.planner.order import song_order
 from segue.planner.writes import song_costs, sync_writes
 from segue.signin import Service
 from segue.worker.context import ACTIVE_STATES
+from segue.worker.final_check import without_news
 
 CLEANED_UP = "This move is finished and its data was removed."
 PAUSE_FIRST = "Pause the move first."
@@ -115,6 +116,7 @@ def start(sessions: sessionmaker[Session], now: datetime, version: str | None) -
             move.started_at = now
             _change(move, "running")
         else:  # finished
+            move.report = without_news(move.report)
             _change(move, "checking")
 
 
@@ -137,6 +139,7 @@ def go_on(move: Migration) -> bool:
     """There is something to move again. Returns whether that changes the state."""
     if move.state != "finished":
         return False  # it is on, or the user starts or resumes it
+    move.report = without_news(move.report)
     _change(move, "running")
     return True
 

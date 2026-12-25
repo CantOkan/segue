@@ -45,6 +45,7 @@ from segue.config import Settings
 from segue.errors import ServiceError
 from segue.library import export_json, save_library
 from segue.models import ByHandItem, Match, Migration, SourceList, Track, Write
+from segue.move.state import start
 from segue.planner.writes import sync_writes
 from segue.sources.base import ByHand
 from segue.sources.spotify import Spotify
@@ -104,6 +105,8 @@ async def test_new_spotify_songs_are_added_to_the_plan(rig: Rig) -> None:
         "repeats_refused": 0,
         "access_revoked": None,
         "songs_skipped": 0,
+        "new_by_hand": 0,
+        "read_in_part": [],
     }
     with rig.sessions() as session:
         assert session.scalars(select(Migration.finished_at)).one() == rig.clock()
@@ -256,10 +259,11 @@ async def test_an_incomplete_read_is_saved_but_not_called_checked(rig: Rig) -> N
     source = rig.on_spotify(["One", "Two"])
     source.library = replace(source.library, complete=False)
     assert await check(rig) is None
-    assert Report(**rig.report()) == Report(1, 2, 1, False, False, 0, 0)
+    in_part = ["playlist"]
+    assert Report(**rig.report()) == Report(1, 2, 1, False, False, 0, 0, read_in_part=in_part)
     await to_the_end(rig)
     assert rig.liked() == ["One", "Two"]
-    assert Report(**rig.report()) == Report(2, 2, 1, False, True, 0, 0)
+    assert Report(**rig.report()) == Report(2, 2, 1, False, True, 0, 0, read_in_part=in_part)
 
 
 async def test_a_note_about_an_incomplete_read_shows_again(rig: Rig) -> None:
@@ -291,8 +295,114 @@ async def test_a_playlist_that_spotify_refuses_was_not_checked(
     mix.items.append(spotify_song("s2", "Two", (ARTIST,)))
     mix.items_status = 403
     await to_the_end(rig)
-    assert Report(**rig.report()) == Report(1, 1, 0, False, True, 0, 0)
+    in_part = ["playlist"]
+    assert Report(**rig.report()) == Report(1, 1, 0, False, True, 0, 0, read_in_part=in_part)
     assert by_hand(rig) == [("playlist", "Mix", "This playlist could not be opened", False)]
+
+
+# ---- what a check finds that only the user can add
+
+
+RUMOURS = ByHand("album", "Rumours", "Fleetwood Mac", "album:1")
+TUSK = ByHand("album", "Tusk", "Fleetwood Mac", "album:2")
+
+
+def news(rig: Rig) -> tuple[int, int]:
+    """New songs, and new things for the by-hand list."""
+    return rig.report()["new_from_spotify"], rig.report()["new_by_hand"]
+
+
+async def check_again(rig: Rig) -> None:
+    """The user presses the button of a finished move."""
+    start(rig.sessions, rig.clock(), None)
+    await to_the_end(rig, "checking")
+
+
+@pytest.mark.parametrize("has_new_song", [False, True])
+@pytest.mark.parametrize(
+    "late,albums,found",
+    [({"Late": ["Three"]}, (), 1), ({}, (RUMOURS,), 1), ({"Late": ["Three"]}, (RUMOURS, TUSK), 3)],
+)
+async def test_a_check_counts_what_it_puts_on_the_by_hand_list(
+    rig: Rig,
+    late: dict[str, list[str]],
+    albums: tuple[ByHand, ...],
+    found: int,
+    has_new_song: bool,
+) -> None:
+    playlists = {"Mix": ["One"], "Old": ["Two"]}
+    rig.library(["One"], playlists)
+    unselect(rig, "Old")
+    source = rig.on_spotify(["One", "Four"] if has_new_song else ["One"], {**playlists, **late})
+    source.library = replace(source.library, by_hand=albums)
+    await to_the_end(rig)
+    assert news(rig) == (int(has_new_song), found)
+    assert len(by_hand(rig)) == found
+    # A second check finds the same things, which are no news any more.
+    await check_again(rig)
+    assert news(rig) == (0, 0)
+    assert len(by_hand(rig)) == found
+
+
+@pytest.mark.parametrize("done", [False, True])
+async def test_what_was_on_the_by_hand_list_before_is_no_news(rig: Rig, done: bool) -> None:
+    save_library(rig.sessions, replace(a_library(["One"]), by_hand=(RUMOURS,)))
+    with rig.sessions.begin() as session:
+        session.execute(update(ByHandItem).values(done=done))
+    source = rig.on_spotify(["One"])
+    source.library = replace(source.library, by_hand=(RUMOURS, TUSK))
+    await to_the_end(rig)
+    assert news(rig) == (0, 1)
+    assert [is_done for *_, is_done in by_hand(rig)] == [done, False]
+
+
+async def test_each_check_counts_its_own_news_over_all_its_rounds(rig: Rig) -> None:
+    rig.library(["One"])
+    source = rig.on_spotify(["One", "Two"])
+    source.library = replace(source.library, by_hand=(RUMOURS,))
+    await to_the_end(rig)
+    assert news(rig) == (1, 1)
+
+    source = rig.on_spotify(["One", "Two", "Three"])
+    source.library = replace(source.library, by_hand=(RUMOURS,))
+    reads = source.reads
+
+    def add_more(read: int) -> None:
+        if read == reads + 2:
+            rig.on_spotify(["One", "Two", "Three", "Four"])
+            source.library = replace(source.library, by_hand=(RUMOURS, TUSK))
+
+    source.on_read = add_more
+    await check_again(rig)
+    assert source.reads == reads + 3
+    assert news(rig) == (2, 1)
+    await check_again(rig)
+    assert news(rig) == (0, 0)
+
+
+async def test_what_a_check_found_before_a_pause_stays_its_news(rig: Rig) -> None:
+    await moved(rig, ["One"])
+    source = rig.on_spotify(["One"])
+    source.library = replace(source.library, by_hand=(RUMOURS,))
+    rig.fake.fail_next_call("videos.list", 401, "authError", times=2)
+    with pytest.raises(PassEnded):
+        await check(rig)
+    await to_the_end(rig, "checking")
+    assert news(rig) == (0, 1)
+
+
+async def test_albums_that_were_read_only_in_part_are_named(rig: Rig) -> None:
+    short = ByHand("album", "Saved albums: some may be missing", "", "short:a", is_problem=True)
+    await moved(rig, ["One"])
+    source = rig.on_spotify(["One"])
+    source.library = replace(source.library, by_hand=(RUMOURS, short))
+    report = await check(rig)
+    assert report is not None
+    assert (report.spotify_checked, report.read_in_part) == (True, ["album"])
+    assert report.new_by_hand == 1  # the note is nothing that the user could add
+    source.library = replace(source.library, by_hand=(RUMOURS,))
+    report = await check(rig)
+    assert report is not None and report.read_in_part == []
 
 
 async def test_a_locked_database_is_not_a_problem_of_spotify(
@@ -343,8 +453,8 @@ async def test_the_real_spotify_source(rig: Rig, fake_spotify: FakeSpotify) -> N
     # The user has cancelled Spotify's access: the check still works.
     fake_spotify.revoke_all_refresh_tokens()
     fake_spotify.access_tokens.clear()
-    await to_the_end(rig, "checking")
-    assert Report(**rig.report()) == Report(3, 3, 2, False, True, 0, 0)
+    await check_again(rig)
+    assert Report(**rig.report()) == Report(3, 3, 0, False, True, 0, 0)
 
 
 # ---- the final check: YouTube --------------------------------------------------------------------

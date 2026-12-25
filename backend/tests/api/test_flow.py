@@ -142,6 +142,8 @@ async def test_full_move_over_three_days(rig: AppRig) -> None:
             "repeats_refused": 0,
             "access_revoked": None,
             "songs_skipped": 0,
+            "new_by_hand": 0,
+            "read_in_part": [],
         },
         "finished_at": rig.clock().isoformat().replace("+00:00", "Z"),
     }
