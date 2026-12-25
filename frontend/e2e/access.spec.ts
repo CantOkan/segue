@@ -73,14 +73,29 @@ const WAYS: Record<string, Way> = {
     start: { library: "unsure", scene: "first_day" },
     stops: [
       { name: "day 1", go: to("/"), title: "Today’s songs are moving." },
-      { name: "as a list", go: press("Show as a list"), title: "Today’s songs are moving." },
+      {
+        name: "as a list",
+        go: async (page) => {
+          await press("Show as a list")(page);
+          await expect(page.getByRole("listbox")).toHaveCount(0); // that is what a board is
+          await expect(page.getByRole("button", { name: "Show as a shelf" })).toBeVisible();
+        },
+        title: "Today’s songs are moving.",
+      },
       { name: "paused", go: press("Pause"), title: "The move is paused." },
     ],
   },
   "the shelf on day 10, and the pages beside it": {
     start: { library: "typical", scene: "tenth_day" },
     stops: [
-      { name: "day 10", go: to("/"), title: "Today’s songs are moving." },
+      {
+        name: "day 10",
+        go: async (page) => {
+          await page.goto("/");
+          await expect(page.getByRole("heading", { name: "Sat 2 Jan" })).toBeVisible();
+        },
+        title: "Today’s songs are moving.",
+      },
       { name: "by hand", go: to("/by-hand"), title: /to add yourself$/ },
       { name: "settings", go: to("/settings"), title: "Segue is signed in to Spotify and Google" },
       { name: "privacy", go: to("/privacy"), title: "Your data stays on this computer" },
