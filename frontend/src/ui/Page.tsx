@@ -19,10 +19,12 @@ interface Props {
   /** The one h1. It says what is going on, not what the page is called. */
   title: string;
   lead?: ReactNode;
+  /** Stands above the heading. */
+  above?: ReactNode;
   children?: ReactNode;
 }
 
-export function Page({ title, lead, children }: Props) {
+export function Page({ title, lead, above, children }: Props) {
   const { pathname } = useLocation();
   const heading = useRef<HTMLHeadingElement>(null);
   const lastPageRef = useContext(LastPage);
@@ -58,6 +60,7 @@ export function Page({ title, lead, children }: Props) {
       </a>
       <Header />
       <main {...keepFocus}>
+        {above}
         <h1 id="content" tabIndex={-1} ref={heading}>
           <Sentences text={title} />
         </h1>

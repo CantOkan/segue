@@ -12,11 +12,12 @@ import { useView } from "../shelf/useView";
 import { Button } from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import { Page } from "../ui/Page";
-import { SpotifyLogo } from "../ui/SpotifyLogo";
 import { useNotifications } from "../ui/notifications";
 import { useAction } from "../ui/useAction";
 import { useSpoken } from "../ui/useSpoken";
+import { Crossing } from "./home/Crossing";
 import { headingOf } from "./home/heading";
+import { latestSong } from "./home/latest";
 import { SignInAgain } from "./setup/SignInAgain";
 
 /** The main screen while a move is on: what happens now, and the shelf. */
@@ -66,7 +67,7 @@ export function Home({ move }: { move: Move }) {
   const why = whyLimit(limited_by, limits.data);
 
   return (
-    <Page title={title} lead={lead}>
+    <Page title={title} lead={lead} above={<Crossing song={latestSong(move.latest, boards)} />}>
       <News title={title} isAnswer={move === answer} />
       {problem !== undefined && <Notice>{problem}</Notice>}
       {isPaused && (
@@ -114,12 +115,7 @@ export function Home({ move }: { move: Move }) {
           </Button>
         )}
       </div>
-      {view === "list" && (
-        <>
-          <SpotifyLogo />
-          <BoardList days={days} label="Songs by day" withDays />
-        </>
-      )}
+      {view === "list" && <BoardList days={days} label="Songs by day" withDays />}
     </Page>
   );
 }

@@ -3,7 +3,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { arrivalsOf } from "../api/arrivals";
 import { daysAfter, earlierDays } from "../copy/shelf";
 import { Button } from "../ui/Button";
-import { SpotifyLogo } from "../ui/SpotifyLogo";
 import { Board } from "./Board";
 import type { Day } from "./days";
 import { nearestTo, onShelf, scaleOf } from "./drawing";
@@ -39,9 +38,6 @@ export function Shelf({ days }: { days: Day[] }) {
 
   return (
     <>
-      <div className="source">
-        <SpotifyLogo />
-      </div>
       <ol className="shelf" ref={list} {...keepFocus}>
         {before.length > 0 && (
           <li className="days-before">

@@ -99,6 +99,7 @@ export function aMove(changes: Partial<Move> = {}): Move {
     state: "choosing",
     pause_reason: null,
     waiting_for: null,
+    latest: { moving: null, moved: null },
     account_name: null,
     test_passed: false,
     report: null,

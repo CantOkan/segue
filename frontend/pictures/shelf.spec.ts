@@ -7,7 +7,8 @@ test("the shelf in the middle of a move", async ({ page, segue }) => {
   await segue.reset({ library: "typical", scene: "running" }); // all of its songs are invented
   await page.setViewportSize({ width: 1280, height: 880 }); // down to a whole board
   for (const colorScheme of ["light", "dark"] as const) {
-    await page.emulateMedia({ colorScheme });
+    // With reduced motion the record lies halfway. Otherwise it would lie at the start.
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
     await page.goto("/"); // anew, so that the logo of the other scheme is not still there
     await expect(heading(page)).toHaveText("Today’s songs are moving.");
     await page.evaluate(async () => {

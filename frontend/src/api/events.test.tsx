@@ -133,6 +133,20 @@ describe("a song that was planned for a later day", () => {
   });
 });
 
+test("the song that moves now is told by the event, and nothing is asked for", async () => {
+  const { result, asked } = await listen();
+  const latest = {
+    moving: { title: "Tune 2", artist: "Paper Lanterns", at: "2026-12-24T18:00:05Z" },
+    moved: { title: "Tune 1", artist: "Paper Lanterns", at: "2026-12-24T18:00:03Z" },
+  };
+  send({ type: "latest", latest });
+  await waitFor(() => {
+    expect(result.current.move?.latest).toEqual(latest);
+  });
+  expect(result.current.move?.state).toBe("running");
+  expect(asked).toEqual([]);
+});
+
 test("an unknown song and an unknown event change nothing", async () => {
   const { result, asked } = await listen();
   const before = result.current.shelf;

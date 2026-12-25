@@ -319,17 +319,22 @@ Rules for the shelf:
 - **Colour:** neither Spotify's green nor YouTube's red is used, so the app does not look official. Text colours meet WCAG AA against the background.
 - **State:** never shown by colour alone. Moved is filled, waiting is outlined, review sticks up, and failed sticks up with a notch.
 - **Type:** Sofia Sans for text and Sofia Sans Condensed for spines and day labels, because record spines are narrow. The family covers Latin, Cyrillic and Greek, which song titles need. Fonts are bundled, so nothing loads from outside.
-- **Layout:** left-aligned, one column, text up to 70 characters wide. The shelf uses the full width.
+- **Layout:** one column in the middle of the page, with text up to 70 characters wide, aligned left inside it. On the main screen and on the page where the accounts are connected, the heading is centred too. The shelf uses the full width.
 - **Motion:** a spine slides down into place when its song has moved. Pointing at a spine widens it to show the title. Both are instant when reduced motion is on.
 - **Avoid:** card grids, gradients, all-caps labels, large percentage counters, decorative icons.
 
 ### Main screen
 
+At the top, a small picture shows what Segue does. While songs are moving, a record rolls over a few dots from the Spotify logo to YouTube Music, again and again, and the line below names the song and the time. Between two days the record lies next to YouTube Music, and the line names the last song that arrived. When reduced motion is on, the record lies halfway instead of rolling. The picture uses YouTube's own icon with the words "YouTube Music", because Google offers no icon of YouTube Music for other apps. It is a link, as Google asks. The picture, the heading and the line below it are centred.
+
 ```
 Segue                                            Needs you (7)   Settings
 
-Today's songs are done. The next 84 start at 11:00.
-244 of 1,000 songs moved. Expected to finish on Sat 2 Jan.
+                 Spotify  · · · ◉ · · ·  YouTube Music
+                 16:41:55  Moving "Song title" — Artist
+
+                       Today's songs are moving.
+       244 of 1,000 songs moved. Expected to finish on Sat 2 Jan.
 
                         '              '
 Tue 22 Dec    ||||||||||||||||||||||||||||||||||||||||||||||||||  82 moved

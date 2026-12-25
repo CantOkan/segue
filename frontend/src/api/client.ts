@@ -16,7 +16,12 @@ export type FailedSong = Shapes["FailedSong"];
 export type Library = Shapes["LibraryInfo"];
 export type Move = Shapes["MoveInfo"];
 export type MoveState = Move["state"];
-export type MoveEvent = Shapes["StateEvent"] | Shapes["SongEvent"] | Shapes["AllowanceEvent"];
+export type MoveEvent =
+  | Shapes["StateEvent"]
+  | Shapes["SongEvent"]
+  | Shapes["AllowanceEvent"]
+  | Shapes["LatestEvent"];
+export type SongAt = Shapes["SongAt"];
 export type Plan = Shapes["Plan"];
 export type PlanRequest = Shapes["PlanRequest"];
 export type Report = Shapes["FinalReport"];

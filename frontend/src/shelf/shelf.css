@@ -7,11 +7,6 @@
   column-gap: 24px;
 }
 
-/* Anchored on the left under the page heading, above the shelf */
-.source .spotify img {
-  margin: 24px 0 0;
-}
-
 .shelf {
   padding: 0;
   list-style: none;
@@ -288,11 +283,15 @@
    on it on the tenth day: there is less air above the shelf. */
 @media (min-width: 901px) {
   .page:has(.board.low) header {
-    margin-bottom: 32px;
+    margin-bottom: 14px;
   }
 
-  .source:has(+ .shelf .low) img {
-    margin: 16px 0 0;
+  main:has(.board.low) .crossing {
+    margin-bottom: 18px;
+  }
+
+  main:has(.board.low) .trip {
+    margin-bottom: 6px;
   }
 
   .shelf:has(.low) {

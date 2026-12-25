@@ -52,9 +52,15 @@ function withSong(id: number, changes: Partial<ShelfSong>): Shelf {
   return { ...shelf, boards };
 }
 
+/** The line above the shelf names this one, and none of those that are on it. */
+const latest = {
+  moving: null,
+  moved: { title: "Hollow Engine", artist: "Mira Vale", at: "2026-12-23T18:00:00Z" },
+};
+
 function server(more: Record<string, unknown> = {}, move: Partial<Move> = {}) {
   return fakeApi({
-    "GET /migration": aMove({ state: "running", test_passed: true, ...move }),
+    "GET /migration": aMove({ state: "running", test_passed: true, latest, ...move }),
     "GET /migration/shelf": aShelfOnDayTwo(),
     "GET /connections": [spotify, google],
     "GET /limits": limits,

@@ -10,6 +10,15 @@ export function dayOf(moment: Date, timeZone?: string): string {
 /** "11:05". In English, but with 12 or 24 hours as people know them from the rest of their
  * browser. */
 export function timeOf(moment: Date, timeZone?: string): string {
+  return time(moment, { timeZone });
+}
+
+/** "16:41:55" */
+export function clockOf(moment: Date, timeZone?: string): string {
+  return time(moment, { second: "2-digit", timeZone });
+}
+
+function time(moment: Date, options: Intl.DateTimeFormatOptions): string {
   const { hourCycle } = new Intl.DateTimeFormat(navigator.language, {
     hour: "numeric",
   }).resolvedOptions();
@@ -17,7 +26,7 @@ export function timeOf(moment: Date, timeZone?: string): string {
     hour: "numeric",
     minute: "2-digit",
     hourCycle,
-    timeZone,
+    ...options,
   }).format(moment);
 }
 

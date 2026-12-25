@@ -51,6 +51,10 @@ function apply(client: QueryClient, askAgain: AskAgain, event: MoveEvent): void 
     }
     for (const { queryKey } of WITH_EACH_SONG) askAgain(queryKey);
     askAgain(SONG_TEST); // another song may take its place; costs nothing outside the test
+  } else if (event.type === "latest") {
+    client.setQueryData(queries.move.queryKey, (move) =>
+      move === undefined ? undefined : { ...move, latest: event.latest },
+    );
   } else {
     askAgain(queries.limits.queryKey);
   }

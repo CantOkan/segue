@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { boardName, dayNumber, dayOf } from "./days";
+import { boardName, clockOf, dayNumber, dayOf } from "./days";
 
 const browserSpeaks = (language: string) =>
   vi.spyOn(navigator, "language", "get").mockReturnValue(language);
@@ -13,6 +13,17 @@ afterEach(() => {
 test("a day in a sentence is in English, whatever the browser speaks", () => {
   browserSpeaks("tr");
   expect(dayOf(TUESDAY, "Europe/Istanbul")).toBe("Tue 22 Dec");
+});
+
+describe("the time on a clock with seconds", () => {
+  test.each([
+    ["en-GB", "15:04:05"],
+    ["tr-TR", "15:04:05"],
+    ["en-US", "3:04:05 PM"],
+  ])("in %s", (language, expected) => {
+    browserSpeaks(language);
+    expect(clockOf(new Date("2026-12-22T12:04:05Z"), "Europe/Istanbul")).toBe(expected);
+  });
 });
 
 describe("a board date matches the English UI, whatever the browser speaks", () => {
