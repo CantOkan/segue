@@ -31,6 +31,7 @@ export default defineConfig({
     },
   },
   test: {
+    include: ["src/**/*.test.{ts,tsx}"], // those in e2e belong to Playwright
     environment: "jsdom",
     environmentOptions: { jsdom: { url: `${APP}/` } },
     setupFiles: ["src/test/setup.ts"],

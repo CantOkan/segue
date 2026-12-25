@@ -53,6 +53,9 @@ _OTHER_SCRIPTS = (
 )
 _THIRD_DAY = 215
 
+# Belongs to no song, so nobody finds it: the user has to paste its link.
+SPARE_VIDEO = FakeVideo("right-video", "The one that was meant", channel="Harbour Records")
+
 type Tune = dict[str, Any]
 
 
@@ -222,6 +225,32 @@ def small(rig: AppRig) -> None:
     _likes(rig, tunes(4))
 
 
+def modest(rig: AppRig) -> None:
+    """30 likes. YouTube has the right video for each, and one video more."""
+    for tune in tunes(30):
+        rig.spotify.add_like(tune)
+        _on_youtube(rig, tune)
+    rig.youtube.add_video(SPARE_VIDEO)
+
+
+def whole(rig: AppRig) -> None:
+    """250 likes, 2 playlists and two things to do by hand. YouTube has the right video for every
+    song. Some songs are in a playlist only, some in both, and "Kitchen" has two of them twice."""
+    all_tunes = tunes(270)
+    for tune in all_tunes:
+        _on_youtube(rig, tune)
+    for tune in all_tunes[:250]:
+        rig.spotify.add_like(tune)
+    # The oldest likes are moved first, so they come before the songs that belong in front of them.
+    for name, places in (
+        ("Road trip", [*range(250, 262), *range(40, 220, 9), 3]),
+        ("Kitchen", [100, 262, 1, *range(258, 270), 230, 1]),
+    ):
+        rig.spotify.add_playlist(name, name, [all_tunes[place] for place in places])
+    rig.spotify.add_album("album", "Night Boats", "The Night Ferries")
+    rig.spotify.add_show("show", "Harbour Stories")
+
+
 def complete(rig: AppRig) -> None:
     """Puts whatever is missing on YouTube."""
     tunes = [tune for _, tune in rig.spotify.likes]
@@ -233,5 +262,5 @@ def complete(rig: AppRig) -> None:
 
 
 LIBRARIES: dict[str, Callable[[AppRig], None]] = {
-    one.__name__: one for one in (typical, likes, many, unsure, few, small)
+    one.__name__: one for one in (typical, likes, many, unsure, few, small, modest, whole)
 }
