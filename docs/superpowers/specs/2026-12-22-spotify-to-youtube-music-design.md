@@ -190,6 +190,7 @@ The earlier 20-song test used YouTube Music's own search, which returns clean so
 | Failure | Response |
 |---|---|
 | Rate limit, timeout or server error | Retry after 2, 4, 8, 16 and 32 seconds, then mark as failed |
+| No connection | Keep the song, give the allowance back, try again every few minutes. Not a failure. |
 | Daily allowance used up | Wait for the reset. Not a failure. YouTube reports the end of the day's searches like a short overload (429), and refuses only some at first, so the app waits 1, 2, 4 and 8 minutes before it believes it. |
 | Sign-in expired or revoked | Pause and ask the user to sign in again |
 | Video removed, blocked, or rating disabled | Mark as failed and offer "Choose another match" |
@@ -206,7 +207,7 @@ Every write is a database row that moves through `waiting`, `sending` and `done`
 - **Playlist entry:** ask YouTube whether the playlist already contains the video (1 unit), and send only if the entry is missing.
 - **New playlist:** look for a short reference code that the app puts in the playlist description, and create it only if none is found.
 
-Allowance is recorded before each call, so a crash can only over-count usage.
+Allowance is recorded before each call, so a crash can only over-count usage. "No connection" means that no connection could be opened, so nothing can have reached YouTube. If one broke later, the call may have arrived: it counts, and a write is looked up before it is sent again.
 
 ### Playlists that already exist
 

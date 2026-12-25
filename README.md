@@ -146,6 +146,8 @@ done.
   that step. If Segue doesn't come back, [start it again](#stop-start-restart).
 - **If Segue isn't sure** which video is right for a song, the song waits for you under "Needs you".
   Everything else keeps moving.
+- **If your computer has no internet,** Segue tries again every few minutes and goes on by itself. No
+  song is lost or counts as failed.
 - **If Google asks you to sign in again,** Segue pauses and tells you.
 
 ### When the move pauses
@@ -155,15 +157,15 @@ until you choose "Resume".
 
 | The page says | What to do |
 |---|---|
-| "Sign in to Google again to continue." | Sign in on that page, then choose "Resume". |
+| "Sign in to Google again to continue." | Choose "Sign in to Google again" right below it. On the page that opens, choose "Connect Google", then "Back to the move" and "Resume". |
 | "This Google account has no YouTube channel." | Create one on YouTube, then choose "Resume". |
 | "10 songs in a row failed because …" | Choose "Resume" to go on with the next songs. Those that failed are under "Needs you". |
 | "YouTube didn't respond several times in a row." | Wait a few minutes, then choose "Resume". |
 | "Something unexpected went wrong 10 times in a row." | Choose "Resume". |
 | "The move is paused." | You chose "Pause", or you have signed in to Google again. Choose "Resume". |
 
-When the day's songs are done, or when YouTube asks Segue to slow down, the move goes on by itself.
-The page says that, too.
+When the day's songs are done, when YouTube asks Segue to slow down, or when there is no connection,
+the move goes on by itself. The page says that, too.
 
 ## Stop, start, restart
 
