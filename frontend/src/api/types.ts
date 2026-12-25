@@ -476,6 +476,8 @@ export interface components {
              * @enum {string}
              */
             kind: "album" | "podcast" | "artist" | "playlist" | "song" | "episode";
+            /** Cause */
+            cause: ("problem" | "not_moved" | "skipped") | null;
             /** Name */
             name: string;
             /** Detail */
@@ -631,6 +633,8 @@ export interface components {
             mode: "new" | "append";
             /** Same Name */
             same_name: boolean | null;
+            /** Added Later */
+            added_later: boolean;
         };
         /** ListChoice */
         ListChoice: {
@@ -737,6 +741,8 @@ export interface components {
         RetryResult: {
             /** Songs */
             songs: number;
+            /** Left Out */
+            left_out: number;
         };
         /** ReviewSong */
         ReviewSong: {

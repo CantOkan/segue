@@ -8,6 +8,7 @@ import {
   aReport,
   aReviewSong,
   aShelf,
+  anItem,
   fakeApi,
   google,
   limits,
@@ -293,7 +294,7 @@ describe("the end of the access", () => {
 
 describe("after the clean-up", () => {
   test("songs that were not moved are on the by-hand list", async () => {
-    const byHand = { id: 1, kind: "song", name: "One", detail: "", url: null, done: false };
+    const byHand = anItem("song", "One", { cause: "not_moved" });
     server(aShelf(), {}, { ...cleanedUp(4, 6, { songs_skipped: 1 }), "GET /by-hand": [byHand] });
     open("/finished");
     expect(await title()).toHaveTextContent("4 of 6 songs are in YouTube Music.");

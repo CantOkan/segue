@@ -606,7 +606,7 @@ async def test_failures_of_an_unticked_list_do_not_count(rig: AppRig) -> None:
     assert (report["songs_moved"], report["songs_total"]) == (12, 12)
     shelf = await rig.get("/migration/shelf")
     assert (shelf["moved"], shelf["total"]) == (12, 12)
-    assert await rig.post("/failures/retry", {"track_ids": []}) == {"songs": 0}
+    assert await rig.post("/failures/retry", {"track_ids": []}) == {"songs": 0, "left_out": 0}
     await rig.post("/finish")
     assert await rig.get("/by-hand") == []
     assert (await rig.get("/migration"))["report"]["songs_moved"] == 12
@@ -624,7 +624,7 @@ async def test_failures_count_again_when_the_list_is_ticked_again(rig: AppRig) -
     assert await rig.get("/failures") == []
     path = f"/review/{before['track_id']}"
     await rig.refusal(path, {"skip": True})  # nothing is wrong with it now
-    assert await rig.post("/failures/retry", {"track_ids": []}) == {"songs": 0}
+    assert await rig.post("/failures/retry", {"track_ids": []}) == {"songs": 0, "left_out": 0}
     await rig.choose("likes", "Mix")
     assert await rig.get("/failures") == [before]
     assert [one.attempts for one in rig.writes(before["title"], "entry")] == attempts
@@ -651,7 +651,7 @@ async def test_a_retry_leaves_failures_of_an_unticked_list_alone(rig: AppRig) ->
 
     assert in_gym() == [("failed", True)]
     await rig.choose("Mix")
-    assert await rig.post("/failures/retry", {"track_ids": []}) == {"songs": 1}
+    assert await rig.post("/failures/retry", {"track_ids": []}) == {"songs": 1, "left_out": 0}
     assert in_gym() == [("failed", True)]
     await rig.choose("Mix", "Gym")
     await rig.post("/failures/retry", {"track_ids": []})

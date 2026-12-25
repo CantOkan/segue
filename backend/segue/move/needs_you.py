@@ -110,6 +110,7 @@ def _entry(item: ByHandItem) -> ByHandEntry:
     return ByHandEntry(
         id=item.id,
         kind=item.kind,
+        cause=item.cause,
         name=item.name,
         detail=item.detail,
         url=item.url,

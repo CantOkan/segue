@@ -1,16 +1,10 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 import type { ByHandItem, Move } from "../api/client";
-import { aMove, aShelf, fakeApi, refuse } from "../test/fakeApi";
+import { aMove, aShelf, anItem, fakeApi, refuse } from "../test/fakeApi";
 import { open } from "../test/open";
 
-const search = (words: string) => `https://music.youtube.com/search?q=${encodeURIComponent(words)}`;
-
-let lastId = 0;
-function anItem(kind: ByHandItem["kind"], name: string, more: Partial<ByHandItem> = {}) {
-  lastId += 1;
-  return { id: lastId, kind, name, detail: "", url: search(name), done: false, ...more };
-}
+const SEARCH = "https://music.youtube.com/search?q=";
 
 function server(
   items: ByHandItem[],
@@ -34,7 +28,8 @@ const group = async (name: string) => within(await screen.findByRole("region", {
 const box = (name: RegExp) => screen.getByRole("checkbox", { name });
 
 test("by-hand items are grouped by kind, open YouTube Music and can be ticked off", async () => {
-  const album = anItem("album", "Winter Rooms", { detail: "Paper Lanterns" });
+  const url = `${SEARCH}Winter%20Rooms`;
+  const album = anItem("album", "Winter Rooms", { detail: "Paper Lanterns", url });
   const { asked } = server([
     anItem("artist", "Ada Merritt", { detail: "Followed artist" }),
     album,
@@ -58,7 +53,7 @@ test("by-hand items are grouped by kind, open YouTube Music and can be ticked of
   expect(albums.getByText("YouTube doesn’t let apps save albums.")).toBeVisible();
   expect(albums.getAllByRole("checkbox")).toHaveLength(2);
   const link = albums.getByRole("link", { name: /^Search for Winter Rooms/ });
-  expect(link).toHaveAttribute("href", search("Winter Rooms"));
+  expect(link).toHaveAttribute("href", url);
   expect(link).toHaveAttribute("target", "_blank");
 
   await user.click(box(/^Winter Rooms Paper Lanterns$/));
@@ -97,7 +92,7 @@ test("a tick that was not saved goes away again, and the page says why", async (
 });
 
 test("what nobody can search for has no link", async () => {
-  server([anItem("song", "A song that is no longer on Spotify", { url: null })]);
+  server([anItem("song", "A song that is no longer on Spotify")]);
   open("/by-hand");
   expect(await screen.findByRole("checkbox")).toBeVisible();
   expect(screen.queryByRole("link", { name: /^Search/ })).not.toBeInTheDocument();

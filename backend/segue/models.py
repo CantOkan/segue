@@ -27,6 +27,8 @@ ListMode = Literal["new", "append"]
 MatchState = Literal["waiting", "matched", "review", "skipped", "failed"]
 DecidedBy = Literal["app", "user"]
 ByHandKind = Literal["album", "podcast", "artist", "playlist", "song", "episode"]
+# Something could not be read, or a song of the move was not moved. The user may have skipped it.
+ByHandCause = Literal["problem", "not_moved", "skipped"]
 WriteKind = Literal["playlist", "like", "entry"]
 WriteState = Literal["waiting", "sending", "done", "failed", "already_there"]
 
@@ -189,11 +191,13 @@ class Candidate(Base):
 
 class ByHandItem(Base):
     __tablename__ = "by_hand_items"
-    __table_args__ = (_one_of("kind", ByHandKind),)
+    __table_args__ = (_one_of("kind", ByHandKind), _one_of("cause", ByHandCause))
 
     id: Mapped[int] = mapped_column(primary_key=True)
     key: Mapped[str] = mapped_column(String, unique=True)
     kind: Mapped[ByHandKind] = mapped_column(String)
+    # Why it is on the list. None: it is something that Segue never moves.
+    cause: Mapped[ByHandCause | None] = mapped_column(String)
     name: Mapped[str] = mapped_column(String)
     detail: Mapped[str] = mapped_column(String, default="")
     url: Mapped[str | None] = mapped_column(String)

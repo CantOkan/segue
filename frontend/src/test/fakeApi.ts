@@ -2,6 +2,7 @@
 
 import { vi } from "vitest";
 import type {
+  ByHandItem,
   Connection,
   Consent,
   DailyLimits,
@@ -149,6 +150,7 @@ export const likes: List = {
   selected: false,
   mode: "new",
   same_name: false,
+  added_later: false,
 };
 
 export function aPlaylist(id: number, name: string, changes: Partial<List> = {}): List {
@@ -264,6 +266,16 @@ export function aFailedSong(
     candidates: [aVideo(`${id}a`)],
     ...changes,
   };
+}
+
+let lastItem = 0;
+export function anItem(
+  kind: ByHandItem["kind"],
+  name: string,
+  changes: Partial<ByHandItem> = {},
+): ByHandItem {
+  lastItem += 1;
+  return { id: lastItem, kind, name, cause: null, detail: "", url: null, done: false, ...changes };
 }
 
 type Song = Shelf["boards"][number]["songs"][number];

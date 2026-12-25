@@ -218,6 +218,7 @@ def _list_what_was_not_moved(session: Session, statuses: Mapping[int, SongStatus
             {
                 "key": f"not-moved:{track.spotify_id}",
                 "kind": "song",
+                "cause": "skipped" if status == "skipped" else "not_moved",
                 "name": track.title,
                 "detail": " · ".join(filter(None, [", ".join(track.artists), reason])),
                 "url": search_link(track.title, *track.artists),

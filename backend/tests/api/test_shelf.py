@@ -284,6 +284,6 @@ async def test_no_query_for_each_song(rig: AppRig) -> None:
             elif path in ("/review", "/failures"):
                 assert len(answer) > songs / 7
             elif path == "/failures/retry":
-                assert answer == {"songs": len(range(0, songs, 6))}
+                assert answer == {"songs": len(range(0, songs, 6)), "left_out": 0}
     assert max(sent[100].values()) <= 30
     assert all(sent[1_000][path] <= sent[100][path] + 10 for path, _ in ways)

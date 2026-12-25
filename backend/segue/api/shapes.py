@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from segue.errors import ErrorKind
 from segue.models import (
+    ByHandCause,
     ByHandKind,
     ConnectionStatus,
     ListKind,
@@ -88,7 +89,9 @@ class LibraryList(Answer):
     movable: Movable  # "yes", or who made it, which is why it cannot be moved
     selected: bool
     mode: ListMode
-    same_name: bool | None  # whether "append" is possible; null: YouTube could not be asked
+    same_name: bool | None  # whether "append" is possible; null: YouTube was not asked
+    # It came after the user had chosen, and stays behind. So it is on the by-hand list.
+    added_later: bool
 
 
 class LibraryInfo(Answer):
@@ -302,11 +305,14 @@ class RetryRequest(Body):
 
 class RetryResult(Answer):
     songs: int  # how many are tried again
+    left_out: int  # their videos were removed, and YouTube could not be asked about those now
 
 
 class ByHandEntry(Answer):
     id: int
     kind: ByHandKind
+    # What could not be read or, after the clean-up, a song that was not moved. The rest: null.
+    cause: ByHandCause | None
     name: str
     detail: str
     url: str | None

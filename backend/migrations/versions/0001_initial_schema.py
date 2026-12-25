@@ -30,10 +30,15 @@ def upgrade() -> None:
         sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("key", sa.String(), nullable=False),
         sa.Column("kind", sa.String(), nullable=False),
+        sa.Column("cause", sa.String(), nullable=True),
         sa.Column("name", sa.String(), nullable=False),
         sa.Column("detail", sa.String(), nullable=False),
         sa.Column("url", sa.String(), nullable=True),
         sa.Column("done", sa.Boolean(), nullable=False),
+        sa.CheckConstraint(
+            "cause IN ('problem', 'not_moved', 'skipped')",
+            name=op.f("ck_by_hand_items_cause_allowed"),
+        ),
         sa.CheckConstraint(
             "kind IN ('album', 'podcast', 'artist', 'playlist', 'song', 'episode')",
             name=op.f("ck_by_hand_items_kind_allowed"),

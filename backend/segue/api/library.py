@@ -10,8 +10,8 @@ from sqlalchemy.orm import Session
 from segue.api.deps import ExistingDep, ReadingDep, SessionsDep, refusals
 from segue.api.shapes import LibraryInfo, LibraryList, ReadingStarted
 from segue.errors import NotPossible, ServiceError
-from segue.library import export_csv, export_json, library_is_read
-from segue.models import Entry, Migration, SourceList
+from segue.library import added_later_key, export_csv, export_json, library_is_read
+from segue.models import ByHandItem, Entry, Migration, SourceList
 from segue.move.existing import with_same_name
 from segue.move.state import refuse_after_clean_up
 from segue.targets.base import TargetPlaylist
@@ -31,8 +31,11 @@ async def read(reading: ReadingDep, sessions: SessionsDep) -> ReadingStarted:
 
 @router.get("")
 async def library(reading: ReadingDep, sessions: SessionsDep, existing: ExistingDep) -> LibraryInfo:
+    with sessions() as session:
+        is_finished = session.get_one(Migration, 1).state == "finished"
     try:
-        playlists = await existing.read()
+        # Only a choice needs it, and after the end there is none. Nobody has to wait for it then.
+        playlists = None if is_finished else await existing.read()
     except ServiceError:  # YouTube could not be asked; the lists are shown without its answer
         playlists = None
     with sessions() as session:
@@ -58,6 +61,7 @@ def _lists(session: Session, playlists: Sequence[TargetPlaylist] | None) -> list
         )
     }
     same_name = with_same_name(session, playlists or [])
+    by_hand = set(session.scalars(select(ByHandItem.key)))
     return [
         LibraryList(
             id=row.id,
@@ -68,6 +72,7 @@ def _lists(session: Session, playlists: Sequence[TargetPlaylist] | None) -> list
             selected=row.selected,
             mode=row.mode,
             same_name=None if playlists is None else bool(same_name.get(row.id)),
+            added_later=added_later_key(row.spotify_id) in by_hand,
         )
         for row in session.scalars(
             select(SourceList).where(SourceList.in_library).order_by(SourceList.id)

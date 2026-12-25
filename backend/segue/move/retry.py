@@ -53,8 +53,10 @@ async def retry(
         # Left alone: a song whose video changed or was removed while YouTube was asked.
         now_removed = _removed_videos(session, failing)
         songs = {s for s in failing if now_removed.get(s) == removed.get(s)} - hopeless
+        left_out: set[int] = set()
         if problem is not None:
-            songs -= removed.keys()
+            left_out = songs & removed.keys()
+            songs -= left_out
             if not songs:
                 raise problem
         if track_ids and hopeless and not songs:
@@ -68,7 +70,7 @@ async def retry(
                 _try_again(session, songs)
             sync_writes(session)
             go_on(move)
-    return RetryResult(songs=len(songs))
+    return RetryResult(songs=len(songs), left_out=len(left_out))
 
 
 def _failing(session: Session, track_ids: Sequence[int]) -> dict[int, set[ErrorKind]]:

@@ -106,7 +106,10 @@ async def test_retry_sends_only_failed_parts(rig: AppRig) -> None:
     assert (await rig.statuses())["Tune 1"] == "failed"
 
     likes, items, searches = len(rig.sent_likes()), rig.calls(ITEMS, "POST"), rig.calls(SEARCH)
-    assert await rig.post("/failures/retry", {"track_ids": [failed["track_id"]]}) == {"songs": 1}
+    assert await rig.post("/failures/retry", {"track_ids": [failed["track_id"]]}) == {
+        "songs": 1,
+        "left_out": 0,
+    }
     await rig.until_state("finished")
     assert (len(rig.sent_likes()), rig.calls(SEARCH)) == (likes, searches)
     assert rig.calls(ITEMS, "POST") == items + 1
@@ -371,7 +374,7 @@ async def test_retry_finds_out_what_landed(rig: AppRig) -> None:
             update(Write).where(Write.kind == "entry").values(state="failed", error_kind="unknown")
         )
     sent = rig.calls(ITEMS, "POST")
-    assert await rig.post("/failures/retry", {"track_ids": []}) == {"songs": 1}
+    assert await rig.post("/failures/retry", {"track_ids": []}) == {"songs": 1, "left_out": 0}
     await rig.until_state("finished")
     assert rig.calls(ITEMS, "POST") == sent
     assert rig.on_youtube("Mix") == [video_id("Tune 1")]
@@ -432,7 +435,10 @@ async def test_retry_in_a_paused_test_does_not_begin_other_songs(rig: AppRig) ->
             .values(state="failed", error_kind="playlist_gone")
         )
     assert rig.migration().test_goal == 5
-    assert await rig.post("/failures/retry", {"track_ids": []}) == {"songs": 8 - begun}
+    assert await rig.post("/failures/retry", {"track_ids": []}) == {
+        "songs": 8 - begun,
+        "left_out": 0,
+    }
     assert rig.migration().test_goal == 5 - begun
     await rig.post("/migration/resume")
     await rig.until_state("test_check")
@@ -508,14 +514,17 @@ async def test_retry_when_youtube_cannot_be_asked_about_a_removed_video(rig: App
     assert [one["title"] for one in (removed, other, hopeless)] == tunes(3)
 
     rig.youtube.fail_next_call("videos.list", 500, "backendError")
-    assert await rig.post("/failures/retry", {"track_ids": []}) == {"songs": 1}
+    assert await rig.post("/failures/retry", {"track_ids": []}) == {
+        "songs": 1,
+        "left_out": 1,  # the removed one. Asking YouTube does not help the hopeless one.
+    }
     assert await rig.get("/failures") == [removed, hopeless]
     busy = "YouTube is busy right now. Try again in a little while."
     for songs in ([], [removed["track_id"]], [removed["track_id"], hopeless["track_id"]]):
         rig.youtube.fail_next_call("videos.list", 500, "backendError")
         assert await rig.refusal("/failures/retry", {"track_ids": songs}, 503) == busy
         assert await rig.get("/failures") == [removed, hopeless]
-    assert await rig.post("/failures/retry", {"track_ids": []}) == {"songs": 1}
+    assert await rig.post("/failures/retry", {"track_ids": []}) == {"songs": 1, "left_out": 0}
     assert await rig.get("/failures") == [hopeless]
     await rig.post("/migration/test/answer", {"appeared": False})
     await rig.post("/migration/test")
@@ -531,7 +540,7 @@ async def test_retry_leaves_out_what_cannot_work(rig: AppRig) -> None:
     await rig.finished()
     assert [one["title"] for one in await rig.get("/failures")] == ["Tune 1", "Tune 2"]
     sent = len(rig.sent_likes())
-    assert await rig.post("/failures/retry", {"track_ids": []}) == {"songs": 1}
+    assert await rig.post("/failures/retry", {"track_ids": []}) == {"songs": 1, "left_out": 0}
     await rig.until_state("finished")
     assert len(rig.sent_likes()) == sent
     assert rig.on_youtube("Mix") == [video_id("Tune 1")]  # that part of the song could work
@@ -539,7 +548,7 @@ async def test_retry_leaves_out_what_cannot_work(rig: AppRig) -> None:
     assert [one["title"] for one in failures] == ["Tune 1", "Tune 2"]
     assert {one["kind"] for song in failures for one in song["reasons"]} == {"rating_disabled"}
 
-    assert await rig.post("/failures/retry", {"track_ids": []}) == {"songs": 0}
+    assert await rig.post("/failures/retry", {"track_ids": []}) == {"songs": 0, "left_out": 0}
     assert await rig.state() == "finished"
     sentence = await rig.refusal("/failures/retry", {"track_ids": [failures[0]["track_id"]]})
     assert sentence == "Likes are turned off for this video. Choose another match instead."
@@ -578,6 +587,25 @@ async def test_by_hand(rig: AppRig) -> None:
     assert await rig.post(path, {"done": True}) == items[0] | {"done": True}
     assert [one["done"] for one in await rig.get("/by-hand")] == [True, False]
     assert (await rig.post(path, {"done": False}))["done"] is False
+    assert {one["cause"] for one in items} == {None}
     await rig.refusal("/by-hand/999", {"done": True}, 404)
     for body in ({}, {"done": "yes"}, {"done": 1}, {"done": True, "more": 1}):
         await rig.refusal(path, body, 422)
+
+
+async def test_the_by_hand_list_tells_what_is_not_like_the_others(rig: AppRig) -> None:
+    rig.likes([*tunes(6), "Unknown", "Skipped"], videos=False)
+    rig.videos(*tunes(6))
+    rig.spotify.add_album("al1", "Example Album", ARTIST)
+    rig.playlist("Closed", ["Tune 1"])
+    rig.spotify.playlists[-1].items_status = 403
+    await rig.finished()
+
+    async def causes() -> dict[str, str | None]:
+        return {one["name"]: one["cause"] for one in await rig.get("/by-hand")}
+
+    before = {"Example Album": None, "Closed": "problem"}
+    assert await causes() == before
+    await rig.post(f"/review/{rig.track_id('Skipped')}", {"skip": True})
+    await rig.post("/finish")
+    assert await causes() == before | {"Unknown": "not_moved", "Skipped": "skipped"}

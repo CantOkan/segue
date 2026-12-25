@@ -9,6 +9,7 @@ import pytest
 from app_rig import (
     ARTIST,
     NOTHING_CONNECTED,
+    PLAYLISTS,
     RATE,
     SEARCH,
     VIDEOS,
@@ -462,6 +463,41 @@ async def test_each_check_of_a_finished_move_counts_its_own_news(rig: AppRig) ->
     await rig.post("/failures/retry", {"track_ids": []})
     await rig.until_state("finished")
     assert news(await rig.get("/migration")) == (0, 0)
+
+
+async def test_the_library_tells_which_lists_stay_behind(rig: AppRig) -> None:
+    rig.likes(tunes(6))
+    rig.playlist("Old", tunes(2))
+    await rig.ready_to_choose()
+    await rig.choose("likes")
+    await rig.post("/migration/test")
+    await rig.until_state("test_check")
+    await rig.post("/migration/test/answer", {"appeared": True})
+    await rig.post("/migration/start")
+    await rig.until_state("finished")
+    rig.playlist("Late", tunes(3))
+    await rig.post("/migration/start")
+    await rig.until_state("finished")
+
+    async def lists() -> dict[str, tuple[bool, bool, int]]:
+        library = await rig.get("/library")
+        assert library["chosen"] is True
+        return {
+            one["name"]: (one["selected"], one["added_later"], one["songs"])
+            for one in library["lists"]
+        }
+
+    expected = {
+        "Liked Songs": (True, False, 6),
+        "Old": (False, False, 2),
+        "Late": (False, True, 3),  # it is on the by-hand list
+    }
+    await rig.restart()  # it remembers no answer of YouTube
+    asked = rig.calls(PLAYLISTS)
+    assert await lists() == expected
+    assert rig.calls(PLAYLISTS) == asked  # nobody can choose any more, so YouTube is not asked
+    await rig.post("/finish")
+    assert await lists() == expected
 
 
 async def test_nothing_starts_after_the_clean_up(rig: AppRig) -> None:

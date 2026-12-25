@@ -17,7 +17,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
 from segue.errors import ErrorKind, ServiceError
-from segue.library import save_library
+from segue.library import added_later_key, save_library
 from segue.models import (
     ByHandItem,
     Entry,
@@ -201,7 +201,7 @@ def _add_new(sessions: sessionmaker[Session], library: Library) -> bool:
         by_hand = (
             *library.by_hand,
             *(
-                ByHand("playlist", name, ADDED_LATER, f"added-later:{spotify_id}")
+                ByHand("playlist", name, ADDED_LATER, added_later_key(spotify_id))
                 for spotify_id, name in left_out.items()
             ),
         )

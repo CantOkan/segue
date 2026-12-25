@@ -196,6 +196,11 @@ def _save_entries(
     return len(new)
 
 
+def added_later_key(spotify_id: str) -> str:
+    """Of a playlist that is on the by-hand list because it came after the user had chosen."""
+    return f"added-later:{spotify_id}"
+
+
 def search_link(*words: str) -> str:
     """A search on YouTube Music, for the user to open."""
     return _SEARCH + quote(" ".join(filter(None, words)), safe="")
@@ -214,6 +219,7 @@ def _save_by_hand(session: Session, item: ByHand) -> None:
         row = ByHandItem(key=item.key, done=False)
         session.add(row)
     row.kind, row.name, row.detail = item.kind, item.name, item.detail  # type: ignore[assignment]
+    row.cause = "problem" if item.is_problem else None
     row.url = _link_for(item)
 
 

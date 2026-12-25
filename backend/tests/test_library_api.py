@@ -92,6 +92,7 @@ def test_reading_saves_the_library(rig: Rig) -> None:
             "selected": True,
             "mode": "new",
             "same_name": None,  # YouTube is not connected
+            "added_later": False,
         },
         {
             "id": 2,
@@ -102,6 +103,7 @@ def test_reading_saves_the_library(rig: Rig) -> None:
             "selected": True,
             "mode": "new",
             "same_name": None,  # YouTube is not connected
+            "added_later": False,
         },
         {
             "id": 3,
@@ -112,6 +114,7 @@ def test_reading_saves_the_library(rig: Rig) -> None:
             "selected": False,
             "mode": "new",
             "same_name": None,  # YouTube is not connected
+            "added_later": False,
         },
     ]
 
