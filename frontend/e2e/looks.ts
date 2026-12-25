@@ -19,7 +19,7 @@ export async function checkLooks(page: Page, screen: string): Promise<void> {
       for (const colorScheme of ["light", "dark"] as const) {
         await page.emulateMedia({ colorScheme });
         const what = `${screen}, ${size}, ${colorScheme}`;
-        ask(await axeViolations(page), `${what}: axe`).toEqual([]);
+        ask(await axeFindings(page), `${what}: axe`).toEqual([]);
       }
     }
     await page.setViewportSize(WIDE);
@@ -27,13 +27,58 @@ export async function checkLooks(page: Page, screen: string): Promise<void> {
   });
 }
 
+/** Where axe cannot decide, although there is nothing to find. Anything else that it leaves open is a
+ * finding. */
+const KNOWN = [
+  {
+    rule: "color-contrast",
+    message: "due to a pseudo element",
+    // The bar of a song that failed ends 14 px before its title. axe only sees that it is on the
+    // same box, and that is enough for it to doubt what a short title stands on.
+    element: ".failed .who bdi",
+  },
+];
+
 /** With all the rules that axe has switched on. */
-async function axeViolations(page: Page): Promise<string[]> {
-  const { violations } = await new AxeBuilder({ page }).analyze();
-  return violations.flatMap(({ id, nodes }) =>
-    nodes.map((node) => `${id}: ${node.html.slice(0, 200)} ${node.failureSummary ?? ""}`),
-  );
+async function axeFindings(page: Page): Promise<string[]> {
+  const { violations, incomplete } = await new AxeBuilder({ page }).analyze();
+  const findings = violations.flatMap(described);
+  for (const { id, nodes } of incomplete) {
+    for (const { target } of nodes) {
+      // Something can lie over it, like the bar at the end of a window. Free of that, axe decides.
+      const element = page.locator(target.join());
+      await element.evaluate((one) => {
+        one.scrollIntoView({ block: "center" });
+      });
+      const again = await new AxeBuilder({ page }).include(target.join()).withRules(id).analyze();
+      findings.push(...again.violations.flatMap(described));
+      if (again.incomplete.length === 0 && again.passes.length + again.violations.length > 0) {
+        continue;
+      }
+      const text = again.incomplete.flatMap(described).join() || `${id}: ${target.join()}`;
+      const isKnown = await element.evaluate(
+        (one, reasons) => reasons.some((selector) => one.matches(selector)),
+        KNOWN.filter((one) => one.rule === id && text.includes(one.message)).map(
+          (one) => one.element,
+        ),
+      );
+      if (!isKnown) findings.push(`undecided, ${text}`);
+    }
+  }
+  await page.evaluate(() => {
+    window.scrollTo(0, 0);
+  });
+  return findings;
 }
+
+function described({ id, nodes }: Result): string[] {
+  return nodes.map((node) => {
+    const reasons = [...node.any, ...node.all, ...node.none].map((one) => one.message);
+    return `${id}: ${node.html.slice(0, 200)} ${reasons.join(" ")}`;
+  });
+}
+
+type Result = Awaited<ReturnType<AxeBuilder["analyze"]>>["violations"][number];
 
 /** The page itself, or a part of it. */
 function whatScrolls(page: Page): Promise<string[]> {
