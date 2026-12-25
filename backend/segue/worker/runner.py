@@ -184,9 +184,13 @@ class Runner:
             self._change_state(state, "checking", None)
 
     async def _wait_until(self, reset: datetime) -> None:
-        """Wait for the next allowance day, or until something wakes the worker."""
+        """Wait for the next allowance day, or until something wakes the worker.
+
+        `reset`: when that day begins. A clock that ran ahead and is put right makes it another
+        one, and then the worker looks what is left of the day that it really is.
+        """
         try:
-            while self._context.clock() < reset and not self._woken.is_set():
+            while self._context.allowance.next_reset() == reset and not self._woken.is_set():
                 self._context.set_waiting_for("tomorrow")
                 await self._nap()
         finally:

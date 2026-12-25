@@ -3,7 +3,7 @@
 import asyncio
 import logging
 from collections.abc import AsyncIterator
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 import httpx
@@ -232,6 +232,47 @@ def broken_likes(rig: Rig, patch: pytest.MonkeyPatch, times: int) -> list[int]:
 
     patch.setattr(rig.youtube, "like", broken)
     return left
+
+
+async def test_a_clock_that_ran_ahead_does_not_make_the_move_wait_for_its_time(rig: Rig) -> None:
+    """It is put right while the worker waits for the next day of its wrong time."""
+    rig.use(limits(searches=2))
+    rig.library(["One", "Two", "Three"])
+    right = rig.clock.now
+    rig.clock.now = right + timedelta(days=40)
+    naps = 0
+
+    def on_sleep(seconds: float) -> None:
+        nonlocal naps
+        if seconds == 60:
+            naps += 1
+            if naps == 3:
+                rig.clock.now = right
+
+    rig.on_sleep = on_sleep
+    async with running(rig):
+        await until(lambda: rig.migration()[0] == "finished")
+    assert rig.liked() == ["One", "Two", "Three"]
+    # At once: on the right day, nothing was used yet.
+    assert rig.clock() - right < timedelta(minutes=10)
+
+
+async def test_a_clock_that_is_put_back_a_little_still_waits_for_the_next_day(rig: Rig) -> None:
+    rig.use(limits(searches=2))
+    rig.library(["One", "Two", "Three"])
+    reset = rig.allowance.next_reset()
+    has_moved_back = False
+
+    def on_sleep(seconds: float) -> None:
+        nonlocal has_moved_back
+        if seconds == 60 and not has_moved_back:
+            has_moved_back = True
+            rig.clock.advance(-3600)
+
+    rig.on_sleep = on_sleep
+    async with running(rig):
+        await until(lambda: rig.migration()[0] == "finished")
+    assert timedelta(0) <= rig.clock() - reset < timedelta(minutes=10)
 
 
 async def test_an_unexpected_error_is_tried_again_after_a_minute(
