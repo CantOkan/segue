@@ -18,6 +18,22 @@ def test_segue_listens_on_this_computer_only_unless_told_otherwise(
     assert Settings().host == "0.0.0.0"
 
 
+def test_an_empty_host_does_not_open_segue_to_the_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A server that is given an empty host listens on every address.
+    monkeypatch.setenv("SEGUE_HOST", "")
+    assert Settings().host == "127.0.0.1"
+
+
+def test_an_empty_setting_counts_as_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    names = ("SEGUE_DATA_DIR", "SEGUE_PORT", "SEGUE_INTERFACE_DIR", "APP_SECRET_KEY")
+    for name in names:
+        monkeypatch.delenv(name, raising=False)
+    without = Settings()
+    for name in names:
+        monkeypatch.setenv(name, "")
+    assert Settings() == without
+
+
 def test_the_data_folder_is_made_for_its_owner_only_and_nothing_is_left_in_it(
     tmp_path: Path,
 ) -> None:

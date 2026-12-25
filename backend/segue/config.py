@@ -13,9 +13,13 @@ _FILES = {"secret.key": "rb", "segue.db": "r+b", "segue.db-wal": "r+b", "segue.d
 
 
 class Settings(BaseSettings):
-    """Environment prefix SEGUE_, except APP_SECRET_KEY."""
+    """Environment prefix SEGUE_, except APP_SECRET_KEY. An empty variable counts as none."""
 
-    model_config = SettingsConfigDict(env_prefix="SEGUE_", populate_by_name=True)
+    model_config = SettingsConfigDict(
+        env_prefix="SEGUE_",
+        env_ignore_empty=True,  # an empty host would mean every address of this computer
+        populate_by_name=True,
+    )
 
     data_dir: Path = Path("data")
     # The built interface. In the source tree, `frontend` is next to `backend`.
