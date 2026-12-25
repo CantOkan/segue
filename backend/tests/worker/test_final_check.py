@@ -107,6 +107,8 @@ async def test_new_spotify_songs_are_added_to_the_plan(rig: Rig) -> None:
         "songs_skipped": 0,
         "new_by_hand": 0,
         "read_in_part": [],
+        "spotify_read_at": rig.clock().isoformat(),
+        "spotify_not_read_at": None,
     }
     with rig.sessions() as session:
         assert session.scalars(select(Migration.finished_at)).one() == rig.clock()
@@ -130,7 +132,8 @@ async def test_the_sum_between_two_rounds_is_part_of_a_whole_report(rig: Rig) ->
     await moved(rig, ["One"])
     rig.on_spotify(["One", "Two"])
     assert await check(rig) is None
-    assert Report(**rig.report()) == Report(1, 2, 1, True, False, 0, 0)
+    now = rig.clock().isoformat()
+    assert Report(**rig.report()) == Report(1, 2, 1, True, False, 0, 0, spotify_read_at=now)
 
 
 async def test_a_saved_song_that_nobody_planned_is_not_called_moved(rig: Rig) -> None:
@@ -144,7 +147,8 @@ async def test_a_saved_song_that_nobody_planned_is_not_called_moved(rig: Rig) ->
 async def test_songs_removed_from_spotify_are_ignored(rig: Rig) -> None:
     await moved(rig, ["One", "Two"], {"Mix": ["One"]})
     rig.on_spotify(["Two"])
-    assert await check(rig) == Report(2, 2, 0, True, True, 0, 0)
+    now = rig.clock().isoformat()
+    assert await check(rig) == Report(2, 2, 0, True, True, 0, 0, spotify_read_at=now)
 
 
 async def test_a_new_copy_of_a_song_in_review_does_not_go_round_forever(rig: Rig) -> None:
@@ -449,12 +453,16 @@ async def test_the_real_spotify_source(rig: Rig, fake_spotify: FakeSpotify) -> N
     await to_the_end(rig)
     assert rig.fake.like_order == ["v-One", "v-Two"]
     assert (rig.on_youtube("Mix"), rig.on_youtube("Late")) == (["One"], ["Three"])
-    assert Report(**rig.report()) == Report(3, 3, 2, True, True, 0, 0)
-    # The user has cancelled Spotify's access: the check still works.
+    read_at = rig.clock().isoformat()
+    assert Report(**rig.report()) == Report(3, 3, 2, True, True, 0, 0, spotify_read_at=read_at)
+    # The user has cancelled Spotify's access: the check still works, and what was read stays read.
     fake_spotify.revoke_all_refresh_tokens()
     fake_spotify.access_tokens.clear()
+    rig.clock.advance(24 * 3600)
+    now = rig.clock().isoformat()
     await check_again(rig)
-    assert Report(**rig.report()) == Report(3, 3, 0, False, True, 0, 0)
+    after = Report(3, 3, 0, True, True, 0, 0, spotify_read_at=read_at, spotify_not_read_at=now)
+    assert Report(**rig.report()) == after
 
 
 # ---- the final check: YouTube --------------------------------------------------------------------
@@ -1104,4 +1112,5 @@ async def test_a_whole_move_over_several_days(rig: Rig) -> None:
     assert rig.fake.like_order == [rig.video_id(t) for t in [*likes, "Late"]]
     assert rig.on_youtube("Mix") == songs
     assert rig.fake.writes_applied == 13
-    assert Report(**rig.report()) == Report(10, 10, 1, True, True, 0, 0)
+    now = rig.clock().isoformat()
+    assert Report(**rig.report()) == Report(10, 10, 1, True, True, 0, 0, spotify_read_at=now)

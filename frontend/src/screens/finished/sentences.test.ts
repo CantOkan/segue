@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import type { Report } from "../../api/client";
 import { aLibrary, aPlaylist, aReport, likes } from "../../test/fakeApi";
 import type { Reason, Result } from "./result";
 import { checkText, finishedTitle, leftOut, leftTitle, reasonText, whyLeft } from "./sentences";
@@ -139,8 +140,52 @@ describe("the final check", () => {
       "The move ended before its final check. Segue has not read Spotify again, and it has not looked whether the songs are really on YouTube.",
     );
     expect(say({ isYouTubeChecked: false })).toBe(
-      "Segue has not looked whether the songs are really on YouTube. On Sat 2 Jan at 15:05, it read Spotify once more and found nothing new in the lists you moved.",
+      "Segue has not looked whether the songs are really on YouTube. On Sat 2 Jan at 15:03, it read Spotify once more and found nothing new in the lists you moved.",
     );
+  });
+
+  describe("after Spotify was cancelled", () => {
+    const report = (changes: Partial<Report> = {}) =>
+      aReport({
+        spotify_read_at: "2026-12-30T08:20:00Z",
+        spotify_not_read_at: "2027-01-02T12:03:00Z",
+        ...changes,
+      });
+    const start =
+      "Segue last read all of Spotify on Wed 30 Dec at 11:20. It could not read it again on Sat 2 Jan, so it doesn’t know about songs you added there in between.";
+    const compared =
+      "On Sat 2 Jan at 15:05, it compared YouTube with your list: everything it moved is there.";
+
+    test("both days are named", () => {
+      expect(say({}, report())).toBe(`${start} ${compared}`);
+    });
+
+    test("on the same day the time is", () => {
+      expect(say({}, report({ spotify_read_at: "2027-01-02T08:20:00Z" }))).toBe(
+        `Segue last read all of Spotify on Sat 2 Jan at 11:20. It could not read it again at 15:03, so it doesn’t know about songs you added there in between. ${compared}`,
+      );
+    });
+
+    test("what this check did find is news all the same", () => {
+      expect(say({}, report({ new_from_spotify: 1, read_in_part: ["album"] }))).toBe(
+        `${start} It did find 1 new song, which is counted here too. Not all of your saved albums could be read, so some may be missing on your list. ${compared}`,
+      );
+    });
+
+    test("nothing is said about what else there is", () => {
+      expect(say({}, report({ new_by_hand: 1 }))).toBe(
+        `${start} It did find [1 new thing that only you can add]. ${compared}`,
+      );
+    });
+
+    test("a check that was ended before it looked at YouTube", () => {
+      expect(say({ isYouTubeChecked: false }, report())).toBe(
+        `Segue has not looked whether the songs are really on YouTube. ${start.replace("Segue", "It")}`,
+      );
+      expect(say({ isYouTubeChecked: false }, report({ spotify_not_read_at: null }))).toBe(
+        "Segue has not looked whether the songs are really on YouTube. On Wed 30 Dec at 11:20, it read Spotify once more and found nothing new in the lists you moved.",
+      );
+    });
   });
 
   test("nothing was moved", () => {

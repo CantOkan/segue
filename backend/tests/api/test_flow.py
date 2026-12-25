@@ -144,6 +144,8 @@ async def test_full_move_over_three_days(rig: AppRig) -> None:
             "songs_skipped": 0,
             "new_by_hand": 0,
             "read_in_part": [],
+            "spotify_read_at": rig.clock().isoformat().replace("+00:00", "Z"),
+            "spotify_not_read_at": None,
         },
         "finished_at": rig.clock().isoformat().replace("+00:00", "Z"),
     }

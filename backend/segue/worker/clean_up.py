@@ -160,7 +160,7 @@ def _end_move(session: Session, now: datetime) -> Migration:
         sync_writes(session)  # without its writes, a song would count as moved
         # Google can have answered already, before the user went on with the move once more.
         answer = (migration.report or {}).get("access_revoked")
-        report = current_report(session, spotify_checked=False, youtube_checked=False)
+        report = current_report(session, youtube_checked=False)
         migration.report = asdict(replace(report, access_revoked=answer))
         migration.finished_at = now
         migration.state = "finished"

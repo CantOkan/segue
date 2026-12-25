@@ -119,7 +119,7 @@ The owner's choice of the official API leaves this question open.
 3. **Choose** what to move.
 4. **Test with 5 songs.** See below.
 5. **Each day:** make up to 100 searches, score the results, and write up to 196 likes and playlist entries. Then wait for the reset.
-6. **Final check.** Read Spotify once more and add anything new to the plan. Songs removed from Spotify in the meantime are ignored. When the plan is empty, read YouTube again and compare it with the saved library. If Spotify can no longer be read, skip that part and say so **(proposed)**.
+6. **Final check.** Read Spotify once more and add anything new to the plan. Songs removed from Spotify in the meantime are ignored. When the plan is empty, read YouTube again and compare it with the saved library. If Spotify can no longer be read, skip that part and say so **(proposed)**. Once a check has read all of Spotify, the user may cancel it: a later check that cannot read it any more keeps that result and says when it was.
 7. **Clean up.** Revoke the Google sign-in and delete stored tokens and YouTube data.
 
 ### Song by song (proposed)

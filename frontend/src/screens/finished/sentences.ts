@@ -41,34 +41,59 @@ export type Part = string | { byHand: string };
 /** What the final check did and found. A part that did not happen comes first. */
 export function checkText({ result, report, when, timeZone }: Check): Part[] {
   const { isSpotifyChecked, isSpotifyReadInPart, isYouTubeChecked } = result;
+  const at = (moment: string) => dayAndTime(new Date(moment), timeZone);
   if (report === null || when === null || (!isSpotifyChecked && !isYouTubeChecked)) {
     return [
       "The move ended before its final check. Segue has not read Spotify again, and it has not looked whether the songs are really on YouTube.",
     ];
   }
-  const end = new Date(when);
-  const moment = `On ${dayOf(end, timeZone)} at ${timeOf(end, timeZone)}`;
-  const news = [...whatIsNew(report, isSpotifyChecked), "."];
+  const moment = `On ${at(when)}`;
+  const lastRead = lastReadOfSpotify(report, timeZone);
+  const news = [...whatIsNew(report, isSpotifyChecked && lastRead === undefined), "."];
   const others = unreadThings(report);
+  const hasNews = report.new_from_spotify + report.new_by_hand > 0;
+  const andDidFind = hasNews ? [" It did find ", ...news] : [];
   if (!isYouTubeChecked) {
-    const start = `Segue has not looked whether the songs are really on YouTube. ${moment}, it`;
-    return [`${start} read Spotify once more and found `, ...news, ...others];
+    const start = "Segue has not looked whether the songs are really on YouTube.";
+    if (lastRead !== undefined) return [`${start} It ${lastRead}`, ...andDidFind, ...others];
+    const read = report.spotify_read_at === null ? moment : `On ${at(report.spotify_read_at)}`;
+    return [`${start} ${read}, it read Spotify once more and found `, ...news, ...others];
   }
   const found = onYouTube(result.moved, report.missing);
   const last = refused(report.repeats_refused);
+  if (lastRead !== undefined) {
+    return [`Segue ${lastRead}`, ...andDidFind, ...others, found && ` ${moment}, it ${found}`, last];
+  }
   if (isSpotifyChecked) {
     const start = `${moment}, Segue read Spotify once more and found `;
     return [start, ...news, ...others, found && ` Then it ${found}`, last];
   }
   const unread = isSpotifyReadInPart ? "all of Spotify" : "Spotify";
-  const hasNews = report.new_from_spotify + report.new_by_hand > 0;
   return [
     `Segue could not read ${unread} again, so it may not know about songs you have added there since the move began.`,
-    ...(hasNews ? [" It did find ", ...news] : []),
+    ...andDidFind,
     ...others,
     found && ` ${moment}, it ${found}`,
     last,
   ];
+}
+
+/** If all of it was read once, but not at the last check. The user may have cancelled it since. */
+function lastReadOfSpotify(report: Report, timeZone?: string): string | undefined {
+  if (report.spotify_read_at === null || report.spotify_not_read_at === null) return undefined;
+  const readAt = new Date(report.spotify_read_at);
+  const again = whenAfter(readAt, new Date(report.spotify_not_read_at), timeZone);
+  return `last read all of Spotify on ${dayAndTime(readAt, timeZone)}. It could not read it again ${again}, so it doesn’t know about songs you added there in between.`;
+}
+
+function dayAndTime(moment: Date, timeZone?: string): string {
+  return `${dayOf(moment, timeZone)} at ${timeOf(moment, timeZone)}`;
+}
+
+/** "on Tue 5 Jan", or "at 15:05" if that is still the day of `earlier`. */
+function whenAfter(earlier: Date, moment: Date, timeZone?: string): string {
+  const day = dayOf(moment, timeZone);
+  return day === dayOf(earlier, timeZone) ? `at ${timeOf(moment, timeZone)}` : `on ${day}`;
 }
 
 /** Since the check began. What only the user can add is on the by-hand list. Songs that are new in

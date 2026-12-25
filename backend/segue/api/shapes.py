@@ -147,7 +147,7 @@ class FinalReport(Answer):
     songs_moved: int
     songs_total: int
     new_from_spotify: int  # songs that this check has added to the move
-    spotify_checked: bool
+    spotify_checked: bool  # all of it was read, at `spotify_read_at`
     youtube_checked: bool
     missing: int
     repeats_refused: int
@@ -156,6 +156,8 @@ class FinalReport(Answer):
     new_by_hand: int  # things that this check has put on the by-hand list
     # Of these kinds of things, Spotify did not show all. Playlists stand for the likes too.
     read_in_part: list[ByHandKind]
+    spotify_read_at: datetime | None  # the last time that a check has read all of Spotify
+    spotify_not_read_at: datetime | None  # the last one that could not do it again, after that
 
 
 class MoveInfo(Answer):

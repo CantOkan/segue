@@ -82,6 +82,7 @@ class FakeSpotify(FakeOAuth):
         self.on_page: Callable[[str, int], None] | None = None
         self.total_error = 0  # added to every `total` it reports, to make it wrong
         self.break_artist_cursor = False  # says there is more but gives no cursor to follow
+        self.refuses_everything = False  # as when the owner of the app has no Premium any more
         super().__init__(redirect_uri)
 
     # ---- data helpers
@@ -140,6 +141,12 @@ class FakeSpotify(FakeOAuth):
     @staticmethod
     def _unauthorized() -> Response:
         return JSONResponse({"error": {"status": 401, "message": "Invalid access token"}}, 401)
+
+    def next_error(self, path: str) -> Response | None:
+        if self.refuses_everything and path.startswith("/v1/"):
+            message = "Active premium subscription required for the owner of the app."
+            return JSONResponse({"error": {"status": 403, "message": message}}, 403)
+        return super().next_error(path)
 
     async def me(self, request: Request) -> Response:
         if not self.bearer_ok(request):

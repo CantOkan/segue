@@ -94,3 +94,20 @@ test("a missed day makes the move a day longer", async ({ page, segue }) => {
   await expect(page.getByText(/^On Thu 14 Jan at 11:05, Segue read Spotify/)).toBeVisible();
   expect((await segue.youtube()).likes_sent).toEqual(spotify.likes);
 });
+
+test("a check after Spotify was cancelled takes nothing back", async ({ page, segue }) => {
+  await segue.reset({ library: "modest", scene: "finished" });
+  await page.goto("/");
+  const canCancel = page.getByRole("heading", { name: "You can cancel Spotify Premium now." });
+  await expect(canCancel).toBeVisible();
+  await segue.endPremium();
+  await segue.nextDay({ days: 3 });
+  await page.getByRole("button", { name: "Check again" }).click();
+  await expect(
+    page.getByText(
+      /^Segue last read all of Spotify on Mon 11 Jan at 15:\d\d\. It could not read it again on Thu 14 Jan, so it doesn’t know about songs you added there in between\. On Thu 14 Jan at 11:05, it compared YouTube/,
+    ),
+  ).toBeVisible();
+  await expect(heading(page)).toHaveText("All 30 songs are in YouTube Music.");
+  await expect(canCancel).toBeVisible();
+});

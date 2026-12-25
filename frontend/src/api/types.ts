@@ -578,6 +578,10 @@ export interface components {
             new_by_hand: number;
             /** Read In Part */
             read_in_part: ("album" | "podcast" | "artist" | "playlist" | "song" | "episode")[];
+            /** Spotify Read At */
+            spotify_read_at: string | null;
+            /** Spotify Not Read At */
+            spotify_not_read_at: string | null;
         };
         /** FinishResult */
         FinishResult: {

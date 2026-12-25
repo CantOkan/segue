@@ -67,6 +67,11 @@ export class Segue {
     await this.post("end-google-access");
   }
 
+  /** The user has cancelled Spotify Premium, and Spotify refuses everything from now on. */
+  async endPremium(): Promise<void> {
+    await this.post("end-premium");
+  }
+
   /** The songs of a scene that stands still move again. */
   async goOn(): Promise<void> {
     await this.post("go-on");

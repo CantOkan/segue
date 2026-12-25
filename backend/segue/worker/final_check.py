@@ -9,6 +9,7 @@ import logging
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence, Set
 from dataclasses import asdict, dataclass, field, replace
+from datetime import datetime
 from functools import partial
 from itertools import batched, groupby
 from typing import Any
@@ -69,7 +70,9 @@ class Report:
     songs_moved: int
     songs_total: int
     new_from_spotify: int  # songs to move, over all rounds of the check
-    spotify_checked: bool  # everything that can be moved was read once more
+    # Everything that can be moved was read once more, at `spotify_read_at`. That stays true if a
+    # later check cannot read it again.
+    spotify_checked: bool
     youtube_checked: bool  # everything that was moved was looked for
     missing: int  # songs that were on YouTube once and are not there any more
     repeats_refused: int  # playlist entries, not songs
@@ -77,9 +80,17 @@ class Report:
     access_revoked: bool | None = None
     songs_skipped: int = 0  # by the user; they are not in `songs_moved`
     new_by_hand: int = 0  # things that only the user can add, over all rounds of the check
-    # The kinds of things (see `ByHand.kind`) of which Spotify did not show all in the last round.
-    # Playlists stand for the likes too, and for `spotify_checked`.
+    # The kinds of things (see `ByHand.kind`) of which Spotify did not show all in the last round,
+    # or at `spotify_read_at`. Playlists stand for the likes too, and for `spotify_checked`.
     read_in_part: list[str] = field(default_factory=list)
+    # When a check last read all of Spotify, and when a later one could not do it any more. Both
+    # are ISO 8601.
+    spotify_read_at: str | None = None
+    spotify_not_read_at: str | None = None
+
+
+# What a read of Spotify says. After a complete one, the user may cancel Spotify.
+_ABOUT_SPOTIFY = ("spotify_checked", "read_in_part", "spotify_read_at", "spotify_not_read_at")
 
 
 async def final_check(context: Context, source: Source | None) -> Report | None:
@@ -101,8 +112,7 @@ async def final_check(context: Context, source: Source | None) -> Report | None:
     with context.sessions() as session:
         if is_waiting(session):
             return None  # the user gave the worker something to do meanwhile
-        report = current_report(session, spotify_checked=spotify.is_complete, youtube_checked=True)
-        return replace(report, read_in_part=spotify.in_part)
+        return spotify.added_to(current_report(session, youtube_checked=True))
 
 
 def is_waiting(session: Session) -> bool:
@@ -113,8 +123,9 @@ def is_waiting(session: Session) -> bool:
     return "waiting" in song_statuses(session, song_order(session)).values()
 
 
-def current_report(session: Session, *, spotify_checked: bool, youtube_checked: bool) -> Report:
-    """What the database says now, and what is new since the check began."""
+def current_report(session: Session, *, youtube_checked: bool) -> Report:
+    """What the database says now, what is new since the check began, and what the last complete
+    read of Spotify said."""
     order = song_order(session)
     statuses = song_statuses(session, order)
     in_plan = select(Write).join(SourceList, SourceList.id == Write.list_id).where(CHOSEN)
@@ -126,17 +137,20 @@ def current_report(session: Session, *, spotify_checked: bool, youtube_checked: 
     )
     refused = in_plan.with_only_columns(func.count()).where(_WAS_REFUSED)
     earlier = session.scalars(select(Migration.report)).one() or {}
-    return Report(
+    report = Report(
         songs_moved=sum(1 for status in statuses.values() if status == "moved"),
         songs_total=len(order),
         new_from_spotify=earlier.get("new_from_spotify", 0),
-        spotify_checked=spotify_checked,
+        spotify_checked=False,
         youtube_checked=youtube_checked,
         missing=session.scalars(missing).one(),
         repeats_refused=session.scalars(refused).one(),
         songs_skipped=skipped_songs(statuses),
         new_by_hand=earlier.get("new_by_hand", 0),
     )
+    if earlier.get("spotify_read_at") is None:
+        return report
+    return replace(report, **{name: earlier[name] for name in _ABOUT_SPOTIFY})
 
 
 def without_news(report: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -154,9 +168,26 @@ def skipped_songs(statuses: Mapping[int, SongStatus]) -> int:
 
 @dataclass(frozen=True)
 class _Reading:
+    began: datetime
     has_more: bool = False  # there are new songs, which are in the plan now
     is_complete: bool = False
     in_part: list[str] = field(default_factory=list)  # as in the report
+
+    def added_to(self, report: Report) -> Report:
+        """This report after the read. One that was not complete takes nothing back from an earlier
+        one that was: the user may have cancelled Spotify since then, as the interface advised."""
+        began = self.began.isoformat()
+        if self.is_complete:
+            return replace(
+                report,
+                spotify_checked=True,
+                read_in_part=self.in_part,
+                spotify_read_at=began,
+                spotify_not_read_at=None,
+            )
+        if report.spotify_read_at is not None:
+            return replace(report, spotify_not_read_at=began)
+        return replace(report, read_in_part=self.in_part)
 
 
 async def _read_spotify(context: Context, source: Source | None) -> _Reading:
@@ -165,20 +196,20 @@ async def _read_spotify(context: Context, source: Source | None) -> _Reading:
     Nothing that Spotify does or sends may keep the move from finishing: the user may have
     cancelled it already.
     """
+    began = context.clock()
     if source is None:
-        return _Reading()
+        return _Reading(began)
     try:
         library = await _library_of(context, source)
         context.check_active()
-        has_more = await asyncio.to_thread(_add_new, context.sessions, library)
-        return _Reading(has_more, library.complete, _read_in_part(library))
+        return await asyncio.to_thread(_add_new, context.sessions, library, began)
     except (PassEnded, OperationalError):
         raise  # a pause, or a locked database: not Spotify's doing
     except Exception as error:
         # Only the kind or type: the message can hold titles.
         cause = error.kind if isinstance(error, ServiceError) else type(error).__name__
         log.warning("Spotify could not be checked: %s", cause)
-        return _Reading()
+        return _Reading(began)
 
 
 async def _library_of(context: Context, source: Source) -> Library:
@@ -203,11 +234,12 @@ def _read_in_part(library: Library) -> list[str]:
     return [*([] if library.complete else ["playlist"]), *sorted(kinds)]
 
 
-def _add_new(sessions: sessionmaker[Session], library: Library) -> bool:
-    """Save what was read and plan what is new in it. Returns whether there is anything to move.
+def _add_new(sessions: sessionmaker[Session], library: Library, began: datetime) -> _Reading:
+    """Save what was read and plan what is new in it.
 
     All in one transaction. `save_library` marks every new playlist as chosen, and a crash must
-    not leave one like that which the user would have to choose first.
+    not leave one like that which the user would have to choose first. The report is saved also
+    if there is nothing new: the check can be interrupted, and Spotify be gone at the next one.
     """
     with sessions.kw["bind"].begin() as connection:
         # Commits of these sessions only end them; the connection commits everything at the end.
@@ -246,20 +278,17 @@ def _add_new(sessions: sessionmaker[Session], library: Library) -> bool:
             songs = len({track_id for track_id in new if track_id is not None})
             # Not the notes on what could not be read: those are nothing that the user could add.
             things = len({one.key for one in by_hand if not one.is_problem} - listed)
-            if new or things:
-                report = current_report(
-                    session, spotify_checked=library.complete, youtube_checked=False
-                )
-                report = replace(
-                    report,
-                    new_from_spotify=report.new_from_spotify + songs,
-                    new_by_hand=report.new_by_hand + things,
-                    read_in_part=_read_in_part(library),
-                )
-                session.execute(
-                    update(Migration).where(Migration.id == 1).values(report=asdict(report))
-                )
-            return bool(new)
+            reading = _Reading(began, bool(new), library.complete, _read_in_part(library))
+            report = reading.added_to(current_report(session, youtube_checked=False))
+            report = replace(
+                report,
+                new_from_spotify=report.new_from_spotify + songs,
+                new_by_hand=report.new_by_hand + things,
+            )
+            session.execute(
+                update(Migration).where(Migration.id == 1).values(report=asdict(report))
+            )
+            return reading
 
 
 def _playlists_to_leave_out(session: Session, library: Library) -> dict[str, str]:

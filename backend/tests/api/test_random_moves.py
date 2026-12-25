@@ -3,9 +3,10 @@ YouTube has to hold what Spotify holds, and the report has to say what is really
 
 On the way there are crashes, lost answers, hours without a connection, refusals, days with a small
 allowance, late decisions, and songs that come and go on Spotify; in some moves also a clock that
-jumps, and videos and playlists that are removed on YouTube. The number of the test decides
-everything, so a move that goes wrong goes wrong again. SEGUE_RANDOM_MOVES=1000-4000 plays others
-than usual, and SEGUE_ALL_TROUBLES=1 has every kind of trouble in each of them.
+jumps, videos and playlists that are removed on YouTube, and a user who cancels Spotify. The number
+of the test decides everything, so a move that goes wrong goes wrong again.
+SEGUE_RANDOM_MOVES=1000-4000 plays others than usual, and SEGUE_ALL_TROUBLES=1 has every kind of
+trouble in each of them, except that Spotify is cancelled in every second one.
 """
 
 import asyncio
@@ -14,6 +15,7 @@ import os
 import random
 from collections import Counter, defaultdict
 from collections.abc import AsyncIterator, Callable, Iterable, Sequence
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -32,7 +34,9 @@ import segue.main
 import segue.targets.youtube
 from segue.config import Settings
 from segue.models import AllowanceDay, ByHandItem, Match, SourceList, Track
+from segue.sources.base import Library
 from segue.targets.base import Limits
+from segue.worker import final_check
 
 pytestmark = pytest.mark.anyio
 
@@ -119,6 +123,20 @@ class Line(httpx.AsyncBaseTransport):
                 await act()
 
 
+@dataclass(frozen=True)
+class SpotifyThen:
+    """What Spotify held when the app read all of it."""
+
+    began: datetime | None  # None: before the move
+    likes: list[dict[str, Any]]
+    playlists: list[tuple[str, str, list[dict[str, Any]]]]  # ID, name and songs
+
+    @classmethod
+    def of(cls, spotify: FakeSpotify, began: datetime | None = None) -> "SpotifyThen":
+        playlists = [(one.id, one.name, list(one.items)) for one in spotify.playlists]
+        return cls(began, [song for _, song in spotify.likes], playlists)
+
+
 class RandomMove:
     def __init__(self, rig: AppRig, line: Line, seed: int) -> None:
         self.rig = rig
@@ -129,6 +147,9 @@ class RandomMove:
         self.happened: set[str] = set()
         self.has_jumps = self.sometimes(0.4) or ALL_TROUBLES
         self.has_removals = self.sometimes(0.4) or ALL_TROUBLES
+        self.spotify_can_end = self.sometimes(0.5 if ALL_TROUBLES else 0.3)
+        self.is_spotify_over = False
+        self.last_read: SpotifyThen
         # What the user had on YouTube before: the playlist, and how often each song was in it.
         self.before: dict[str, tuple[FakePlaylist, Counter[str]]] = {}
         self.late_playlists = 0
@@ -174,6 +195,7 @@ class RandomMove:
         self.say("there", {name: dict(songs) for name, (_, songs) in self.before.items()})
         self.say("chosen", names, modes, "first", first)
         await self.rig.choose(*names, first=first, **modes)
+        self.last_read = SpotifyThen.of(self.rig.spotify)
 
     # ---- what happens on the way
 
@@ -257,6 +279,16 @@ class RandomMove:
             spotify.add_playlist(f"sp-{name}", name, self.some_songs(1, 3))
         self.say("on Spotify", what)
 
+    def end_spotify(self) -> None:
+        """The user cancels, now or too early. From now on Spotify refuses everything."""
+        spotify, self.is_spotify_over = self.rig.spotify, True
+        if self.sometimes(0.5):
+            spotify.refuses_everything = True
+        else:
+            spotify.revoke_all_refresh_tokens()
+            spotify.access_tokens.clear()
+        self.say("Spotify is over")
+
     def remove_on_youtube(self) -> None:
         youtube = self.rig.youtube
         what = self.random.choice(["video", "like", "entry", "playlist", "nothing"])
@@ -312,6 +344,8 @@ class RandomMove:
             self.change_spotify()
         if self.has_removals and self.sometimes(0.25):
             self.remove_on_youtube()
+        if self.spotify_can_end and self.sometimes(0.1):
+            self.end_spotify()
         if self.sometimes(0.15):
             self.say("restart")
             await self._start_again()
@@ -341,6 +375,8 @@ class RandomMove:
         has_checked_again = False
         for _ in range(20):
             await self.run_to("finished", is_quiet=True)
+            if self.spotify_can_end and not has_checked_again and self.sometimes(0.5):
+                self.end_spotify()
             unsettled = await self.rig.get("/review") + await self.rig.get("/failures")
             if not unsettled:
                 if has_checked_again:
@@ -394,12 +430,13 @@ class Ending:
 
     def check(self) -> None:
         self._check_report()
+        self._check_what_is_said_about_spotify()
         self._check_likes()
-        for playlist in self.rig.spotify.playlists:
-            if playlist.id in self.lists:
-                self._check_playlist(playlist.name, playlist.items, self.lists[playlist.id])
-            elif playlist.name.startswith("Late"):
-                assert playlist.name in self.by_hand, self.because("untold", playlist.name)
+        for playlist_id, name, songs in self.move.last_read.playlists:
+            if playlist_id in self.lists:
+                self._check_playlist(name, songs, self.lists[playlist_id])
+            elif name.startswith("Late"):
+                assert name in self.by_hand, self.because("untold", name)
 
     def _check_report(self) -> None:
         report, statuses = self.report, Counter(song["status"] for song in self.songs)
@@ -409,9 +446,19 @@ class Ending:
         assert report["songs_moved"] == statuses["moved"], self.because(statuses)
         assert report["songs_skipped"] == statuses["skipped"], self.because(statuses)
         assert report["missing"] == 0, self.because()
-        assert (report["spotify_checked"], report["youtube_checked"]) == (True, True), (
-            self.because()
-        )
+        assert report["youtube_checked"] is True, self.because()
+
+    def _check_what_is_said_about_spotify(self) -> None:
+        began, not_again = self.report["spotify_read_at"], self.report["spotify_not_read_at"]
+        read = self.move.last_read
+        assert self.report["spotify_checked"] is (read.began is not None), self.because()
+        assert (began and datetime.fromisoformat(began)) == read.began, self.because(read.began)
+        if self.move.is_spotify_over:
+            assert (not_again is None) is (began is None), self.because()
+        else:
+            assert (began is None, not_again) == (False, None), self.because()
+            now = SpotifyThen.of(self.rig.spotify, read.began)
+            assert now == read, self.because("not read", now, read)
 
     def _titles(self, videos: Iterable[str]) -> Counter[str]:
         """How often each song is there. A video that was removed is not a copy of it any more."""
@@ -423,7 +470,7 @@ class Ending:
 
     def _check_likes(self) -> None:
         if "liked" in self.lists:
-            wanted = self._wanted([song for _, song in self.rig.spotify.likes])
+            wanted = self._wanted(self.move.last_read.likes)
             lost = wanted.keys() - self._titles(self.rig.youtube.likes).keys()
             assert not lost, self.because("likes lost", lost)
 
@@ -453,6 +500,18 @@ class Ending:
             units = used["reads"] * limits.read_cost + used["writes"] * limits.write_cost
             assert used["searches"] <= limits.searches_per_day, self.because(used)
             assert units <= limits.units_per_day, self.because(used)
+
+
+def watched(add_new: Callable[..., Any], move: RandomMove) -> Callable[..., Any]:
+    """The place where the final check saves what it has read. The move remembers what that was."""
+
+    def add_new_and_remember(sessions: Any, library: Library, began: datetime) -> Any:
+        reading = add_new(sessions, library, began)
+        assert library.complete
+        move.last_read = SpotifyThen.of(move.rig.spotify, began)
+        return reading
+
+    return add_new_and_remember
 
 
 @pytest.fixture
@@ -496,6 +555,7 @@ async def test_a_random_move_ends_well(
         if move.has_jumps and move.sometimes(0.5):  # the searches run out bit by bit
             refusals = [move.sometimes(0.5) for _ in range(4)]
             fake_youtube.limit_searches(searches - move.random.randint(0, 5), refusals)
+        monkeypatch.setattr(final_check, "_add_new", watched(final_check._add_new, move))
         names = move.fill()
         if not names:
             return

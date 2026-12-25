@@ -536,15 +536,18 @@ async def test_clean_up_before_the_start_does_not_call_the_songs_moved(rig: Rig)
     assert Report(**rig.report()) == Report(0, 2, 0, False, False, 0, 0, True)
 
 
-async def test_clean_up_does_not_keep_the_report_of_an_earlier_check(rig: Rig) -> None:
+async def test_clean_up_keeps_only_the_last_read_of_an_earlier_check(rig: Rig) -> None:
     rig.library(["One"])
     await to_the_end(rig)
     rig.on_spotify(["One", "Two", "Three"])
     rig.set_state("checking")
+    read_at = rig.clock().isoformat()
     assert await check(rig) is None  # Two and Three are new
     rig.set_state("paused")
     await clean_up(rig.sessions, rig.sign_ins, rig.clock)
-    assert Report(**rig.report()) == Report(1, 3, 2, False, False, 0, 0, True)
+    assert Report(**rig.report()) == Report(
+        1, 3, 2, True, False, 0, 0, True, spotify_read_at=read_at
+    )
 
 
 async def test_idle_waits_for_the_request_that_is_under_way(

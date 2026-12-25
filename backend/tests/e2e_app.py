@@ -53,6 +53,7 @@ class Stage:
                 Route("/__test__/next-day", self._next_day, methods=["POST"]),
                 Route("/__test__/fail-next", self._fail_next, methods=["POST"]),
                 Route("/__test__/end-google-access", self._end_google_access, methods=["POST"]),
+                Route("/__test__/end-premium", self._end_premium, methods=["POST"]),
                 Route("/__test__/go-on", self._go_on, methods=["POST"]),
                 Route("/__test__/clock", self._clock),
                 Route("/__test__/youtube", self._youtube),
@@ -127,6 +128,11 @@ class Stage:
         """As if the user had removed Segue at Google, or the permission were too old."""
         self.rig.youtube.revoke_all_refresh_tokens()
         self.rig.youtube.access_tokens.clear()
+        return self._now()
+
+    async def _end_premium(self, _request: Request) -> JSONResponse:
+        """The user has cancelled Spotify Premium."""
+        self.rig.spotify.refuses_everything = True
         return self._now()
 
     async def _go_on(self, _request: Request) -> JSONResponse:

@@ -29,6 +29,10 @@ const skipped = (done = false) => anItem("song", "Two", { cause: "skipped", done
 const album = anItem("album", "Three");
 
 const MOVED: Status[] = ["moved", "moved", "moved"];
+const GONE = {
+  spotify_read_at: "2026-12-30T08:20:00Z",
+  spotify_not_read_at: "2027-01-02T12:03:00Z",
+};
 
 describe("“You can cancel Spotify Premium now.” is only for", () => {
   test.each([
@@ -45,6 +49,9 @@ describe("“You can cancel Spotify Premium now.” is only for", () => {
       "the same after the clean-up, when only the report is left",
       cleanedUp([skipped(), album], { songs_total: 8 }),
     ],
+    ["Spotify read in full once, and gone at a later check", finished(MOVED, GONE)],
+    ["the same with a skipped song", finished([...MOVED, "skipped"], GONE)],
+    ["the same after the clean-up", cleanedUp([skipped()], { songs_total: 8, ...GONE })],
     [
       "songs that the user has ticked off after the clean-up",
       cleanedUp([notMoved(true), notMoved(true), skipped(), album]),
@@ -78,6 +85,21 @@ describe("Spotify stays with", () => {
       "Spotify read only in part",
       finished(MOVED, { spotify_checked: false, read_in_part: ["playlist"] }),
       [["spotify-in-part", 0]],
+    ],
+    [
+      "Spotify gone, before a song was moved that the last read had found",
+      finished([...MOVED, "review"], { ...GONE, new_from_spotify: 1 }),
+      [["review", 1]],
+    ],
+    [
+      "Spotify gone, and a song too",
+      finished([...MOVED, "failed"], { ...GONE, missing: 1 }),
+      [["missing", 1]],
+    ],
+    [
+      "Spotify gone, and YouTube not compared",
+      finished(MOVED, { ...GONE, youtube_checked: false }),
+      [["youtube", 0]],
     ],
     ["YouTube not compared", finished(MOVED, { youtube_checked: false }), [["youtube", 0]]],
     [

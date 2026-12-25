@@ -119,6 +119,8 @@ export function aReport(changes: Partial<Report> = {}): Report {
     new_by_hand: 0,
     read_in_part: [],
     spotify_checked: true,
+    spotify_read_at: "2027-01-02T12:03:00Z",
+    spotify_not_read_at: null,
     youtube_checked: true,
     missing: 0,
     repeats_refused: 0,
