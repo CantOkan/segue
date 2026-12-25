@@ -23,6 +23,22 @@ HTMLDialogElement.prototype.close = function () {
   this.dispatchEvent(new Event("close"));
 };
 
+/** The timers of this test. Segue saves a choice up to 300 ms later, also when its page is closed by
+ * then. Without an end to them, that would reach the server of the next test. */
+const timers = new Set<ReturnType<typeof setTimeout>>();
+const startTimer = globalThis.setTimeout;
+globalThis.setTimeout = Object.assign((...given: Parameters<typeof startTimer>) => {
+  const timer = startTimer(...given);
+  timers.add(timer);
+  return timer;
+}, startTimer);
+
+async function endTimers() {
+  await new Promise((resolve) => startTimer(resolve, 0)); // what has its answer may start one more
+  timers.forEach(clearTimeout);
+  timers.clear();
+}
+
 beforeEach(() => {
   // Always the day before Christmas 2026, 15:00 in Istanbul: the days in `fakeApi.ts` are around it.
   vi.useFakeTimers({
@@ -36,9 +52,10 @@ beforeEach(() => {
   setWindow("wide");
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
   vi.useRealTimers();
+  await endTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });

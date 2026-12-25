@@ -43,7 +43,7 @@ from segue.targets.youtube import YOUTUBE_LIMITS
 pytestmark = pytest.mark.anyio
 
 MINUTE = 60
-SOON = 10  # real seconds
+SOON = 60  # real seconds; three days without a connection are 4,320 rounds
 OUTAGES = [6 * MINUTE, 11 * MINUTE, 3 * 24 * 60 * MINUTE]
 
 

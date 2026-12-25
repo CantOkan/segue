@@ -277,6 +277,8 @@ def engine(path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Engine]:
         for track in session.query(Track):
             session.add(Match(track_id=track.id, state="matched", video_id=f"secret-{track.id}"))
     with factory.begin() as session:
+        # Ubuntu's SQLite wipes deleted rows at once. Then there would be nothing left to erase.
+        session.connection().exec_driver_sql("PRAGMA secure_delete = OFF")
         session.query(Match).delete()
     yield engine_of(factory)
     engine_of(factory).dispose()
