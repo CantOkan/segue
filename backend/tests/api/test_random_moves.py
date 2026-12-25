@@ -494,8 +494,12 @@ class Ending:
 
     def check_allowance(self, limits: Limits) -> None:
         """What the app has counted is what YouTube has received, and never too much for a day."""
-        received = {day: +used for day, used in self.move.line.received.items()}
-        assert {day: +used for day, used in self.charged.items()} == received, self.because()
+        # A day on which everything was given back has a row without any use.
+        charged, received = (
+            {day: +used for day, used in days.items() if +used}
+            for days in (self.charged, self.move.line.received)
+        )
+        assert charged == received, self.because()
         for used in received.values():
             units = used["reads"] * limits.read_cost + used["writes"] * limits.write_cost
             assert used["searches"] <= limits.searches_per_day, self.because(used)
