@@ -13,6 +13,7 @@ import "./end.css";
 
 const REMOVE = "Remove access and data";
 const GOOGLE_PAGE = "https://security.google.com/settings/security/permissions";
+const SPOTIFY_PAGE = "https://www.spotify.com/account/apps/";
 /** Nothing can be removed while songs are moving. The test has no button to pause it. */
 const FIRST: Partial<Record<Move["state"], string>> = {
   testing: "Wait until the test is over.",
@@ -30,6 +31,8 @@ interface Props {
 export function EndOfAccess({ move, isNext = false }: Props) {
   const heading = useRef<HTMLHeadingElement>(null);
   const [isAsking, setIsAsking] = useState(false);
+  /** Of the channel. After the clean-up only this page still knows it, until it is loaded again. */
+  const [account, setAccount] = useState<string | null>(null);
   const isRemoved = move.cleaned_up;
 
   // The button that opened the question is gone, and here is the answer.
@@ -43,7 +46,7 @@ export function EndOfAccess({ move, isNext = false }: Props) {
         <h2 ref={heading} tabIndex={-1}>
           {outcomeOf(move)}
         </h2>
-        <Outcome move={move} />
+        <Outcome move={move} account={account} />
       </section>
     );
   }
@@ -61,6 +64,7 @@ export function EndOfAccess({ move, isNext = false }: Props) {
           kind={isNext ? "main" : "plain"}
           isWaiting={first !== undefined}
           onClick={() => {
+            setAccount(move.account_name);
             setIsAsking(true);
           }}
         >
@@ -153,22 +157,37 @@ function outcomeOf({ report, restart_needed }: Move): string {
   return "Access and data are removed";
 }
 
-function Outcome({ move: { report, restart_needed } }: { move: Move }) {
+interface OutcomeProps {
+  move: Move;
+  account: string | null;
+}
+
+/** Google confirms the end of one sign-in. Whether there is another one, of an account that was
+ * connected before, only its own list can tell. */
+function Outcome({ move: { report, restart_needed }, account }: OutcomeProps) {
   const answer = report?.access_revoked ?? null;
   return (
     <>
       {restart_needed && (
         <p>The data is deleted, but parts of it stay in Segue’s file until the next start.</p>
       )}
-      {answer === true && <p>Google has confirmed that Segue has no access any more.</p>}
-      {answer === false && (
-        <p>
-          {restart_needed && "Google hasn’t confirmed that Segue’s access is over. "}
-          Segue has deleted its sign-in. To be sure, remove Segue at Google too, on the page with{" "}
-          <OutsideLink href={GOOGLE_PAGE}>your account’s connections</OutsideLink>.
-        </p>
-      )}
-      {answer === null && <p>Segue had no access to Google that it could end.</p>}
+      <p>
+        {answer === true &&
+          `Google has confirmed the end of the access for ${account === null ? "the account that was connected" : `‘${account}’`}.`}
+        {answer === false && restart_needed && "Google hasn’t confirmed that Segue’s access is over. "}
+        {answer === false &&
+          "Segue has deleted its sign-in. To be sure, remove Segue at Google too."}
+        {answer === null && "Segue had no access to Google that it could end."}{" "}
+        <OutsideLink href={GOOGLE_PAGE}>
+          See all apps with access to your Google account
+        </OutsideLink>
+      </p>
+      <p>
+        At Spotify, the permission stays until you remove it.{" "}
+        <OutsideLink href={SPOTIFY_PAGE}>
+          See all apps with access to your Spotify account
+        </OutsideLink>
+      </p>
       <LibraryToKeep />
     </>
   );

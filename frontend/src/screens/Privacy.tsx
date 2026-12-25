@@ -1,3 +1,4 @@
+import { CopyLine } from "../ui/CopyLine";
 import { OutsideLink } from "../ui/OutsideLink";
 import { Page } from "../ui/Page";
 
@@ -42,13 +43,23 @@ export function Privacy() {
           to be kept for 30 days.
         </p>
         <p>
-          Your list of songs stays, so that you still have it. To delete it too, delete the data
-          folder.
+          Your list of songs stays, so that you still have it. To delete it too, delete Segue. If you
+          use Docker, type this in the folder of Segue. There is no way back.
+        </p>
+        <CopyLine value="docker compose down -v --rmi local" what="command" />
+        <p>
+          Without Docker, stop Segue and delete its data folder. That is{" "}
+          <span className="whole">backend/data</span> in the folder of Segue, unless you set
+          SEGUE_DATA_DIR.
         </p>
         <p>
-          You can also end the access at Google itself, on the page with{" "}
+          The permission you gave at Spotify stays until you remove it yourself:{" "}
+          <OutsideLink href="https://www.spotify.com/account/apps/">
+            see all apps with access to your Spotify account
+          </OutsideLink>
+          . At Google, Segue ends it for the account that is connected:{" "}
           <OutsideLink href="https://security.google.com/settings/security/permissions">
-            your account’s connections
+            see all apps with access to your Google account
           </OutsideLink>
           .
         </p>

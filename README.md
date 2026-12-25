@@ -245,8 +245,9 @@ Segue says "Restart Segue to finish deleting.", [do that](#stop-start-restart).
    ```
 3. Open the list of [apps with access to your Spotify
    account](https://www.spotify.com/account/apps/) and remove your copy of Segue. It has the name
-   that you gave it when you registered it. At Google, Segue has done that itself, unless it told
-   you otherwise. You can check it in the list of [apps with access to your Google
+   that you gave it when you registered it. At Google, Segue has done that itself for the account
+   that was connected, unless it told you otherwise. If you had connected another one before, look
+   at the list of [apps with access to your Google
    account](https://security.google.com/settings/security/permissions).
 4. Delete the two apps you registered. At Spotify, open yours in the
    [dashboard](https://developer.spotify.com/dashboard) and choose "Delete app" in its settings. At

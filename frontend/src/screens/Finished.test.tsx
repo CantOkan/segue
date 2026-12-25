@@ -382,6 +382,10 @@ describe("the end of the access", () => {
 
   test("after a yes the page says that it is done", async () => {
     const { routes, asked } = server(aShelf(["moved", "moved", "skipped"]));
+    routes["GET /migration"] = finished(
+      { songs_moved: 2, songs_skipped: 1 },
+      { account_name: "Jane Doe" },
+    );
     routes["POST /finish"] = () => {
       Object.assign(routes, cleanedUp(2, 3, { songs_skipped: 1 }));
       return { google_access_revoked: true, restart_needed: false };
@@ -397,7 +401,9 @@ describe("the end of the access", () => {
     });
     expect(asked.filter((one) => one.route === "POST /finish")).toHaveLength(1);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.getByText(/^Google has confirmed/)).toBeVisible();
+    expect(
+      screen.getByText(/^Google has confirmed the end of the access for ‘Jane Doe’\./),
+    ).toBeVisible();
     expect(screen.queryByRole("button", { name: REMOVE })).not.toBeInTheDocument();
     expect(await title()).toHaveTextContent("2 of 3 songs are in YouTube Music.");
     expect(verdict(CANCEL)).toBeVisible(); // it was so before, and nothing has changed
@@ -499,9 +505,27 @@ describe("after the clean-up", () => {
     server(aShelf(), {}, cleanedUp(3, 3, { access_revoked: false }));
     open("/finished");
     await screen.findByRole("heading", { name: "Google hasn’t confirmed that the access is over" });
-    expect(screen.getByRole("link", { name: /^your account’s connections/ })).toHaveAttribute(
-      "href",
-      GOOGLE_PAGE,
+    expect(screen.getByText(/^Segue has deleted its sign-in\. To be sure, remove/)).toBeVisible();
+  });
+
+  test.each([
+    [true, "Google has confirmed the end of the access for the account that was connected."],
+    [false, "Segue has deleted its sign-in. To be sure, remove Segue at Google too."],
+    [null, "Segue had no access to Google that it could end."],
+  ])("the lists of Google and Spotify are always there (%s)", async (answer, sentence) => {
+    server(aShelf(), {}, cleanedUp(3, 3, { access_revoked: answer }));
+    open("/finished");
+    const google = await screen.findByRole("link", {
+      name: /^See all apps with access to your Google account/,
+    });
+    expect(google).toHaveAttribute("href", GOOGLE_PAGE);
+    expect(google.closest("p")).toHaveTextContent(sentence);
+    const its = screen.getByRole("link", {
+      name: /^See all apps with access to your Spotify account/,
+    });
+    expect(its).toHaveAttribute("href", "https://www.spotify.com/account/apps/");
+    expect(its.closest("p")).toHaveTextContent(
+      "At Spotify, the permission stays until you remove it.",
     );
   });
 

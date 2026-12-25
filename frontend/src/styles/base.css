@@ -317,6 +317,10 @@ legend {
   gap: 8px 20px;
 }
 
+.copy-line + p {
+  margin-top: 16px;
+}
+
 .copy-line > span:first-child {
   font-weight: 600;
   overflow-wrap: anywhere;
