@@ -11,6 +11,7 @@
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
     "test:e2e": "npm run build && playwright test",
+    "pictures": "npm run build && playwright test --config playwright.pictures.config.ts",
     "lint": "eslint . --max-warnings 0",
     "types": "node scripts/types.mjs",
     "types:check": "node scripts/types.mjs --check"
