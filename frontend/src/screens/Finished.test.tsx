@@ -248,6 +248,32 @@ describe("what is left for the user", () => {
   });
 });
 
+describe("the user's own list of songs", () => {
+  const TO_KEEP = "Your list of songs is here to keep: download it as JSON or download it as CSV.";
+  const file = (format: RegExp) => screen.getByRole("link", { name: format }).getAttribute("href");
+
+  test.each([
+    ["is offered before Spotify is cancelled", CANCEL, server.bind(null, aShelf(["moved"]))],
+    ["is offered when songs are left, too", KEEP, server.bind(null, aShelf(["moved", "failed"]))],
+    // Then it stands with what the clean-up has left, so not twice.
+    [
+      "is offered once after the clean-up",
+      CANCEL,
+      server.bind(null, aShelf(), {}, cleanedUp(3, 3)),
+    ],
+  ])("%s", async (_, sentence, serve) => {
+    serve();
+    open("/finished");
+    await title();
+    expect(verdict(sentence)).toBeVisible();
+    const links = screen.getAllByRole("link", { name: /^download it/ });
+    expect(links).toHaveLength(2);
+    expect(links[0]?.closest("p")).toHaveTextContent(TO_KEEP);
+    expect(file(/as JSON$/)).toBe("/api/library/export?format=json");
+    expect(file(/as CSV$/)).toBe("/api/library/export?format=csv");
+  });
+});
+
 describe("Check again", () => {
   test("is offered when a check did not happen, and first says what it can add", async () => {
     const { routes, asked } = server(aShelf(["moved", "moved", "moved"]), {

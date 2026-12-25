@@ -5,7 +5,7 @@ import { queries } from "../../api/queries";
 import { number } from "../../copy/words";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
-import { LibraryDownload } from "../../ui/LibraryDownload";
+import { LibraryToKeep } from "../../ui/LibraryDownload";
 import { Notice } from "../../ui/Notice";
 import { OutsideLink } from "../../ui/OutsideLink";
 import { useAction } from "../../ui/useAction";
@@ -169,9 +169,7 @@ function Outcome({ move: { report, restart_needed } }: { move: Move }) {
         </p>
       )}
       {answer === null && <p>Segue had no access to Google that it could end.</p>}
-      <p>
-        Your list of songs is still here. <LibraryDownload />
-      </p>
+      <LibraryToKeep />
     </>
   );
 }

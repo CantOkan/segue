@@ -290,6 +290,6 @@ test("the whole way by keyboard alone", async ({ page, segue }) => {
   await expect(button("Keep them")).toBeFocused();
   await tabAndPress(page, page.getByRole("dialog").getByRole("button", { name: /^Remove/ }));
   await expect(page.getByRole("heading", { name: "Access and data are removed" })).toBeFocused();
-  await tabTo(page, page.getByRole("link", { name: "Download your library as JSON" }));
+  await tabTo(page, page.getByRole("link", { name: "download it as JSON" }));
   await Promise.all([page.waitForEvent("download"), page.keyboard.press("Enter")]);
 });

@@ -5,6 +5,7 @@ import { type ByHandItem, type Shelf, type ShelfSong, api } from "../api/client"
 import { queries } from "../api/queries";
 import { allTickedOff, leftToYou } from "../copy/byHand";
 import { Button } from "../ui/Button";
+import { LibraryToKeep } from "../ui/LibraryDownload";
 import { Notice } from "../ui/Notice";
 import { Page } from "../ui/Page";
 import { SpotifyLogo } from "../ui/SpotifyLogo";
@@ -121,7 +122,12 @@ function Verdict({ result, isOver, byHand, leftOut }: VerdictProps) {
           {also.join(" ")}
         </p>
       )}
-      {!isOver && <NextSteps result={result} />}
+      {!isOver && (
+        <>
+          <LibraryToKeep />
+          <NextSteps result={result} />
+        </>
+      )}
     </section>
   );
 }

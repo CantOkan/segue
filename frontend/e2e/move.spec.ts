@@ -23,9 +23,11 @@ test("the whole move: 250 likes and 2 playlists, from Set up to Finished", async
   expect(spotify.likes).toHaveLength(250);
 
   await setUp(page);
-  const copy = await download(page);
-  expect(copy.byHand).toEqual(["Harbour Stories", "Night Boats"]);
-  expect(copy.lists).toEqual({ "Liked Songs": spotify.likes, ...spotify.playlists });
+  const library = {
+    lists: { "Liked Songs": spotify.likes, ...spotify.playlists },
+    byHand: ["Harbour Stories", "Night Boats"],
+  };
+  expect(await download(page)).toEqual(library);
 
   await page.getByRole("button", { name: "Test with 5 songs" }).click();
   await expect(
@@ -58,16 +60,17 @@ test("the whole move: 250 likes and 2 playlists, from Set up to Finished", async
   expect(youtube.likes_sent, "every like once").toEqual(spotify.likes);
   expect(youtube.playlists, "both playlists, complete").toEqual(spotify.playlists);
 
-  // What the last step promises to keep is still there after it.
+  // Before Spotify is cancelled. And what the last step promises to keep is still there after it.
+  expect(await download(page)).toEqual(library);
   await page.getByRole("button", { name: "Remove access and data" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Remove access and data" }).click();
   await expect(page.getByRole("heading", { name: "Access and data are removed" })).toBeVisible();
-  expect(await download(page)).toEqual(copy);
+  expect(await download(page)).toEqual(library);
 });
 
 /** The JSON file, down to what is needed to find every song again. */
 async function download(page: Page): Promise<Download> {
-  const link = page.getByRole("link", { name: "Download your library as JSON" });
+  const link = page.getByRole("link", { name: /^download .* as JSON$/i });
   const [file] = await Promise.all([page.waitForEvent("download"), link.click()]);
   expect(file.suggestedFilename()).toBe("segue-library.json");
   const { lists, by_hand } = JSON.parse(await readFile(await file.path(), "utf8")) as Library;
