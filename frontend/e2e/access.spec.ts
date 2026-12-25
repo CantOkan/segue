@@ -2,7 +2,7 @@ import { type Page } from "@playwright/test";
 import { tabAndPress, tabAndType, tabTo } from "./keyboard";
 import { checkLooks } from "./looks";
 import { type Segue, expect, test } from "./segue";
-import { GOOGLE_ID, GOOGLE_SECRET, SPOTIFY_ID, heading } from "./steps";
+import { GOOGLE_ID, GOOGLE_SECRET, SPOTIFY_ID, heading, pasteWrongLink } from "./steps";
 
 /** One stop on the way of a test: what to do there, and the heading of the screen that follows. */
 interface Stop {
@@ -115,10 +115,7 @@ const WAYS: Record<string, Way> = {
         name: "needs you: a refused link",
         go: async (page) => {
           await page.getByRole("radio", { name: "Paste a YouTube link" }).check();
-          const link = page.getByRole("textbox", { name: "YouTube link" });
-          await link.fill("https://youtu.be/not-a-video");
-          await press("Use this match")(page);
-          await expect(link).toHaveAccessibleDescription(/./);
+          await pasteWrongLink(page, page.getByRole("textbox", { name: "YouTube link" }));
         },
         title: MANY,
       },

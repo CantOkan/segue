@@ -1,6 +1,6 @@
 // What a person does on the way through a move.
 
-import { type Page, expect } from "@playwright/test";
+import { type Locator, type Page, expect } from "@playwright/test";
 
 /** The keys that the fakes know. */
 export const SPOTIFY_ID = "spotify-test-client";
@@ -24,6 +24,17 @@ export async function setUp(page: Page): Promise<void> {
   await expect(heading(page)).toHaveText("Both accounts are connected");
   await page.getByRole("button", { name: "Read my Spotify library" }).click();
   await expect(heading(page)).toHaveText("Choose what to move");
+}
+
+/** Pastes a link to a video that is not on YouTube, until the field says so. */
+export async function pasteWrongLink(page: Page, field: Locator): Promise<void> {
+  await field.fill("https://youtu.be/not-a-video");
+  await page.getByRole("button", { name: "Use this match" }).click();
+  await expect(field).toHaveAttribute("aria-invalid", "true");
+  // Its hint describes it too, but from the start.
+  await expect(field).toHaveAccessibleDescription(
+    /^This video can't be played or has been removed\./,
+  );
 }
 
 /** From the first page of the test to the last one before the start. */

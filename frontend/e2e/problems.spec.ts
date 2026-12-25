@@ -1,7 +1,7 @@
 // What goes wrong during a move, and that nothing is lost or added twice because of it.
 
 import { expect, test } from "./segue";
-import { heading } from "./steps";
+import { heading, pasteWrongLink } from "./steps";
 
 const TODAY_IS_DONE = "Today’s songs are done. The next 18 start at 11:05.";
 
@@ -44,9 +44,7 @@ test("a removed video is replaced by the one behind a pasted link", async ({ pag
   await expect(song).toContainText("Removed from YouTube.");
   await song.getByRole("button", { name: /^Choose another (match|video)/ }).click();
   const link = page.getByRole("textbox", { name: "Paste a YouTube link" });
-  await link.fill("https://youtu.be/not-a-video");
-  await page.getByRole("button", { name: "Use this match" }).click();
-  await expect(link).toHaveAccessibleDescription(/./);
+  await pasteWrongLink(page, link);
   await link.fill("https://youtu.be/right-video");
   await page.getByRole("button", { name: "Use this match" }).click();
 
