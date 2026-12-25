@@ -87,6 +87,9 @@ export function byHandTitle(items: Entry[]): string {
   return toCheck.length === 0 ? title : `${title}, ${say(toCheck)} to check`;
 }
 
+/** For a list with entries of which none is left. */
+export const allTickedOff = "You have ticked off everything you had to add yourself.";
+
 /** The same in one sentence, without the kinds. Nothing, if nothing is left. */
 export function leftToYou(items: Entry[]): string | undefined {
   const left = items.filter((item) => !item.done);

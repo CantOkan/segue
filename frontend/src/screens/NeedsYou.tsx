@@ -16,8 +16,7 @@ import { useSent } from "./needs/useSent";
 import { useSteadyOrder } from "./needs/useSteadyOrder";
 import "./needs/needs.css";
 
-const OPEN = [queries.review, queries.failures];
-const LISTS = [...OPEN, queries.skipped];
+const LISTS = [queries.review, queries.failures, queries.skipped];
 
 export function NeedsYou() {
   const client = useQueryClient();
@@ -68,12 +67,17 @@ export function NeedsYou() {
   }, [focus, isReady]);
 
   const lists: Song[][] = [toReview, failed, reopened];
-  const isThere = lists.some((list) => has(list, open.id));
-  const openId = open.id === null || isThere ? open.id : toReview[0]?.track_id;
+  const isThere = (id: number | null | undefined) => lists.some((list) => has(list, id));
+  // An event can take a song away before the answer comes. Then the page is already at the next.
+  const next =
+    open.after === undefined ? toReview[0]?.track_id : (open.after.find(isThere) ?? null);
+  const openId = open.id === null || isThere(open.id) ? open.id : next;
+  // Then that is the open one, even if the other song comes back because it could not be moved.
+  if (isReady && openId !== undefined && openId !== open.id) setOpen({ ...open, id: openId });
   /** What the page shows when an answer comes, maybe long after the click. */
-  const shownRef = useRef({ openId, lists });
+  const shownRef = useRef({ open, isThere });
   useEffect(() => {
-    shownRef.current = { openId, lists };
+    shownRef.current = { open, isThere };
   });
 
   const askAgain = () =>
@@ -106,41 +110,57 @@ export function NeedsYou() {
     }
     await askAgain();
   };
-  /** The next song takes the place of this one, if the user has not gone to another one. */
-  const leave = (id: number, { opensNext }: { opensNext: boolean }) => {
+  /** The songs that come after this one, as the page stands now: those below it, then the first
+   * ones. */
+  const songsAfter = (id: number) => {
+    const songs = (lists.find((list) => has(list, id)) ?? []).map((song) => song.track_id);
+    const place = songs.indexOf(id);
+    return [...songs.slice(place + 1), ...songs.slice(0, place)];
+  };
+  /** The next song takes the place of this one, if the user has not gone to another one.
+   *
+   * `after`: what `songsAfter` said at the click. */
+  const leave = (id: number, after: number[], { opensNext }: { opensNext: boolean }) => {
     const shown = shownRef.current;
-    const next = nextTo(id, shown.lists.find((list) => has(list, id)) ?? []);
-    const wasOpen = shown.openId === id;
+    const next = after.find(shown.isThere);
+    const wasOpen = shown.open.id === id;
     const row = document.getElementById(titleId(id))?.closest("li");
     const hasFocus = row?.contains(document.activeElement) ?? false;
-    const isFocusNowhere = document.activeElement === document.body;
-    if (opensNext && wasOpen) setOpen((now) => ({ ...now, id: next ?? null }));
-    if (hasFocus || (wasOpen && isFocusNowhere)) setFocus({ id: next });
+    const focused = document.activeElement;
+    // If the row went first, the heading of the page has caught the focus.
+    const isFocusNowhere = focused === document.body || (!row && focused?.id === "content");
+    if (opensNext && wasOpen) setOpen((now) => ({ ...now, id: next ?? null, after }));
+    if (hasFocus || ((wasOpen || !row) && isFocusNowhere)) setFocus({ id: next });
     void remove(id);
   };
-  const isIn = (places: typeof LISTS, id: number) => () =>
-    places.some(({ queryKey }) => has(client.getQueryData<Song[]>(queryKey) ?? [], id));
-  const decide = (places: typeof LISTS, song: Named, what: Decision) => {
+  const isIn =
+    ({ queryKey }: (typeof LISTS)[number], id: number) =>
+    () =>
+      has(client.getQueryData<Song[]>(queryKey) ?? [], id);
+  const decide = (place: (typeof LISTS)[number], song: Named, what: Decision) => {
     const id = song.track_id;
+    const after = songsAfter(id);
+    if (openId === id) setOpen({ id, link, after });
     send({
       song,
       link: "link" in what ? what.link : undefined,
       ask: () => api.decide(id, what),
       onDone: () => {
-        leave(id, { opensNext: true });
+        leave(id, after, { opensNext: true });
       },
-      isStillThere: isIn(places, id),
+      isStillThere: isIn(place, id),
     });
   };
   const retry = (song: Named) => {
     const id = song.track_id;
+    const after = songsAfter(id);
     send({
       song,
       ask: () => api.retry([id]),
       onDone: () => {
-        leave(id, { opensNext: false });
+        leave(id, after, { opensNext: false });
       },
-      isStillThere: isIn([queries.failures], id),
+      isStillThere: isIn(queries.failures, id),
     });
   };
   const props = { openId: openId ?? undefined, sent, onOpen: openSong };
@@ -172,7 +192,7 @@ export function NeedsYou() {
           <ReviewSongs
             songs={toReview}
             onDecide={(song, what) => {
-              decide(OPEN, song, what);
+              decide(queries.review, song, what);
             }}
             {...props}
           />
@@ -186,7 +206,7 @@ export function NeedsYou() {
           <FailedSongs
             songs={failed}
             onDecide={(song, what) => {
-              decide(OPEN, song, what);
+              decide(queries.failures, song, what);
             }}
             onRetry={retry}
             askAgain={askAgain}
@@ -203,7 +223,7 @@ export function NeedsYou() {
             songs={reopened}
             canSkip={false}
             onDecide={(song, what) => {
-              decide([queries.skipped], song, what);
+              decide(queries.skipped, song, what);
             }}
             {...props}
           />
@@ -228,6 +248,8 @@ interface Named extends Song {
 
 interface Opened {
   id: number | null | undefined;
+  /** What comes after it, once the user has decided about it. */
+  after?: number[];
   /** The visit of the page that this belongs to. A link can lead here again. */
   link: string;
 }
@@ -238,10 +260,4 @@ interface Focused {
 
 function has(songs: Song[], id: number | null | undefined): boolean {
   return songs.some((song) => song.track_id === id);
-}
-
-/** The song after this one or, after the last one, the first that is left. */
-function nextTo(id: number, songs: Song[]): number | undefined {
-  const after = songs.findIndex((song) => song.track_id === id) + 1;
-  return (songs[after] ?? songs.find((song) => song.track_id !== id))?.track_id;
 }

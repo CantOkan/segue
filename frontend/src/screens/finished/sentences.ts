@@ -48,7 +48,7 @@ export function checkText({ result, report, when, timeZone }: Check): Part[] {
   }
   const end = new Date(when);
   const moment = `On ${dayOf(end, timeZone)} at ${timeOf(end, timeZone)}`;
-  const news = [...whatIsNew(report), "."];
+  const news = [...whatIsNew(report, isSpotifyChecked), "."];
   const others = unreadThings(report);
   if (!isYouTubeChecked) {
     const start = `Segue has not looked whether the songs are really on YouTube. ${moment}, it`;
@@ -71,11 +71,20 @@ export function checkText({ result, report, when, timeZone }: Check): Part[] {
   ];
 }
 
-/** Since the check began. What only the user can add is on the by-hand list. */
-function whatIsNew({ new_from_spotify: songs, new_by_hand: things }: Report): Part[] {
+/** Since the check began. What only the user can add is on the by-hand list. Songs that are new in
+ * a list the user left out are not counted, so nothing here sounds as if there were none.
+ *
+ * `isAll`: whether all that can be moved was read. */
+function whatIsNew(
+  { new_from_spotify: songs, new_by_hand: things }: Report,
+  isAll: boolean,
+): Part[] {
   const only = "that only you can add";
+  const moved = "new in the lists you moved";
   if (songs === 0) {
-    return things === 0 ? ["nothing new"] : [{ byHand: `${count(things, "new thing")} ${only}` }];
+    if (things === 0) return [`nothing ${moved}`];
+    const toAdd = { byHand: `${count(things, "new thing")} ${only}` };
+    return isAll ? [toAdd, `, and nothing else ${moved}`] : [toAdd];
   }
   const news = `${count(songs, "new song")}, which ${songs === 1 ? "is" : "are"} counted here too`;
   if (things === 0) return [news];

@@ -1,8 +1,9 @@
 // What a move or its test adds, how long it takes, and why it stands still.
 
 import type { ByHandItem, DailyLimits, Move, Plan, SongTest } from "../api/client";
+import { groupOf } from "./byHand";
 import { albumsAndPodcasts, consent, length, lengthByWrites } from "./limits";
-import { count, list } from "./words";
+import { count, list, number } from "./words";
 
 /** "995 likes, 10 new playlists, 2 existing ones." */
 export function additions(
@@ -73,18 +74,25 @@ function isNew(place: SongTest["places"][number]): boolean {
 }
 
 /** What Segue cannot do itself. Nothing, if there is nothing of that kind. */
-export function byHand(items: Pick<ByHandItem, "kind">[]): string | undefined {
-  const [albums = 0, podcasts = 0, artists = 0] = (["album", "podcast", "artist"] as const).map(
-    (kind) => items.filter((item) => item.kind === kind).length,
-  );
+export function byHand(items: Pick<ByHandItem, "kind" | "cause">[]): string | undefined {
+  const [albums = 0, podcasts = 0, artists = 0, unread = 0] = (
+    ["album", "podcast", "artist", "problem"] as const
+  ).map((group) => items.filter((item) => groupOf(item) === group).length);
   const amounts = [
     albums > 0 && count(albums, "album"),
     podcasts > 0 && count(podcasts, "podcast"),
     artists > 0 && count(artists, "artist"),
   ].filter((amount) => amount !== false);
-  if (amounts.length === 0) return undefined;
+  const them = unread === 1 ? "it" : "them";
+  if (amounts.length === 0) {
+    if (unread === 0) return undefined;
+    return `Segue could not read ${number(unread)} of your lists in full, so you’ll have to check ${them} yourself.`;
+  }
   const why = albums + podcasts > 0 ? albumsAndPodcasts : ARTISTS_ONLY;
-  return `${why} It has ${list(amounts)}.`;
+  const toCheck =
+    unread > 0 &&
+    `, and ${count(unread, "list")} to check, because Segue could not read ${them} in full`;
+  return `${why} It has ${list(amounts)}${toCheck || ""}.`;
 }
 
 const ARTISTS_ONLY =

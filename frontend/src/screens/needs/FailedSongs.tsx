@@ -23,7 +23,7 @@ interface Props extends Actions {
   sent: ReadonlyMap<number, Sent>;
   /** Asks again for the songs of the page. */
   askAgain: () => Promise<unknown>;
-  onAllRetried: () => void;
+  onAllRetried: (songs: number[]) => void;
 }
 
 /** Whether the cause lies in the video, so that another one helps. */
@@ -38,9 +38,8 @@ export function FailedSongs({ songs, openId, sent, askAgain, onAllRetried, ...ac
   const canRetry = songs.filter((song) =>
     song.reasons.some(({ kind }) => kind !== "rating_disabled"),
   );
-  const removed = canRetry.filter((song) =>
-    song.reasons.some(({ kind }) => kind === "video_removed"),
-  ).length;
+  const isRemoved = (song: FailedSong) => song.reasons.some(({ kind }) => kind === "video_removed");
+  const removed = canRetry.filter(isRemoved).length;
   // Only those can be left out. The user can have done something about them since then.
   const stillLeftOut = Math.min(notAsked, removed);
   const retryAll = () => {
@@ -48,7 +47,9 @@ export function FailedSongs({ songs, openId, sent, askAgain, onAllRetried, ...ac
       async () => {
         setNotAsked(0);
         const { left_out } = await api.retry([]);
-        onAllRetried();
+        // The server does not say which ones were left out, only that they are among these.
+        const retried = canRetry.filter((song) => left_out === 0 || !isRemoved(song));
+        onAllRetried(retried.map((song) => song.track_id));
         await askAgain();
         setNotAsked(left_out);
       },

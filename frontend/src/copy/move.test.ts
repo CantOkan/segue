@@ -80,8 +80,13 @@ describe("the playlists that the test changes", () => {
 describe("what has to be done by hand", () => {
   const items = (albums: number, podcasts: number, artists: number) =>
     (["album", "podcast", "artist"] as const).flatMap((kind, index) =>
-      Array.from({ length: [albums, podcasts, artists][index] ?? 0 }, () => ({ kind })),
+      Array.from({ length: [albums, podcasts, artists][index] ?? 0 }, () => ({
+        kind,
+        cause: null,
+      })),
     );
+  /** Entries that say what could not be read. */
+  const note = { kind: "album", cause: "problem" } as const;
 
   test.each([
     [
@@ -96,7 +101,20 @@ describe("what has to be done by hand", () => {
       items(0, 0, 31),
       "Segue doesn’t follow artists for you. You’ll get a list with links so you can follow them yourself. It has 31 artists.",
     ],
-    [[{ kind: "song" as const }], undefined],
+    [
+      [...items(2, 0, 0), note],
+      "YouTube doesn’t let apps save albums or podcasts. You’ll get a list with links so you can add them yourself. It has 2 albums, and 1 list to check, because Segue could not read it in full.",
+    ],
+    [
+      [...items(0, 0, 3), note, note],
+      "Segue doesn’t follow artists for you. You’ll get a list with links so you can follow them yourself. It has 3 artists, and 2 lists to check, because Segue could not read them in full.",
+    ],
+    [[note], "Segue could not read 1 of your lists in full, so you’ll have to check it yourself."],
+    [
+      [note, note],
+      "Segue could not read 2 of your lists in full, so you’ll have to check them yourself.",
+    ],
+    [[{ kind: "song" as const, cause: null }], undefined],
     [[], undefined],
   ])("%#", (list, expected) => {
     expect(copy.byHand(list)).toBe(expected);

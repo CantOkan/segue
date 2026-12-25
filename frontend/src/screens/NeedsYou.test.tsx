@@ -325,6 +325,64 @@ describe("an answer that comes late", () => {
     expect(heading("Tune 2")).toHaveFocus();
   });
 
+  /** What the server says once it has decided about the first of these songs, and an event about it
+   * that is here before the answer. */
+  async function eventFirst(routes: Record<string, unknown>, left: ReviewSong[]) {
+    routes["GET /review"] = left;
+    send({ type: "song", id: 1, status: "waiting" });
+    await waitFor(async () => {
+      expect(await title()).toHaveTextContent(`${left.length} song`);
+    });
+  }
+
+  test("opens the song that was next at the click, also if an event was faster", async () => {
+    const all = [2, 1, 3, 4].map((id) => aReviewSong(id));
+    const { routes } = server({ review: all });
+    const answer = later(routes, "POST /review/1");
+    const { user } = open("/needs-you#song-1");
+    await user.click(await screen.findByRole("radio", { name: /^Video 1a/ }));
+    await user.click(button("Use this match"));
+    await eventFirst(
+      routes,
+      all.filter((song) => song.track_id !== 1),
+    );
+    await openSong("Tune 3"); // not the first one
+    await answer();
+    expect(screen.getByRole("group", { name: "Tune 3" })).toBeVisible();
+    expect(heading("Tune 3")).toHaveFocus();
+  });
+
+  test("opens the one after it if that is gone, too", async () => {
+    const all = [2, 1, 3, 4].map((id) => aReviewSong(id));
+    const { routes } = server({ review: all });
+    const answer = later(routes, "POST /review/1");
+    const { user } = open("/needs-you#song-1");
+    await user.click(await screen.findByRole("radio", { name: /^Video 1a/ }));
+    await user.click(button("Use this match"));
+    await eventFirst(
+      routes,
+      all.filter((song) => song.track_id !== 1 && song.track_id !== 3),
+    );
+    await answer();
+    await openSong("Tune 4");
+    expect(heading("Tune 4")).toHaveFocus();
+  });
+
+  test("the focus finds the next song after a retry, also if an event was faster", async () => {
+    const failed = [3, 4, 5].map((id) => aFailedSong(id, "busy"));
+    const { routes } = server({ failed });
+    const answer = later(routes, "POST /failures/retry");
+    const { user } = open("/needs-you");
+    await user.click(await screen.findByRole("button", { name: "Retry Tune 4" }));
+    routes["GET /failures"] = failed.filter((song) => song.track_id !== 4);
+    send({ type: "song", id: 4, status: "waiting" });
+    await waitFor(async () => {
+      expect(await title()).toHaveTextContent("2 songs could not be moved");
+    });
+    await answer();
+    expect(heading("Tune 5")).toHaveFocus();
+  });
+
   test("the same for a retry", async () => {
     const { routes } = server({ ...songs, failed: [4, 5].map((id) => aFailedSong(id, "busy")) });
     const answer = later(routes, "POST /failures/retry");
@@ -467,6 +525,78 @@ describe("a refusal", () => {
       expect(await title()).toHaveTextContent("Nothing needs you right now.");
     });
     routes["GET /failures"] = both; // they have failed once more
+    send({ type: "song", id: 1, status: "failed" });
+    await screen.findByRole("button", { name: "Retry Tune 1" });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("of a song to review stays when all failed songs are tried again", async () => {
+    const both = [aFailedSong(3, "busy"), aFailedSong(4, "busy")];
+    server({ ...two, failed: both }, {}, { "POST /review/1": refuse(422, NOT_A_LINK) });
+    const { user } = open("/needs-you");
+    await user.click(await screen.findByRole("radio", { name: /^Paste/ }));
+    await user.type(screen.getByRole("textbox"), "Layla{Enter}");
+    expect(await screen.findByText(NOT_A_LINK)).toBeVisible();
+    await user.click(button("Retry all"));
+    await waitFor(async () => {
+      expect(await title()).toHaveTextContent("2 songs need your choice");
+    });
+    expect(screen.getByText(NOT_A_LINK)).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "YouTube link" })).toHaveValue("Layla");
+  });
+
+  test("of a song that is not tried again stays, too", async () => {
+    const [busy, removed] = [
+      [aFailedSong(1, "busy"), aFailedSong(2, "busy")],
+      aFailedSong(3, "video_removed"),
+    ];
+    const { routes } = server({ failed: [...busy, removed] });
+    routes["POST /review/3"] = refuse(422, NOT_A_LINK);
+    routes["POST /failures/retry"] = () => {
+      routes["GET /failures"] = [removed];
+      return { songs: 2, left_out: 1 };
+    };
+    const { user } = open("/needs-you");
+    await user.click(
+      await screen.findByRole("button", { name: "Choose another match for Tune 3" }),
+    );
+    await user.click(screen.getByRole("radio", { name: /^Paste/ }));
+    await user.type(screen.getByRole("textbox"), "Layla{Enter}");
+    expect(await screen.findByText(NOT_A_LINK)).toBeVisible();
+    await user.click(button("Retry all"));
+    expect(await screen.findByText(/^1 song was left out/)).toBeVisible();
+    expect(screen.getByText(NOT_A_LINK)).toBeVisible();
+  });
+
+  test("is over when its song leaves the page, and does not come back with it", async () => {
+    const { routes } = server(two, {}, { "POST /review/1": refuse(422, NOT_A_LINK) });
+    const { user } = open("/needs-you");
+    await user.click(await screen.findByRole("radio", { name: /^Paste/ }));
+    await user.type(screen.getByRole("textbox"), "Layla{Enter}");
+    expect(await screen.findByText(NOT_A_LINK)).toBeVisible();
+    // It is decided in another window, and then it can't be moved.
+    routes["GET /review"] = two.review.slice(1);
+    send({ type: "song", id: 1, status: "waiting" });
+    await openSong("Tune 2");
+    routes["GET /failures"] = [aFailedSong(1, "video_removed")];
+    send({ type: "song", id: 1, status: "failed" });
+    await user.click(
+      await screen.findByRole("button", { name: "Choose another match for Tune 1" }),
+    );
+    expect(screen.queryByText(new RegExp(NOT_A_LINK))).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument(); // nor what was typed
+  });
+
+  test("is over, too, when its song goes from one part of the page to the other at once", async () => {
+    const { routes } = server(two, {}, { "POST /review/1": refuse(422, NOT_A_LINK) });
+    const { user } = open("/needs-you");
+    await user.click(await screen.findByRole("radio", { name: /^Paste/ }));
+    await user.type(screen.getByRole("textbox"), "Layla{Enter}");
+    expect(await screen.findByText(NOT_A_LINK)).toBeVisible();
+    await user.click(closed("Tune 2"));
+    expect(screen.getByRole("alert")).toHaveTextContent(`Tune 1: ${NOT_A_LINK}`);
+    routes["GET /review"] = two.review.slice(1);
+    routes["GET /failures"] = [aFailedSong(1, "busy")];
     send({ type: "song", id: 1, status: "failed" });
     await screen.findByRole("button", { name: "Retry Tune 1" });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();

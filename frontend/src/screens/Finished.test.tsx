@@ -108,7 +108,9 @@ test("Finished says Spotify can be cancelled only when nothing is waiting, in re
   open("/finished");
   expect(await title()).toHaveTextContent("All 3 songs are in YouTube Music.");
   expect(verdict(CANCEL)).toBeVisible();
-  expect(screen.getByText(/read Spotify once more and found nothing new/)).toBeVisible();
+  expect(
+    screen.getByText(/read Spotify once more and found nothing new in the lists you moved/),
+  ).toBeVisible();
   expect(screen.queryByText(KEEP)).not.toBeInTheDocument();
   expect(screen.queryByRole("region", { name: /left/ })).not.toBeInTheDocument();
 
@@ -204,6 +206,22 @@ describe("what is left for the user", () => {
     const toAdd = screen.getByRole("link", { name: /^2 things are left/ });
     goesBefore(screen.getByText("1 song needs your choice."), toAdd);
     expect(screen.getByText("You left out 1 playlist with 12 songs.")).toBeVisible();
+  });
+
+  test("has a way to the list also when all of it is ticked off", async () => {
+    const ticked = things.map((one) => ({ ...one, done: true }));
+    server(aShelf(["moved"]), {}, { "GET /by-hand": ticked });
+    open("/finished");
+    await title();
+    expect(
+      screen.getByRole("link", { name: "You have ticked off everything you had to add yourself." }),
+    ).toHaveAttribute("href", "/by-hand");
+
+    cleanup();
+    server(aShelf(["moved"]));
+    open("/finished");
+    await title();
+    expect(screen.queryByRole("link", { name: /yourself/ })).not.toBeInTheDocument();
   });
 
   test("is not guessed: the page waits for all of it, or says what went wrong", async () => {

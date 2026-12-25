@@ -60,7 +60,7 @@ describe("the final check", () => {
 
   test("all is well", () => {
     expect(say()).toBe(
-      "On Sat 2 Jan at 15:05, Segue read Spotify once more and found nothing new. Then it compared YouTube with your list: everything it moved is there.",
+      "On Sat 2 Jan at 15:05, Segue read Spotify once more and found nothing new in the lists you moved. Then it compared YouTube with your list: everything it moved is there.",
     );
   });
 
@@ -80,8 +80,16 @@ describe("the final check", () => {
   });
 
   test.each([
-    [0, 1, "found [1 new thing that only you can add]."],
-    [0, 2, "found [2 new things that only you can add]."],
+    [
+      0,
+      1,
+      "found [1 new thing that only you can add], and nothing else new in the lists you moved.",
+    ],
+    [
+      0,
+      2,
+      "found [2 new things that only you can add], and nothing else new in the lists you moved.",
+    ],
     [
       1,
       1,
@@ -101,7 +109,7 @@ describe("the final check", () => {
 
   test("albums, podcasts and artists that were read only in part are named", () => {
     expect(say({}, aReport({ read_in_part: ["album"] }))).toBe(
-      "On Sat 2 Jan at 15:05, Segue read Spotify once more and found nothing new. Not all of your saved albums could be read, so some may be missing on your list. Then it compared YouTube with your list: everything it moved is there.",
+      "On Sat 2 Jan at 15:05, Segue read Spotify once more and found nothing new in the lists you moved. Not all of your saved albums could be read, so some may be missing on your list. Then it compared YouTube with your list: everything it moved is there.",
     );
     expect(say({}, aReport({ read_in_part: ["album", "artist", "podcast"] }))).toContain(
       "Not all of your saved albums, followed artists and saved podcasts could be read, so",
@@ -123,17 +131,21 @@ describe("the final check", () => {
     expect(say(inPart, aReport({ read_in_part: ["playlist", "album"], ...found }))).toBe(
       `${start} It did find 1 new song, which is counted here too, and [2 more things that only you can add]. Not all of your saved albums could be read, so some may be missing on your list. ${later}`,
     );
+    // Without all of Spotify nothing is said about what else there is.
+    expect(say(inPart, aReport({ read_in_part: ["playlist"], new_by_hand: 1 }))).toBe(
+      `${start} It did find [1 new thing that only you can add]. ${later}`,
+    );
     expect(say({ isSpotifyChecked: false, isYouTubeChecked: false })).toBe(
       "The move ended before its final check. Segue has not read Spotify again, and it has not looked whether the songs are really on YouTube.",
     );
     expect(say({ isYouTubeChecked: false })).toBe(
-      "Segue has not looked whether the songs are really on YouTube. On Sat 2 Jan at 15:05, it read Spotify once more and found nothing new.",
+      "Segue has not looked whether the songs are really on YouTube. On Sat 2 Jan at 15:05, it read Spotify once more and found nothing new in the lists you moved.",
     );
   });
 
   test("nothing was moved", () => {
     expect(say({ moved: 0 })).toBe(
-      "On Sat 2 Jan at 15:05, Segue read Spotify once more and found nothing new.",
+      "On Sat 2 Jan at 15:05, Segue read Spotify once more and found nothing new in the lists you moved.",
     );
   });
 });

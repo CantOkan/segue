@@ -3,7 +3,7 @@ import { Fragment } from "react";
 import { Link, Navigate } from "react-router";
 import { type ByHandItem, type Shelf, type ShelfSong, api } from "../api/client";
 import { queries } from "../api/queries";
-import { leftToYou } from "../copy/byHand";
+import { allTickedOff, leftToYou } from "../copy/byHand";
 import { Button } from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import { Page } from "../ui/Page";
@@ -88,8 +88,9 @@ interface VerdictProps {
 function Verdict({ result, isOver, byHand, leftOut }: VerdictProps) {
   const isDone = canCancelSpotify(result);
   const { skipped, addedByUser: added } = result;
-  const toAdd = leftToYou(byHand);
   const addedText = added > 0 && addedByUser(added);
+  // The ticks on the list count here, so whenever it has entries there is a way to it.
+  const toAdd = leftToYou(byHand) ?? (byHand.length > 0 && !addedText ? allTickedOff : undefined);
   const also = [
     skipped > 0 && isDone && onlySkipped(skipped),
     skipped > 0 && !isDone && isOver && alsoSkipped(skipped), // before, the list of songs says it
@@ -116,12 +117,7 @@ function Verdict({ result, isOver, byHand, leftOut }: VerdictProps) {
       )}
       {(addedText || also.length > 0) && (
         <p>
-          {/* Its ticks count here, so there is always a way to the list. */}
-          {toAdd === undefined && addedText ? (
-            <Link to="/by-hand">{addedText}</Link>
-          ) : (
-            addedText
-          )}{" "}
+          {toAdd === undefined && addedText ? <Link to="/by-hand">{addedText}</Link> : addedText}{" "}
           {also.join(" ")}
         </p>
       )}
