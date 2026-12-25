@@ -1,6 +1,7 @@
 // What a person does on the way through a move.
 
 import { type Locator, type Page, expect } from "@playwright/test";
+import { todayIsDone } from "./segue";
 
 /** The keys that the fakes know. */
 export const SPOTIFY_ID = "spotify-test-client";
@@ -45,10 +46,16 @@ export async function passTheTest(page: Page): Promise<void> {
   await expect(heading(page)).toHaveText("Read this before you start");
 }
 
-/** Until the move waits for the next day, or has ended. */
+/** Until the move waits for the next day, or has ended.
+ *
+ * The board comes first: the heading alone can still be that of the day before. */
 export async function dayIsOver(page: Page): Promise<"waiting" | "finished"> {
-  const waiting = page.getByRole("heading", { level: 1, name: /^Today’s songs are done\./ });
+  const waiting = page.getByRole("heading", {
+    level: 1,
+    name: /^Today’s songs are done\. The next/,
+  });
   const finished = page.getByRole("heading", { level: 1, name: /in YouTube Music\.$/ });
-  await expect(waiting.or(finished)).toBeVisible({ timeout: 40_000 });
+  await expect(todayIsDone(page).or(finished)).toBeVisible({ timeout: 40_000 });
+  await expect(waiting.or(finished)).toBeVisible();
   return (await waiting.isVisible()) ? "waiting" : "finished";
 }

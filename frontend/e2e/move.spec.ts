@@ -9,6 +9,11 @@ interface Library {
   by_hand: { name: string }[];
 }
 
+/** When YouTube's next day begins, as people write the time there. And what the first two boards are
+ * called 15 hours after the start: on the same evening, or in the next morning. */
+const LOS_ANGELES = { reset: "12:05\\sAM", later: ["Today", "Tue 12 Jan"] } as const;
+const ISTANBUL = { reset: "11:05", later: ["Mon 11 Jan", "Today, from 11:05"] } as const;
+
 interface Download {
   lists: Playlist[];
   byHand: string[];
@@ -17,6 +22,7 @@ interface Download {
 test("the whole move: 250 likes and 2 playlists, from Set up to Finished", async ({
   page,
   segue,
+  timezoneId,
 }) => {
   test.setTimeout(120_000);
   const spotify = await segue.reset({ library: "whole" });
@@ -48,20 +54,36 @@ test("the whole move: 250 likes and 2 playlists, from Set up to Finished", async
   const announced = await announcedDays(page);
   await page.getByRole("button", { name: /^Like 245 songs .* on Jane Doe$/ }).click();
 
+  const { reset, later } = timezoneId === "America/Los_Angeles" ? LOS_ANGELES : ISTANBUL;
+  const dates = ["Mon 11 Jan", "Tue 12 Jan", "Wed 13 Jan"];
   let days = 1;
   while ((await dayIsOver(page)) === "waiting") {
+    await expect(heading(page)).toHaveText(new RegExp(`The next \\d+ start at ${reset}\\.$`));
+    const boards = page.getByRole("listitem").getByRole("heading", { level: 2 });
+    const names = [...dates.slice(0, days - 1), "Today", ...dates.slice(days, days + 1)];
+    expect((await boards.allInnerTexts()).slice(0, days + 1)).toEqual(names);
+    if (days === 1) {
+      await page.clock.fastForward("15:00:00");
+      await expect(boards.first()).toHaveText(later[0]);
+      await expect(boards.nth(1)).toHaveText(later[1]);
+    }
     const { likes_sent: sent } = await segue.youtube();
     expect(sent, "the oldest likes first").toEqual(spotify.likes.slice(0, sent.length));
     await segue.nextDay();
     days += 1;
     if (days === 2) await reloadInTheMiddle(page);
   }
+  expect(days, "a hundred searches a day, and one for each song").toBe(3);
   expect(Math.abs(days - announced), `${days} days, not ${announced}`).toBeLessThanOrEqual(1);
 
   await expect(heading(page)).toHaveText("All 270 songs are in YouTube Music.");
   await expect(page.getByRole("heading", { level: 2 }).first()).toHaveText(
     "You can cancel Spotify Premium now.",
   );
+  const lastDay = new RegExp(
+    `^On Wed 13 Jan at ${reset.replace("05", "0\\d")}, Segue read Spotify`,
+  );
+  await expect(page.getByText(lastDay)).toBeVisible();
   const youtube = await segue.youtube();
   expect(youtube.likes, "every like, in the same order").toEqual(spotify.likes);
   expect(youtube.likes_sent, "every like once").toEqual(spotify.likes);

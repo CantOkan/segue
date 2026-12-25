@@ -29,6 +29,11 @@ interface Start {
 
 const DAY = 86_400_000;
 
+/** The board of today, once none of its songs waits any more. "Today" is what the page takes for
+ * it, so after midnight this is another board. */
+export const todayIsDone = (page: Page) =>
+  page.getByRole("listbox", { name: /^Today, (?!.*waiting)/ });
+
 export class Segue {
   constructor(private readonly page: Page) {}
 
@@ -47,6 +52,8 @@ export class Segue {
     const next = Date.parse(next_reset) + (days - 1) * DAY;
     const now = await this.page.evaluate(() => Date.now());
     await this.page.clock.fastForward(next - now);
+    // Whoever waits for the end of the new day must not find that of the old one.
+    await expect(todayIsDone(this.page)).toHaveCount(0);
     await this.post("next-day", { days, was_closed: wasClosed });
   }
 
