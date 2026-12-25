@@ -3,6 +3,8 @@
 import logging
 from collections import Counter
 from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import asdict, dataclass, replace
+from datetime import datetime
 from typing import Literal, get_args
 
 from sqlalchemy import select, update
@@ -46,6 +48,21 @@ class PassEnded(Exception):
         self.kind = kind
 
 
+@dataclass(frozen=True)
+class SongAt:
+    title: str
+    artist: str
+    at: datetime
+
+
+@dataclass(frozen=True)
+class Latest:
+    """What the worker has been busy with since the app started."""
+
+    moving: SongAt | None = None  # the song it is moving now, and when it began
+    moved: SongAt | None = None  # the last one that arrived, and when
+
+
 class Context:
     def __init__(
         self,
@@ -67,6 +84,7 @@ class Context:
         # to YouTube at all.
         self.waiting_for: WaitingFor | None = None
         self.tries_to_connect = 0  # that failed since the last answer
+        self.latest = Latest()
 
     def set_waiting_for(self, what: WaitingFor | None) -> None:
         if what != self.waiting_for:
@@ -78,6 +96,27 @@ class Context:
         with self.sessions() as session:
             state, reason = session.execute(select(Migration.state, Migration.pause_reason)).one()
         self.events.publish({"type": "state", "state": state, "reason": reason})
+
+    def begin(self, track_id: int) -> None:
+        """Tell the interface which song is moved now."""
+        with self.sessions() as session:
+            song = session.get_one(Track, track_id)
+            moving = SongAt(song.title, ", ".join(song.artists), self.clock())
+        self._tell(replace(self.latest, moving=moving))
+
+    def note_arrival(self) -> None:
+        """The song that was moving has moved. That is told together with what comes next."""
+        if self.latest.moving is not None:
+            self.latest = replace(self.latest, moved=replace(self.latest.moving, at=self.clock()))
+
+    def end(self) -> None:
+        """Tell the interface that no song is moved now."""
+        if self.latest.moving is not None:
+            self._tell(replace(self.latest, moving=None))
+
+    def _tell(self, latest: Latest) -> None:
+        self.latest = latest
+        self.events.publish({"type": "latest", "latest": asdict(latest)})
 
     def migration_state(self) -> MigrationState:
         with self.sessions() as session:

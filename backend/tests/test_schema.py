@@ -59,7 +59,7 @@ def test_every_answer_has_a_named_shape() -> None:
                 if path == EVENTS:
                     shape = shape["properties"]["data"]["contentSchema"]
                     names = {one["$ref"].rsplit("/", 1)[1] for one in shape["oneOf"]}
-                    assert names == {"StateEvent", "SongEvent", "AllowanceEvent"}
+                    assert names == {"StateEvent", "SongEvent", "AllowanceEvent", "LatestEvent"}
                     continue
                 shape = shape.get("items", shape)
                 assert "$ref" in shape, path

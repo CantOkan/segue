@@ -15,7 +15,14 @@ from segue.log import described
 from segue.models import Migration, MigrationState
 from segue.sources.base import Source
 from segue.targets.base import Target
-from segue.worker.context import ACTIVE_STATES, Context, PassEnded, StopReason, WaitingFor
+from segue.worker.context import (
+    ACTIVE_STATES,
+    Context,
+    Latest,
+    PassEnded,
+    StopReason,
+    WaitingFor,
+)
 from segue.worker.events import Events
 from segue.worker.final_check import Report, final_check, is_waiting
 from segue.worker.old_data import refresh_old_matches
@@ -122,6 +129,11 @@ class Runner:
     def waiting_for(self) -> WaitingFor | None:
         """What a move that is on waits for, if nothing moves now."""
         return self._context.waiting_for
+
+    @property
+    def latest(self) -> Latest:
+        """The song that is moved now, and the one that has moved last."""
+        return self._context.latest
 
     def announce(self) -> None:
         """Tell the interface about a state that somebody else has changed."""

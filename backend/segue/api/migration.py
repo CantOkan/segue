@@ -44,7 +44,7 @@ _event: TypeAdapter[MoveEvent] = TypeAdapter(MoveEvent)
 
 @router.get("/migration")
 async def migration(sessions: SessionsDep, runner: RunnerDep) -> MoveInfo:
-    return move_info(sessions, runner.waiting_for)
+    return move_info(sessions, runner.waiting_for, runner.latest)
 
 
 @router.get("/migration/shelf")
@@ -98,17 +98,19 @@ def _changed(sessions: SessionsDep, runner: RunnerDep) -> MoveInfo:
     """Tell the worker and every open page. A pause, too, ends the worker's wait for tomorrow."""
     runner.announce()
     runner.wake()
-    return move_info(sessions, runner.waiting_for)
+    return move_info(sessions, runner.waiting_for, runner.latest)
 
 
 @router.get("/migration/events", response_class=EventSourceResponse)
-async def watch(events: EventsDep, sessions: SessionsDep) -> AsyncIterable[MoveEvent]:
+async def watch(
+    events: EventsDep, sessions: SessionsDep, runner: RunnerDep
+) -> AsyncIterable[MoveEvent]:
     """The state as it is now, and then everything that changes.
 
     FastAPI adds a comment line whenever nothing was sent for 15 seconds.
     """
     changes = events.subscribe()  # before the state is read, so that no change is missed
-    now = move_info(sessions, None)
+    now = move_info(sessions, runner.waiting_for, runner.latest)
     yield StateEvent(type="state", state=now.state, reason=now.pause_reason)
     async for change in changes:
         yield _event.validate_python(change)

@@ -41,16 +41,19 @@ class Pass:
             log.info("work begins: %s", self._context.numbers())
         is_limited = goal is not None or max_songs is not None
         looked_at = place = 0
-        while True:
-            self._context.check_active()
-            found = self._next_waiting(place, goal, is_test=is_test)
-            if found is None:
-                return
-            place = found + 1
-            await self._move(self._plan[found], may_search_ahead=not is_limited)
-            looked_at += 1
-            if max_songs is not None and looked_at >= max_songs:
-                return
+        try:
+            while True:
+                self._context.check_active()
+                found = self._next_waiting(place, goal, is_test=is_test)
+                if found is None:
+                    return
+                place = found + 1
+                await self._move(self._plan[found], may_search_ahead=not is_limited)
+                looked_at += 1
+                if max_songs is not None and looked_at >= max_songs:
+                    return
+        finally:
+            self._context.end()
 
     def _prepare(self, new_songs: int | None, *, is_test: bool) -> int | None:
         """Bring the plan up to date. Returns how many songs may have been begun in the end."""
@@ -96,6 +99,7 @@ class Pass:
         return None
 
     async def _move(self, track_id: int, *, may_search_ahead: bool) -> None:
+        self._context.begin(track_id)
         failure = await self._searcher.find(track_id, self._plan)
         if failure is not None:
             self._settle(track_id, {failure})
@@ -104,6 +108,7 @@ class Pass:
             failures = await self._writer.write_song(track_id)
         except PassEnded as end:
             if end.reason == "allowance" and may_search_ahead:
+                self._context.end()  # what follows is for the days to come
                 await self._search_ahead()
             raise
         self._settle(track_id, failures)
@@ -120,7 +125,8 @@ class Pass:
             self._settle(unmatched[0], set() if failure is None else {failure})
 
     def _settle(self, track_id: int, failures: set[ErrorKind]) -> None:
-        self._context.settle([track_id])
+        if self._context.settle([track_id])[track_id] == "moved":
+            self._context.note_arrival()
         self._in_a_row = {kind: self._in_a_row.get(kind, 0) + 1 for kind in failures}
         for kind, songs in self._in_a_row.items():
             if songs >= MAX_EQUAL_FAILURES:

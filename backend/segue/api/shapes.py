@@ -163,10 +163,24 @@ class FinalReport(Answer):
     lists_checked_by_user: int  # which Spotify did not show in full
 
 
+class SongAt(Answer):
+    title: str
+    artist: str
+    at: datetime
+
+
+class LatestSongs(Answer):
+    """Since the app started. It does not remember them."""
+
+    moving: SongAt | None  # now, and since when
+    moved: SongAt | None  # the last one, and when it arrived
+
+
 class MoveInfo(Answer):
     state: MigrationState
     pause_reason: ErrorKind | None
     waiting_for: WaitingFor | None  # why nothing moves now, while the move is on
+    latest: LatestSongs
     account_name: str | None  # of the YouTube channel
     test_passed: bool
     report: FinalReport | None  # only when the move is finished
@@ -245,7 +259,14 @@ class AllowanceEvent(Answer):
     type: Literal["allowance"]
 
 
-MoveEvent = Annotated[StateEvent | SongEvent | AllowanceEvent, Field(discriminator="type")]
+class LatestEvent(Answer):
+    type: Literal["latest"]
+    latest: LatestSongs
+
+
+MoveEvent = Annotated[
+    StateEvent | SongEvent | AllowanceEvent | LatestEvent, Field(discriminator="type")
+]
 
 
 class FinishResult(Answer):

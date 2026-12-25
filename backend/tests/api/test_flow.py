@@ -99,7 +99,10 @@ async def test_full_move_over_three_days(rig: AppRig) -> None:
     assert (await rig.post("/migration/start"))["state"] == "running"
 
     await rig.asleep()  # 100 searches are used up
-    assert (await rig.get("/migration"))["waiting_for"] == "tomorrow"
+    move = await rig.get("/migration")
+    assert move["waiting_for"] == "tomorrow"
+    assert move["latest"]["moving"] is None
+    assert move["latest"]["moved"]["title"] == titles[99]
     assert counts(await rig.get("/migration/shelf")) == [
         ("today", 100),
         ("planned", 84),
@@ -128,6 +131,7 @@ async def test_full_move_over_three_days(rig: AppRig) -> None:
         "state": "finished",
         "pause_reason": None,
         "waiting_for": None,
+        "latest": {"moving": None, "moved": {"title": "Far away", "artist": ARTIST, "at": ANY}},
         "account_name": "Test Channel",
         "test_passed": True,
         "cleaned_up": False,
@@ -156,6 +160,7 @@ async def test_full_move_over_three_days(rig: AppRig) -> None:
 
     assert await rig.post("/finish") == {"google_access_revoked": True, "restart_needed": False}
     assert rig.youtube.refresh_tokens == {}
+    assert (await rig.get("/migration"))["latest"] == {"moving": None, "moved": None}
 
 
 async def test_start_needs_a_yes_after_the_test(rig: AppRig) -> None:

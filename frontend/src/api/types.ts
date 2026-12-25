@@ -599,6 +599,23 @@ export interface components {
             /** Ok */
             ok: boolean;
         };
+        /** LatestEvent */
+        LatestEvent: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "latest";
+            latest: components["schemas"]["LatestSongs"];
+        };
+        /**
+         * LatestSongs
+         * @description Since the app started. It does not remember them.
+         */
+        LatestSongs: {
+            moving: components["schemas"]["SongAt"] | null;
+            moved: components["schemas"]["SongAt"] | null;
+        };
         /** LibraryInfo */
         LibraryInfo: {
             /** Lists */
@@ -665,6 +682,7 @@ export interface components {
             pause_reason: ("busy" | "allowance" | "signed_out" | "no_channel" | "video_removed" | "rating_disabled" | "playlist_full" | "playlist_gone" | "already_there" | "not_found_at_check" | "unknown") | null;
             /** Waiting For */
             waiting_for: ("youtube" | "tomorrow" | "connection") | null;
+            latest: components["schemas"]["LatestSongs"];
             /** Account Name */
             account_name: string | null;
             /** Test Passed */
@@ -826,6 +844,18 @@ export interface components {
              * @constant
              */
             skip: true;
+        };
+        /** SongAt */
+        SongAt: {
+            /** Title */
+            title: string;
+            /** Artist */
+            artist: string;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
         };
         /** SongDecided */
         SongDecided: {

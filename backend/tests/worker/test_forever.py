@@ -373,4 +373,5 @@ async def test_the_allowance_is_announced(rig: Rig) -> None:
     await rig.runner.run_once()
     seen = await listener.stop()
     assert {"type": "allowance"} in seen
-    assert seen[-1] == {"type": "song", "id": rig.track_id("One"), "status": "moved"}
+    songs = [one for one in seen if one["type"] == "song"]
+    assert songs == [{"type": "song", "id": rig.track_id("One"), "status": "moved"}]
