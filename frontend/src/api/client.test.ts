@@ -30,12 +30,17 @@ test("no answer at all says that Segue isn’t running", async () => {
 function clockOfRequests() {
   const clock = new AbortController();
   const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(clock.signal);
-  return { ring: () => { clock.abort(); }, timeout };
+  const ring = () => {
+    clock.abort();
+  };
+  return { ring, timeout };
 }
 
 const hasEnded = (signal: AbortSignal | null | undefined) =>
   new Promise<never>((_, reject) => {
-    signal?.addEventListener("abort", () => { reject(signal.reason as Error); });
+    signal?.addEventListener("abort", () => {
+      reject(signal.reason as Error);
+    });
   });
 
 test("a request without an answer ends after a minute", async () => {
