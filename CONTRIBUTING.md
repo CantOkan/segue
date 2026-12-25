@@ -90,6 +90,9 @@ The same checks run for every pull request, together with a build of the contain
 - **Time comes from the clock that is passed in** (`segue/clock.py`), and waiting from the `sleep`
   that is passed in. A test goes through days of a move in seconds.
 - Database sessions are short and never held across an `await`.
+- **Every change of the database needs a new migration** in `backend/migrations/versions`. The first
+  one never changes again, because real moves have begun with it. A test compares the migrations with
+  `segue/models.py`.
 - `segue/matching` and `segue/planner` know nothing about the network.
 - Only official interfaces. No scraping, and no second Google project.
 - The interface takes every limit from the API and writes none of its own.

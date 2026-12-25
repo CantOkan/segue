@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
-from sqlalchemy import Engine, event, select, text, update
+from sqlalchemy import Engine, StaticPool, create_engine, event, inspect, select, text, update
 from sqlalchemy.exc import IntegrityError, StatementError
 from sqlalchemy.orm import Session
 
@@ -54,6 +54,31 @@ def test_migrations_match_models(tmp_path: Path) -> None:
     with engine_of(factory).connect() as conn:
         context = MigrationContext.configure(conn, opts={"compare_type": True})
         assert compare_metadata(context, Base.metadata) == []
+
+
+def shape_of(engine: Engine) -> dict[str, object]:
+    """Everything that SQLite enforces, whatever the order of the columns."""
+    tables = inspect(engine)
+    return {
+        name: (
+            {column["name"]: str(column) for column in tables.get_columns(name)},
+            tables.get_pk_constraint(name)["constrained_columns"],
+            sorted(str(one) for one in tables.get_foreign_keys(name)),
+            sorted(str(one) for one in tables.get_unique_constraints(name)),
+            sorted(str(one) for one in tables.get_check_constraints(name)),
+            sorted(str(one) for one in tables.get_indexes(name)),
+        )
+        for name in tables.get_table_names()
+        if name != "alembic_version"
+    }
+
+
+def test_a_database_that_was_migrated_is_the_one_that_the_models_describe(tmp_path: Path) -> None:
+    """`compare_metadata` does not look at the values that a column allows, for example."""
+    described = create_engine("sqlite://", poolclass=StaticPool)
+    Base.metadata.create_all(described)
+    migrated = shape_of(engine_of(open_database(tmp_path / "segue.db")))
+    assert migrated == shape_of(described)
 
 
 @pytest.mark.parametrize("name", ["really?", "50%", "%41", "a#b", "a&mode=memory", "ş ü", "a:b@c"])
