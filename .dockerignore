@@ -1,0 +1,19 @@
+# Nothing goes into the image unless it is named here.
+*
+!backend/alembic.ini
+!backend/migrations
+!backend/pyproject.toml
+!backend/segue
+!backend/uv.lock
+!frontend/index.html
+!frontend/package-lock.json
+!frontend/package.json
+!frontend/src
+!frontend/tsconfig.json
+!frontend/vite.config.ts
+
+**/__pycache__
+**/.DS_Store
+**/*.test.ts
+**/*.test.tsx
+frontend/src/test

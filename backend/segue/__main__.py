@@ -16,9 +16,9 @@ class Server(uvicorn.Server):
     """Ends the event streams of open pages first: uvicorn waits for every answer to end before
     it tells the app to stop, and these never end by themselves."""
 
-    def __init__(self, app: FastAPI, port: int) -> None:
+    def __init__(self, app: FastAPI, port: int, host: str = "127.0.0.1") -> None:
         super().__init__(
-            uvicorn.Config(app, host="127.0.0.1", port=port, timeout_graceful_shutdown=STOP_WITHIN)
+            uvicorn.Config(app, host=host, port=port, timeout_graceful_shutdown=STOP_WITHIN)
         )
         self._events = app.state.events
 
@@ -35,7 +35,7 @@ def main() -> None:
     except ConfigError as error:
         sys.exit(f"Segue cannot start: {error}")
     with contextlib.suppress(KeyboardInterrupt):  # Ctrl+C, after everything has stopped
-        Server(app, settings.port).run()
+        Server(app, settings.port, settings.host).run()
 
 
 if __name__ == "__main__":

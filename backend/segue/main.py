@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -48,6 +49,7 @@ def create_app(
     http: httpx.AsyncClient | None = None,
 ) -> FastAPI:
     hide_callback_queries()
+    hide_good_health()
     vault = Vault(settings)
     sessions = open_database(settings.data_dir / "segue.db")
     own_http = http is None
@@ -125,6 +127,21 @@ def add_routes(app: FastAPI) -> None:
 
 def health() -> Health:
     return Health(ok=True)
+
+
+class _HideGoodHealth(logging.Filter):
+    """Docker asks every minute, and what went wrong would be lost among the good answers."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        return not (isinstance(args, tuple) and args[2:3] + args[4:5] == ("/api/health", 200))
+
+
+def hide_good_health() -> None:
+    """Keep the answers of the health check out of uvicorn's access log. Safe to call again."""
+    access = logging.getLogger("uvicorn.access")
+    if not any(isinstance(one, _HideGoodHealth) for one in access.filters):
+        access.addFilter(_HideGoodHealth())
 
 
 async def _invalid_request(_request: Request, _error: Exception) -> JSONResponse:

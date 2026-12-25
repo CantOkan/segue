@@ -6,8 +6,16 @@ from pathlib import Path
 
 import pytest
 
-from segue.config import prepare_data_dir
+from segue.config import Settings, prepare_data_dir
 from segue.errors import ConfigError
+
+
+def test_segue_listens_on_this_computer_only_unless_told_otherwise(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert Settings().host == "127.0.0.1"
+    monkeypatch.setenv("SEGUE_HOST", "0.0.0.0")
+    assert Settings().host == "0.0.0.0"
 
 
 def test_the_data_folder_is_made_for_its_owner_only_and_nothing_is_left_in_it(

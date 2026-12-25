@@ -1,0 +1,30 @@
+# The data belongs to this name, so it is found again from whatever folder Segue is started.
+name: segue
+
+services:
+  segue:
+    build: .
+    ports:
+      # For this computer only. Without 127.0.0.1, your whole network could use your accounts.
+      - "127.0.0.1:8321:8321"
+    environment:
+      # Inside the container. The port above decides who can reach it.
+      SEGUE_HOST: 0.0.0.0
+      # Optional: see .env.example.
+      APP_SECRET_KEY: ${APP_SECRET_KEY:-}
+    volumes:
+      - data:/data
+    restart: unless-stopped
+    # Segue finishes what it is sending before it stops. That can take 18 seconds.
+    stop_grace_period: 30s
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  data:

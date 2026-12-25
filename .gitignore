@@ -1,6 +1,7 @@
 # Trial output and keys: never commit
 trial/out/
 trial/.env
+.env
 
 # App data
 data/

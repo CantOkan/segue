@@ -20,6 +20,9 @@ class Settings(BaseSettings):
     data_dir: Path = Path("data")
     # The built interface. In the source tree, `frontend` is next to `backend`.
     interface_dir: Path = Path(__file__).parents[2] / "frontend" / "dist"
+    # Anything else than this computer is only right inside a container, where the published port
+    # decides who gets in: see docker-compose.yml.
+    host: str = "127.0.0.1"
     port: int = 8321
     app_secret_key: str | None = Field(default=None, validation_alias="APP_SECRET_KEY")
     spotify_accounts_url: str = "https://accounts.spotify.com"
