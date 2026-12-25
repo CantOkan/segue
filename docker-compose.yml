@@ -6,6 +6,8 @@ services:
     build: .
     ports:
       # For this computer only. Without 127.0.0.1, your whole network could use your accounts.
+      # On Linux, Docker Engine keeps to this from version 28.0.0 on. With an older one, devices in
+      # the same network can still reach the port.
       - "127.0.0.1:8321:8321"
     environment:
       # Inside the container. The port above decides who can reach it.

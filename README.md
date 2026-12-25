@@ -48,7 +48,13 @@ test of 5 songs.
 ## Start Segue
 
 1. Install [Docker Desktop](https://docs.docker.com/get-docker/desktop/) and open it. Docker runs
-   Segue in a closed box, so that nothing else has to be installed.
+   Segue in a closed box, so that nothing else has to be installed. At its first start Docker shows
+   its terms, and it only runs once you accept them. You don't need an account there: Docker also
+   works without signing in.
+
+   On Linux, Docker Engine with Compose works as well. Use version 28.0.0 or newer: with an older
+   one, other devices in your network could open Segue. `docker version` shows yours, under
+   "Server".
 2. On this page on GitHub, choose "Code", then "Download ZIP". Unpack the file. You get a folder
    with a file named `docker-compose.yml` in it.
 3. Open a terminal in that folder. On a Mac, open the app Terminal, type `cd` and a space, drag the
@@ -117,7 +123,10 @@ Google's own description:
 1. Choose "Read my Spotify library". Segue saves a copy on your computer. You can download it there
    as a file, too.
 2. Tick what you want to move. If YouTube already has a playlist of the same name, you decide
-   whether Segue adds the missing songs to it or makes a new one. New playlists are private.
+   whether Segue adds the missing songs to it or makes a new one. New playlists are private. Their
+   description ends with a line like "Moved with Segue (ref 4k7x2m9q)". If Segue is cut off while it
+   makes a playlist, it finds it again by this code and doesn't make a second one. After the move,
+   you can delete the line.
 3. Segue adds 5 songs and asks whether they appeared in YouTube Music. Have a look there before you
    answer. If you can't find them, the account at the top right of YouTube Music must be the one you
    connected, and in its settings "Show your liked music from YouTube" must be on.
@@ -134,15 +143,58 @@ done.
 - **YouTube's day** begins at midnight in California. Segue shows when that is where you are.
 - **After you restart your computer,** open Docker Desktop. Segue then starts by itself and goes on
   where it stopped. The setting "Start Docker Desktop when you sign in to your computer" saves you
-  that step.
+  that step. If Segue doesn't come back, [start it again](#stop-start-restart).
 - **If Segue isn't sure** which video is right for a song, the song waits for you under "Needs you".
   Everything else keeps moving.
 - **If Google asks you to sign in again,** Segue pauses and tells you.
 
+### When the move pauses
+
+**Open Segue once a day.** The move can pause, and only the page can tell you. It then stands still
+until you choose "Resume".
+
+| The page says | What to do |
+|---|---|
+| "Sign in to Google again to continue." | Sign in on that page, then choose "Resume". |
+| "This Google account has no YouTube channel." | Create one on YouTube, then choose "Resume". |
+| "10 songs in a row failed because …" | Choose "Resume" to go on with the next songs. Those that failed are under "Needs you". |
+| "YouTube didn't respond several times in a row." | Wait a few minutes, then choose "Resume". |
+| "Something unexpected went wrong 10 times in a row." | Choose "Resume". |
+| "The move is paused." | You chose "Pause", or you have signed in to Google again. Choose "Resume". |
+
+When the day's songs are done, or when YouTube asks Segue to slow down, the move goes on by itself.
+The page says that, too.
+
+## Stop, start, restart
+
+Type these in the folder of Segue, as in step 3 of "Start Segue". Your data stays, and the move goes
+on where it stopped.
+
+- **Restart Segue,** when it asks you to:
+
+  ```
+  docker compose restart
+  ```
+- **Start it again,** when `docker compose ps` shows nothing under its headings, or when Segue didn't
+  come back together with Docker:
+
+  ```
+  docker compose up -d
+  ```
+- **Stop it.** It then stays stopped, also after you restart Docker or your computer, until you start
+  it again with the line above:
+
+  ```
+  docker compose stop
+  ```
+
 ## When something fails
 
 **A song could not be moved.** It is under "Needs you", with the reason and a way to try again or to
-choose another video. It never stops the other songs.
+choose another video. The other songs go on. Only if ten in a row fail for the same reason, the
+[move pauses](#when-the-move-pauses).
+
+**Segue says that you should restart it.** See [Stop, start, restart](#stop-start-restart).
 
 **Spotify or Google shows an error instead of the question for permission.** Compare the address and
 the client ID in your app there with those in Segue, letter by letter. At Google, a new address can
@@ -152,8 +204,8 @@ signed in with another account than the one that made the project.
 **Connecting Google fails although you gave permission.** YouTube Data API v3 may not be enabled
 (step 4), or the account has no YouTube channel. Segue says which one it is.
 
-**The page doesn't open.** Type these in the folder of Segue. The first shows whether it is running,
-the second what it said last:
+**The page doesn't open.** Type these in the folder of Segue. The first shows whether it is running.
+If it isn't, [start it again](#stop-start-restart). The second shows what it said last:
 
 ```
 docker compose ps
@@ -164,7 +216,7 @@ docker compose logs --tail 20
 
 | It says | What to do |
 |---|---|
-| `Cannot connect to the Docker daemon` | Open Docker Desktop and wait until it is running. |
+| `Cannot connect to the Docker daemon` or `failed to connect to the docker API` | Open Docker Desktop and wait until it is running. |
 | `no configuration file provided` | The terminal is in the wrong folder. Go to the one with `docker-compose.yml`. |
 | `address already in use` or `port is already allocated` | Another program uses port 8321. Close it, then start Segue again. The port can't be changed, because Spotify and Google know this address. |
 
@@ -177,7 +229,8 @@ now." Otherwise it says what speaks against it.
 Then choose "Remove access and data" on the same page. Segue signs out of Spotify and Google and
 deletes the sign-ins, the client IDs, the client secret and everything that came from YouTube. Don't
 leave this for later: YouTube's rules let an app keep its data for 30 days at most. Your songs on
-YouTube Music stay. So does your list of songs in Segue, which you can download as JSON or CSV.
+YouTube Music stay. So does your list of songs in Segue, which you can download as JSON or CSV. If
+Segue says "Restart Segue to finish deleting.", [do that](#stop-start-restart).
 
 ## Delete everything
 
@@ -188,10 +241,11 @@ YouTube Music stay. So does your list of songs in Segue, which you can download 
    ```
    docker compose down -v --rmi local
    ```
-3. Open the list of [apps with access to your Spotify account](https://www.spotify.com/account/apps/)
-   and remove your copy of Segue. At Google, Segue has done that itself, unless it told you
-   otherwise. You can check it in the list of
-   [apps with access to your Google account](https://security.google.com/settings/security/permissions).
+3. Open the list of [apps with access to your Spotify
+   account](https://www.spotify.com/account/apps/) and remove your copy of Segue. It has the name
+   that you gave it when you registered it. At Google, Segue has done that itself, unless it told
+   you otherwise. You can check it in the list of [apps with access to your Google
+   account](https://security.google.com/settings/security/permissions).
 4. Delete the two apps you registered. At Spotify, open yours in the
    [dashboard](https://developer.spotify.com/dashboard) and choose "Delete app" in its settings. At
    Google, [shut down the project](https://support.google.com/googleapi/answer/6251787). Google
@@ -232,19 +286,27 @@ server and collects no statistics. Your library and your sign-ins are stored on 
 sign-ins are encrypted, but the key is stored next to them, unless you set one of your own: see
 [.env.example](.env.example). So treat a copy of this data like a password.
 
-**Does the order stay?** Likes are added from the oldest to the newest, so the newest is on top,
-above what you had already liked on YouTube. Songs that you approve later land nearer the top. New
-playlists have exactly the order they had on Spotify. In a playlist that you had already, the missing
-songs come at the end.
+**Does the order stay?** New playlists have exactly the order they had on Spotify. In a playlist that
+you had already, the missing songs come at the end.
+
+With likes, Segue can only choose which song it likes first. It goes from the oldest to the newest,
+because YouTube is expected to show the newest like on top. Our trial did not note whether it does.
+So if the order matters to you, look at it in the test with 5 songs, because Segue can't change it
+afterwards. The song that Segue names last should then be on top. Some songs are out of this order:
+
+- If you let playlists go first, the liked songs in them are liked before all others.
+- Songs that you had already liked on YouTube keep their place.
+- Songs that you approve or try again later are liked later.
 
 **What happens to empty playlists?** Segue doesn't create them.
 
 **What about songs I add on Spotify during the move?** Segue picks them up at the end.
 
 **How does it know which video is right?** It compares title, artist and length, and prefers what
-YouTube publishes for the artist. If it isn't sure, it asks you. In a trial with 259 liked songs of
-one library, it decided 250 by itself and got none of them wrong. The details are in the
-[trial results](docs/trial-results.md).
+YouTube publishes for the artist. If it isn't sure, it asks you. We tried this with 259 liked songs
+of one library. After two corrections of the rules, Segue decided 250 of them by itself, and reading
+all these pairs showed no wrong one. Only the last 59 songs were new to the corrected rules. The
+details are in the [trial results](docs/trial-results.md).
 
 **What about very long lists?** YouTube Music may only show the newest 5,000 songs in a list.
 
