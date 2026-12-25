@@ -1,26 +1,21 @@
 """The writes a move needs, and what is still left to do."""
 
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Collection
 
 from sqlalchemy import and_, delete, insert, or_, select
 from sqlalchemy.orm import Session
 
+from segue.db import chunks
 from segue.models import Entry, Match, MatchState, SourceList, Write
 from segue.planner.estimate import SongCost
 from segue.planner.order import CHOSEN, song_order
 from segue.ref_code import new_ref_code
 
-_CHUNK = 500
 _UNFINISHED = ("waiting", "sending")
 NOT_MOVING: tuple[MatchState, ...] = ("review", "skipped", "failed")
 # Writes that can be dropped and planned again without a loss. A creation that was sent cannot: it
 # may have landed, and only its code tells which playlist that is.
 _DROPPABLE = and_(Write.state == "waiting", or_(Write.kind != "playlist", Write.attempts == 0))
-
-
-def _chunks(values: Sequence[int]) -> Iterator[Sequence[int]]:
-    for start in range(0, len(values), _CHUNK):
-        yield values[start : start + _CHUNK]
 
 
 def _wanted(session: Session) -> dict[str, dict[str, object]]:
@@ -65,12 +60,11 @@ def sync_writes(session: Session) -> int:
         for id_, key, droppable in session.execute(select(Write.id, Write.key, _DROPPABLE))
     }
     stale = [id_ for key, (id_, droppable) in have.items() if key not in wanted and droppable]
-    for chunk in _chunks(stale):
+    for chunk in chunks(stale):
         session.execute(delete(Write).where(Write.id.in_(chunk), _DROPPABLE))
     new = [{"key": key, **values} for key, values in wanted.items() if key not in have]
     _give_new_codes(session, {row["list_id"] for row in new if row["kind"] == "playlist"})
-    for start in range(0, len(new), _CHUNK):
-        batch = new[start : start + _CHUNK]
+    for batch in chunks(new):
         # every row needs the same columns for one executemany
         session.execute(
             insert(Write),

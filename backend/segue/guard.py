@@ -58,7 +58,3 @@ class Guard:
             ):
                 return PlainTextResponse("Cross-site request refused", status_code=403)
         return None
-
-
-def guard(app: ASGIApp, port: int) -> ASGIApp:
-    return Guard(app, port)

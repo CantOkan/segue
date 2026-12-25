@@ -11,6 +11,7 @@ from typing import Any
 
 import httpx
 
+from segue.answers import as_objects, as_text
 from segue.clock import Sleep
 from segue.config import Settings
 from segue.errors import CANNOT_CONNECT, NoConnection, ServiceError
@@ -49,16 +50,8 @@ def _key(*parts: object) -> str:
     return f"{parts[0]}:{digest[:32]}"
 
 
-def _text(value: Any) -> str | None:
-    return value if isinstance(value, str) and value else None
-
-
-def _objects(value: Any) -> list[dict[str, Any]]:
-    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
-
-
 def _names(value: Any) -> tuple[str, ...]:
-    return tuple(name for item in _objects(value) if (name := _text(item.get("name"))))
+    return tuple(name for item in as_objects(value) if (name := as_text(item.get("name"))))
 
 
 def _moment(value: Any) -> datetime | None:
@@ -86,7 +79,7 @@ class Spotify(Source):
 
     async def read(self, progress: Callable[[str], None]) -> Library:
         account = await self._json(await self._get("/me", {}))
-        account_id = _text(account.get("id"))
+        account_id = as_text(account.get("id"))
         if account_id is None:
             raise _unknown()
         lists: list[ReadList] = []
@@ -148,15 +141,15 @@ class Spotify(Source):
         for row in result.rows:
             if not isinstance(row, dict):
                 add_by_hand([_without_id(None, counts)])
-            elif (playlist_id := _text(row.get("id"))) is None:
-                add_by_hand([_without_id(_text(row.get("name")), counts)])
+            elif (playlist_id := as_text(row.get("id"))) is None:
+                add_by_hand([_without_id(as_text(row.get("name")), counts)])
             else:
                 found.setdefault(playlist_id, row)
         for number, (playlist_id, row) in enumerate(found.items(), start=1):
-            name = _text(row.get("name")) or "Untitled playlist"
+            name = as_text(row.get("name")) or "Untitled playlist"
             description = html.unescape(row.get("description") or "")
             owner: dict[str, Any] = row["owner"] if isinstance(row.get("owner"), dict) else {}
-            owner_id = _text(owner.get("id"))
+            owner_id = as_text(owner.get("id"))
             if owner_id == account_id:
                 movable = "yes"
             elif owner_id == "spotify":
@@ -167,7 +160,7 @@ class Spotify(Source):
                 who = (
                     "Spotify"
                     if movable == "made_by_spotify"
-                    else (_text(owner.get("display_name")) or owner_id or "someone else")
+                    else (as_text(owner.get("display_name")) or owner_id or "someone else")
                 )
                 add_by_hand(
                     [ByHand("playlist", name, f"Made by {who}", _key("playlist", playlist_id))]
@@ -232,22 +225,24 @@ class Spotify(Source):
             thing = row.get(field) if isinstance(row, dict) else None
             added_at = _moment(row.get("added_at")) if isinstance(row, dict) else None
             if isinstance(thing, dict) and thing.get("type") == "episode":
-                name = _text(thing.get("name"))
+                name = as_text(thing.get("name"))
                 title = name or "An episode"
-                episode_id = _text(thing.get("id")) or title
+                episode_id = as_text(thing.get("id")) or title
                 key = _key("episode", list_id, episode_id, nth("episode", episode_id))
                 detail = f"Podcast episode in {list_name}"
                 by_hand.append(ByHand("episode", title, detail, key, is_named=bool(name)))
                 episodes += 1
             elif isinstance(thing, dict) and thing.get("is_local") is True:
-                name = _text(thing.get("name"))
+                name = as_text(thing.get("name"))
                 title = name or "A local file"
                 artists = _names(thing.get("artists"))
                 key = _key("local", list_id, title, artists, nth("local", title, *artists))
                 detail = f"Local file in {list_name}"
                 by_hand.append(ByHand("song", title, detail, key, is_named=bool(name)))
                 local += 1
-            elif isinstance(thing, dict) and _text(thing.get("id")) and _text(thing.get("name")):
+            elif (
+                isinstance(thing, dict) and as_text(thing.get("id")) and as_text(thing.get("name"))
+            ):
                 album = thing.get("album")
                 duration = thing.get("duration_ms")
                 songs.append(
@@ -255,7 +250,7 @@ class Spotify(Source):
                         str(thing["id"]),
                         str(thing["name"]),
                         _names(thing.get("artists")),
-                        (_text(album.get("name")) or "") if isinstance(album, dict) else "",
+                        (as_text(album.get("name")) or "") if isinstance(album, dict) else "",
                         duration if isinstance(duration, int) else 0,
                         added_at,
                     )
@@ -324,7 +319,7 @@ class Spotify(Source):
             "podcast",
             "saved podcasts",
             "Saved podcasts",
-            lambda show: _text(show.get("publisher")) or "",
+            lambda show: as_text(show.get("publisher")) or "",
         )
 
     async def _read_artists(self, progress: Callable[[str], None]) -> list[ByHand]:
@@ -409,7 +404,7 @@ class Spotify(Source):
             if not artists.get("next"):
                 return _Rows(rows, totals)
             cursors = artists.get("cursors")
-            next_after = _text(cursors.get("after")) if isinstance(cursors, dict) else None
+            next_after = as_text(cursors.get("after")) if isinstance(cursors, dict) else None
             if not items or next_after is None or next_after == after:
                 raise _unknown()  # more was promised but there is no way to ask for it
             after = next_after
@@ -521,13 +516,13 @@ def _by_hand_from(
     counts: dict[tuple[str, ...], int] = {}
     for row in result.rows:
         thing = row.get(field) if field and isinstance(row, dict) else row
-        thing_id = _text(thing.get("id")) if isinstance(thing, dict) else None
+        thing_id = as_text(thing.get("id")) if isinstance(thing, dict) else None
         if thing_id is None:
-            name = _text(thing.get("name")) if isinstance(thing, dict) else None
+            name = as_text(thing.get("name")) if isinstance(thing, dict) else None
             item = _unreadable(kind, noun, name, counts)
             found.setdefault(item.key, item)
         else:
-            name = _text(thing.get("name"))  # type: ignore[union-attr]
+            name = as_text(thing.get("name"))  # type: ignore[union-attr]
             item = ByHand(
                 kind,
                 name or f"A {noun}",

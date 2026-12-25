@@ -3,7 +3,6 @@
 import logging
 from collections import Counter
 from collections.abc import Awaitable, Callable, Sequence
-from itertools import batched
 from typing import Literal, get_args
 
 from sqlalchemy import select, update
@@ -11,6 +10,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from segue.allowance.ledger import Allowance
 from segue.clock import Clock, Sleep
+from segue.db import chunks
 from segue.errors import ErrorKind, NoConnection, ServiceError
 from segue.models import Migration, MigrationState, Track
 from segue.planner.order import song_order
@@ -35,7 +35,6 @@ _ENDS_THE_PASS: dict[ErrorKind, StopReason] = {
     "no_channel": "signed_out",
 }
 _HANDLED: tuple[SongStatus, ...] = ("moved", "review", "failed")
-_CHUNK = 500
 
 
 class PassEnded(Exception):
@@ -171,7 +170,7 @@ class Context:
         with self.sessions.begin() as session:
             statuses = song_statuses(session, track_ids)
             handled = [track_id for track_id, status in statuses.items() if status in _HANDLED]
-            for chunk in batched(handled, _CHUNK):
+            for chunk in chunks(handled):
                 session.execute(
                     update(Track)
                     .where(Track.id.in_(chunk), Track.handled_on.is_(None))

@@ -25,17 +25,15 @@ def test_health_and_state(settings: Settings, fixed_clock) -> None:  # type: ign
     )
 
 
-def test_own_http_client_is_closed_but_a_given_one_is_not(settings: Settings) -> None:
-    app = create_app(settings)
-    with TestClient(app, base_url="http://127.0.0.1:8321"):
-        pass
-    assert app.state.http.is_closed
-
-    given = httpx.AsyncClient()
-    app2 = create_app(settings, http=given)
-    with TestClient(app2, base_url="http://127.0.0.1:8321"):
-        pass
-    assert app2.state.http is given and not given.is_closed
+def test_own_http_client_is_closed_but_a_given_one_is_not(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    own, given = httpx.AsyncClient(), httpx.AsyncClient()
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **_: own)
+    for app in (create_app(settings), create_app(settings, http=given)):
+        with TestClient(app, base_url="http://127.0.0.1:8321"):
+            pass
+    assert own.is_closed and not given.is_closed
 
 
 def test_the_server_listens_where_the_settings_say(

@@ -20,6 +20,7 @@ import httpx
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
+from segue.answers import as_text
 from segue.clock import Clock
 from segue.config import Settings
 from segue.crypto import Vault
@@ -125,10 +126,6 @@ def _reason(response: httpx.Response) -> str:
 def _oauth_error(response: httpx.Response) -> str:
     error = _json(response).get("error")
     return error if isinstance(error, str) else ""
-
-
-def _text(value: Any) -> str | None:
-    return value if isinstance(value, str) and value else None
 
 
 def _typed_keys(service: Service, client_id: str, client_secret: str | None) -> _Keys:
@@ -319,8 +316,8 @@ class SignIns:
         body = _json(response)
         if (
             response.status_code != 200
-            or _text(body.get("access_token")) is None
-            or _text(body.get("refresh_token")) is None
+            or as_text(body.get("access_token")) is None
+            or as_text(body.get("refresh_token")) is None
         ):
             raise SignInProblem("failed")
         return body
@@ -350,17 +347,17 @@ class SignIns:
             raise SignInProblem("failed")
         body = _json(response)
         if service == "spotify":
-            account_id = _text(body.get("id"))
+            account_id = as_text(body.get("id"))
             if account_id is None:
                 raise SignInProblem("failed")
-            return account_id, _text(body.get("display_name")) or account_id
+            return account_id, as_text(body.get("display_name")) or account_id
         items = body.get("items")
         if not isinstance(items, list) or not items:
             raise SignInProblem("no_channel")
         channel = items[0] if isinstance(items[0], dict) else {}
         snippet = channel.get("snippet")
-        channel_id = _text(channel.get("id"))
-        title = _text(snippet.get("title")) if isinstance(snippet, dict) else None
+        channel_id = as_text(channel.get("id"))
+        title = as_text(snippet.get("title")) if isinstance(snippet, dict) else None
         if channel_id is None or title is None:
             raise SignInProblem("failed")
         return channel_id, title
@@ -519,11 +516,11 @@ class SignIns:
             log.warning("%s no longer accepts the saved sign-in", _NAMES[service])
             raise ServiceError("signed_out", f"Sign in to {_NAMES[service]} again.")
         body = _json(response)
-        access_token = _text(body.get("access_token"))
+        access_token = as_text(body.get("access_token"))
         if response.status_code != 200 or access_token is None:
             raise ServiceError("unknown", f"{_NAMES[service]} refused to renew the sign-in.")
         # Spotify may replace the refresh token on every refresh; Google usually does not.
-        new_refresh = _text(body.get("refresh_token")) or stored.refresh_token
+        new_refresh = as_text(body.get("refresh_token")) or stored.refresh_token
         expires_at = self._expiry(body)
 
         def renew(row: Connection, sealed: dict[str, Any]) -> None:

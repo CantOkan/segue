@@ -1,12 +1,12 @@
 """Trying again what failed."""
 
 from collections.abc import Collection, Mapping, Sequence
-from itertools import batched
 
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from segue.api.shapes import RetryResult
+from segue.db import chunks
 from segue.errors import ErrorKind, NotPossible, ServiceError, Unusable
 from segue.models import Match, SourceList, Write
 from segue.move.again import (
@@ -22,7 +22,6 @@ from segue.planner.writes import sync_writes
 from segue.targets.base import Target
 from segue.worker.left_copies import forget_removed_videos
 
-_CHUNK = 500
 _LIKES_ARE_OFF = "The uploader has turned likes off. Choose another match instead."
 
 
@@ -89,7 +88,7 @@ def _removed_videos(session: Session, failing: Mapping[int, set[ErrorKind]]) -> 
     """The present video of each song of which one was removed."""
     songs = [song for song, kinds in failing.items() if "video_removed" in kinds]
     found: dict[int, str] = {}
-    for chunk in batched(songs, _CHUNK):
+    for chunk in chunks(songs):
         for song, video_id in session.execute(
             select(Match.track_id, Match.video_id).where(
                 Match.track_id.in_(chunk), Match.state == "matched"
@@ -113,7 +112,7 @@ def _make_missing_playlists_again(session: Session, songs: Collection[int]) -> N
 def _search_again(session: Session, songs: Collection[int]) -> None:
     """The videos of these songs are gone. Whatever was sent with them is gone, too."""
     video = select(Match.video_id).where(Match.track_id == Write.track_id).scalar_subquery()
-    for chunk in batched(sorted(songs), _CHUNK):
+    for chunk in chunks(sorted(songs)):
         lost = or_(Write.state.not_in(("done", "already_there")), Write.video_id == video)
         start_over(session, and_(Write.track_id.in_(chunk), lost))
         session.execute(
@@ -132,7 +131,7 @@ def _search_again(session: Session, songs: Collection[int]) -> None:
 
 
 def _try_again(session: Session, songs: Collection[int]) -> None:
-    for chunk in batched(sorted(songs), _CHUNK):
+    for chunk in chunks(sorted(songs)):
         can_work = Write.error_kind.is_distinct_from("rating_disabled")
         try_again(session, and_(Write.track_id.in_(chunk), can_work))
         session.execute(  # `searches_done` stays: the search that failed is the one to repeat

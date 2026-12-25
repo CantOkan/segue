@@ -5,12 +5,12 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from functools import partial
-from itertools import batched
 
 from sqlalchemy import delete, insert, select
 from sqlalchemy.dialects import sqlite
 from sqlalchemy.orm import Session
 
+from segue.db import chunks
 from segue.errors import ErrorKind, ServiceError
 from segue.matching.choose import MAX_CANDIDATES, Decision, accept_from_other_search, decide
 from segue.matching.clean import artist_search_query, search_query
@@ -21,7 +21,6 @@ from segue.worker.status import song_statuses
 
 SEARCH_GAP = 1.0  # seconds; YouTube refused some searches in quick succession
 DAILY_LIMIT_DELAYS = (60, 120, 240, 480)  # seconds, after a refusal because of the daily limit
-_CHUNK = 500
 
 
 def without_match(session: Session, track_ids: Sequence[int]) -> list[int]:
@@ -71,7 +70,7 @@ def _best_of_both(
 
 def _songs(session: Session, track_ids: Sequence[int]) -> dict[int, Song]:
     found: dict[int, Song] = {}
-    for chunk in batched(track_ids, _CHUNK):
+    for chunk in chunks(track_ids):
         for track_id, title, artists, duration_ms in session.execute(
             select(Track.id, Track.title, Track.artists, Track.duration_ms).where(
                 Track.id.in_(chunk)

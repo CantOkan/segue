@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 
 from segue.allowance.ledger import Allowance, Charge
+from segue.answers import as_object, as_objects, as_text
 from segue.config import Settings
 from segue.errors import CANNOT_CONNECT, ErrorKind, NoConnection, ServiceError
 from segue.matching.clean import credits_from_description
@@ -70,24 +71,12 @@ _BY_REASON: dict[str, tuple[ErrorKind, str]] = {
 }
 
 
-def _objects(value: Any) -> list[dict[str, Any]]:
-    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
-
-
-def _object(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
-
-
-def _text(value: Any) -> str | None:
-    return value if isinstance(value, str) and value else None
-
-
 def _items(body: dict[str, Any]) -> list[dict[str, Any]]:
     """The items of a list answer. An answer without a list is not an empty list."""
     items = body.get("items")
     if not isinstance(items, list):
         raise _unknown()
-    return _objects(items)
+    return as_objects(items)
 
 
 def _unknown() -> ServiceError:
@@ -118,21 +107,21 @@ def _error(response: httpx.Response) -> dict[str, Any]:
         body = response.json()
     except ValueError:
         return {}
-    return _object(_object(body).get("error"))
+    return as_object(as_object(body).get("error"))
 
 
 def _reason(response: httpx.Response) -> str | None:
     """YouTube's reason code, if it is a plain word."""
-    errors = _objects(_error(response).get("errors"))
+    errors = as_objects(_error(response).get("errors"))
     reason = errors[0].get("reason") if errors else None
     return reason if isinstance(reason, str) and _REASON.fullmatch(reason) else None
 
 
 def _is_daily_limit(response: httpx.Response) -> bool:
     """Whether the details name a daily limit. The reason code is the same as for a short one."""
-    for detail in _objects(_error(response).get("details")):
+    for detail in as_objects(_error(response).get("details")):
         if detail.get("@type") == _ERROR_INFO:
-            unit = _text(_object(detail.get("metadata")).get("quota_unit"))
+            unit = as_text(as_object(detail.get("metadata")).get("quota_unit"))
             if unit is not None and unit.startswith(_PER_DAY):
                 return True
     return False
@@ -179,7 +168,7 @@ class YouTube(Target):
             ids = _distinct(
                 video_id
                 for item in _items(body)
-                if (video_id := _text(_object(item.get("id")).get("videoId")))
+                if (video_id := as_text(as_object(item.get("id")).get("videoId")))
             )
             if not ids:
                 return []
@@ -211,7 +200,7 @@ class YouTube(Target):
             )
             # An ID that YouTube leaves out is a video that is gone: not liked, on purpose.
             for item in _items(body):
-                video_id = _text(item.get("videoId"))
+                video_id = as_text(item.get("videoId"))
                 if video_id in chunk and item.get("rating") == "like":
                     liked.add(video_id)
         return liked
@@ -220,16 +209,16 @@ class YouTube(Target):
         items = await self._all("/playlists", {"part": "snippet,contentDetails", "mine": "true"})
         found: list[TargetPlaylist] = []
         for item in items:
-            playlist_id = _text(item.get("id"))
+            playlist_id = as_text(item.get("id"))
             if playlist_id is None:
                 continue
-            snippet = _object(item.get("snippet"))
-            count = _object(item.get("contentDetails")).get("itemCount")
+            snippet = as_object(item.get("snippet"))
+            count = as_object(item.get("contentDetails")).get("itemCount")
             found.append(
                 TargetPlaylist(
                     playlist_id,
-                    _text(snippet.get("title")) or "",
-                    _text(snippet.get("description")) or "",
+                    as_text(snippet.get("title")) or "",
+                    as_text(snippet.get("description")) or "",
                     count if isinstance(count, int) else 0,
                 )
             )
@@ -265,7 +254,7 @@ class YouTube(Target):
                 "status": {"privacyStatus": "private"},
             },
         )
-        playlist_id = _text(body.get("id"))
+        playlist_id = as_text(body.get("id"))
         if playlist_id is None:
             raise _unknown()
         return playlist_id
@@ -285,11 +274,11 @@ class YouTube(Target):
 
     def _usable(self, item: dict[str, Any]) -> Video | None:
         """The video, unless nobody could play it for this user now."""
-        video_id = _text(item.get("id"))
-        snippet = _object(item.get("snippet"))
-        details = _object(item.get("contentDetails"))
-        status = _object(item.get("status"))
-        title = _text(snippet.get("title"))
+        video_id = as_text(item.get("id"))
+        snippet = as_object(item.get("snippet"))
+        details = as_object(item.get("contentDetails"))
+        status = as_object(item.get("status"))
+        title = as_text(snippet.get("title"))
         duration = _seconds(details.get("duration"))
         if video_id is None or title is None or not duration:  # no length: a live stream
             return None
@@ -297,13 +286,13 @@ class YouTube(Target):
             return None
         if snippet.get("liveBroadcastContent") in ("live", "upcoming"):
             return None
-        if self.country and self._blocked_here(_object(details.get("regionRestriction"))):
+        if self.country and self._blocked_here(as_object(details.get("regionRestriction"))):
             return None
-        description = _text(snippet.get("description")) or ""
+        description = as_text(snippet.get("description")) or ""
         return Video(
             video_id,
             title,
-            _text(snippet.get("channelTitle")) or "",
+            as_text(snippet.get("channelTitle")) or "",
             duration,
             credits_from_description(description),
         )
@@ -323,8 +312,8 @@ class YouTube(Target):
             video_id
             for item in items
             if (
-                video_id := _text(
-                    _object(_object(item.get("snippet")).get("resourceId")).get("videoId")
+                video_id := as_text(
+                    as_object(as_object(item.get("snippet")).get("resourceId")).get("videoId")
                 )
             )
         ]
@@ -341,7 +330,7 @@ class YouTube(Target):
             body = await self._call("GET", path, "read", params=asked)
             page = _items(body)
             items.extend(page)
-            token = _text(body.get("nextPageToken"))
+            token = as_text(body.get("nextPageToken"))
             if token is None:
                 return items
             if not page or token in seen:

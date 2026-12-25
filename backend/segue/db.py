@@ -1,7 +1,8 @@
 import logging
 import os
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
+from itertools import batched
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ log = logging.getLogger(__name__)
 
 _BACKEND = Path(__file__).resolve().parents[1]
 _BUSY_TIMEOUT_MS = 5000
+_VALUES_AT_ONCE = 500
 _CHECKPOINT_TRIES = 3
 
 
@@ -35,6 +37,11 @@ def _migrate(engine: Engine) -> None:
     with engine.begin() as connection:
         config.attributes["connection"] = connection
         command.upgrade(config, "head")
+
+
+def chunks[T](values: Iterable[T]) -> Iterator[tuple[T, ...]]:
+    """Some of the values at a time: a statement of SQLite can only hold so many."""
+    return batched(values, _VALUES_AT_ONCE)
 
 
 def open_database(path: Path) -> sessionmaker[Session]:

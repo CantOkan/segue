@@ -2,12 +2,12 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from itertools import batched
 from typing import Literal
 
 from sqlalchemy import ColumnElement, or_, select
 from sqlalchemy.orm import Session
 
+from segue.db import chunks
 from segue.errors import ErrorKind
 from segue.models import Match, MatchState, SourceList, Write, WriteState
 from segue.planner.order import CHOSEN
@@ -17,7 +17,6 @@ SongStatus = Literal["moved", "waiting", "review", "failed", "skipped"]
 UNFINISHED: tuple[WriteState, ...] = ("waiting", "sending")
 # Something was sent, or found to be there already.
 BEGUN: ColumnElement[bool] = or_(Write.state.in_(("done", "already_there")), Write.attempts > 0)
-_CHUNK = 500
 _DECIDED_BY_MATCH: dict[MatchState, SongStatus] = {
     "skipped": "skipped",
     "review": "review",
@@ -37,7 +36,7 @@ def song_statuses(session: Session, track_ids: Sequence[int]) -> dict[int, SongS
     """
     by_match: dict[int, SongStatus] = {}
     writes: dict[int, set[WriteState]] = {}
-    for chunk in batched(track_ids, _CHUNK):
+    for chunk in chunks(track_ids):
         for track_id, match in session.execute(
             select(Match.track_id, Match.state).where(
                 Match.track_id.in_(chunk), Match.state.in_(_DECIDED_BY_MATCH)

@@ -9,6 +9,7 @@ from urllib.parse import quote
 from sqlalchemy import delete, insert, or_, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
+from segue.db import chunks
 from segue.models import (
     ByHandItem,
     Connection,
@@ -24,7 +25,6 @@ from segue.ref_code import new_ref_code
 from segue.sources.base import ByHand, Library, ReadList, SourceSong
 from segue.worker.status import BEGUN
 
-_CHUNK = 500
 _SEARCH = "https://music.youtube.com/search?q="
 _CSV_HEADER = ["list", "position", "title", "artists", "album", "spotify_id", "added_at"]
 _FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
@@ -61,11 +61,6 @@ def save_library(
             _save_by_hand(session, item)
         _forget_solved_problems(session, library)
         return added
-
-
-def _chunks(values: list[str]) -> Iterator[list[str]]:
-    for start in range(0, len(values), _CHUNK):
-        yield values[start : start + _CHUNK]
 
 
 def _make_room(session: Session, account: str) -> None:
@@ -111,7 +106,7 @@ def _save_tracks(session: Session, library: Library) -> dict[str, int]:
         for song in read_list.songs:
             wanted.setdefault(song.spotify_id, song)
     ids: dict[str, int] = {}
-    for chunk in _chunks(list(wanted)):
+    for chunk in chunks(list(wanted)):
         for track in session.scalars(select(Track).where(Track.spotify_id.in_(chunk))):
             song = wanted[track.spotify_id]
             track.title, track.artists = song.title, list(song.artists)
@@ -130,7 +125,7 @@ def _save_tracks(session: Session, library: Library) -> dict[str, int]:
     ]
     if new:
         session.execute(insert(Track), new)
-        for chunk in _chunks([str(row["spotify_id"]) for row in new]):
+        for chunk in chunks([str(row["spotify_id"]) for row in new]):
             for track_id, spotify_id in session.execute(
                 select(Track.id, Track.spotify_id).where(Track.spotify_id.in_(chunk))
             ):

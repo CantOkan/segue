@@ -1,20 +1,18 @@
 """What the interface shows for the user to decide or to do: review, failures, by hand."""
 
 from collections.abc import Sequence
-from itertools import batched
 from typing import Literal
 
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from segue.api.shapes import ByHandEntry, FailedSong, FailureReason, ReviewSong, VideoChoice
+from segue.db import chunks
 from segue.errors import NotThere
 from segue.models import ByHandItem, Candidate, Match, SourceList, Track, Write
 from segue.planner.order import CHOSEN, song_order
 from segue.sources.base import is_short
 from segue.worker.status import Failure, failures_of_songs
-
-_CHUNK = 500
 
 
 def review_songs(
@@ -123,7 +121,7 @@ def _entry(item: ByHandItem) -> ByHandEntry:
 def tracks_by_id(session: Session, track_ids: Sequence[int]) -> dict[int, Track]:
     return {
         track.id: track
-        for chunk in batched(track_ids, _CHUNK)
+        for chunk in chunks(track_ids)
         for track in session.scalars(select(Track).where(Track.id.in_(chunk)))
     }
 
@@ -134,7 +132,7 @@ def seconds(track: Track) -> int:
 
 def _candidates(session: Session, track_ids: Sequence[int]) -> dict[int, list[VideoChoice]]:
     found: dict[int, list[VideoChoice]] = {}
-    for chunk in batched(track_ids, _CHUNK):
+    for chunk in chunks(track_ids):
         for one in session.scalars(
             select(Candidate)
             .where(Candidate.track_id.in_(chunk))

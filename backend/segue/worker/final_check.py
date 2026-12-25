@@ -18,6 +18,7 @@ from sqlalchemy import ColumnElement, and_, distinct, func, or_, select, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
+from segue.db import chunks
 from segue.errors import ErrorKind, NoConnection, ServiceError
 from segue.library import added_later_key, save_library
 from segue.log import described
@@ -43,7 +44,6 @@ ADDED_LATER = "Added on Spotify after you chose what to move"
 _VIDEOS_AT_ONCE = 50  # so that a pause, or a busy answer, costs no more than that
 _SECOND_LOOK_AFTER = 5  # seconds, so that one short fault does not spoil both looks
 _SPOTIFY_DELAYS = (60, 120, 240)  # seconds between the tries, if only Spotify cannot be reached
-_CHUNK = 500
 
 _FINISHED: tuple[WriteState, ...] = ("done", "already_there")
 _FOUND_MISSING: tuple[ErrorKind, ...] = ("not_found_at_check", "playlist_gone", "video_removed")
@@ -537,7 +537,7 @@ def _change(
     """Change those that are still like that: the user may have changed something meanwhile."""
     songs: set[int | None] = set()
     with context.sessions.begin() as session:
-        for chunk in batched(write_ids, _CHUNK):
+        for chunk in chunks(write_ids):
             songs.update(
                 session.scalars(
                     update(Write)

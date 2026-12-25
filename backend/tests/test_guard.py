@@ -9,7 +9,7 @@ from starlette.routing import Route, WebSocketRoute
 from starlette.testclient import TestClient
 from starlette.types import Message, Scope
 
-from segue.guard import guard
+from segue.guard import Guard
 
 PORT = 8321
 
@@ -24,7 +24,7 @@ def make_app() -> Any:
             Route("/a/b", hello, methods=["GET", "HEAD", "POST", "OPTIONS"]),
         ]
     )
-    return guard(inner, PORT)
+    return Guard(inner, PORT)
 
 
 def client(host: str = "127.0.0.1") -> TestClient:
@@ -127,7 +127,7 @@ def test_websocket_from_same_origin_reaches_the_app() -> None:
         await ws.send_text("hello")
         await ws.close()
 
-    app = guard(Starlette(routes=[WebSocketRoute("/ws", echo)]), PORT)
+    app = Guard(Starlette(routes=[WebSocketRoute("/ws", echo)]), PORT)
     c = TestClient(app, base_url=f"http://127.0.0.1:{PORT}")
     with c.websocket_connect(
         "/ws", headers={"host": "127.0.0.1:8321", "origin": "http://127.0.0.1:8321"}
@@ -143,7 +143,7 @@ def test_lifespan_passes_through() -> None:
         started.append((await receive())["type"])
         await send({"type": "lifespan.startup.complete"})
 
-    sent = run_asgi(guard(inner, PORT), {"type": "lifespan"}, [{"type": "lifespan.startup"}])
+    sent = run_asgi(Guard(inner, PORT), {"type": "lifespan"}, [{"type": "lifespan.startup"}])
     assert started == ["lifespan.startup"]
     assert sent == [{"type": "lifespan.startup.complete"}]
 

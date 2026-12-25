@@ -87,12 +87,8 @@ def create_app(
                 sessions.kw["bind"].dispose()
 
     app = FastAPI(title="Segue", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
-    app.state.settings = settings
     app.state.sessions = sessions
-    app.state.vault = vault
     app.state.clock = clock
-    app.state.sleep = sleep
-    app.state.http = client
     app.state.sign_ins = sign_ins
     app.state.reading = reading
     app.state.allowance = allowance

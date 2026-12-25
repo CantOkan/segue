@@ -7,16 +7,15 @@ over each time, so when the list is back, each of them has to find the copy it a
 from collections import Counter
 from collections.abc import Collection, Sequence
 from datetime import date
-from itertools import batched
 
 from sqlalchemy import ColumnElement, and_, delete, insert, literal, or_, select, update
 from sqlalchemy.orm import Session
 
+from segue.db import chunks
 from segue.models import Entry, LeftCopy, Match, SourceList, Write
 from segue.worker.recovery import FINISHED_ENTRY, MAY_HAVE_LANDED
 from segue.worker.status import UNFINISHED
 
-_CHUNK = 500
 # Sent before, and with the video that the song has now. It landed if a copy is found.
 _WAS_SENT: ColumnElement[bool] = and_(Write.attempts > 0, Write.video_id == Match.video_id)
 
@@ -37,7 +36,7 @@ def remember_copies(session: Session, list_id: int, playlist_id: str) -> None:
 
 def forget_removed_videos(session: Session, video_ids: Collection[str]) -> None:
     """YouTube goes on listing these, but they are copies of nothing any more."""
-    for chunk in batched(sorted(video_ids), _CHUNK):
+    for chunk in chunks(sorted(video_ids)):
         session.execute(delete(LeftCopy).where(LeftCopy.video_id.in_(chunk)))
 
 
@@ -98,7 +97,7 @@ def finish_what_is_there(
     if found:
         session.execute(update(Write), list(found.values()))
     # Now the write tells it. If that copy is lost, the entry must not find the same note again.
-    for chunk in batched(used, _CHUNK):
+    for chunk in chunks(used):
         session.execute(
             delete(LeftCopy).where(
                 LeftCopy.playlist_id == playlist_id, LeftCopy.entry_id.in_(chunk)
