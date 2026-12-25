@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
-import type { Move, Report, Shelf } from "../../api/client";
-import { aMove, aReport, aShelf } from "../../test/fakeApi";
+import type { ByHandItem, Move, Report, Shelf } from "../../api/client";
+import { aMove, aReport, aShelf, anItem } from "../../test/fakeApi";
 import { canCancelSpotify, reasonsToKeepSpotify, resultOf } from "./result";
 
 type Status = Shelf["boards"][number]["songs"][number]["status"];
@@ -14,8 +14,19 @@ function finished(songs: Status[], report: Partial<Report> = {}, move: Partial<M
     songs_skipped: songs.filter((status) => status === "skipped").length,
     ...report,
   });
-  return resultOf(aMove({ state: "finished", report: said, ...move }), shelf);
+  return resultOf(aMove({ state: "finished", report: said, ...move }), shelf, []);
 }
+
+/** The same after the clean-up of a move with 10 songs, of which 7 were moved and the user skipped
+ * one. All that is left are the report and the by-hand list. */
+function cleanedUp(byHand: ByHandItem[], report: Partial<Report> = {}) {
+  const said = aReport({ songs_moved: 7, songs_total: 10, songs_skipped: 1, ...report });
+  const shelf = { ...aShelf(), moved: said.songs_moved, total: said.songs_total };
+  return resultOf(aMove({ state: "finished", cleaned_up: true, report: said }), shelf, byHand);
+}
+const notMoved = (done: boolean) => anItem("song", "One", { cause: "not_moved", done });
+const skipped = (done = false) => anItem("song", "Two", { cause: "skipped", done });
+const album = anItem("album", "Three");
 
 const MOVED: Status[] = ["moved", "moved", "moved"];
 
@@ -32,14 +43,15 @@ describe("“You can cancel Spotify Premium now.” is only for", () => {
     ],
     [
       "the same after the clean-up, when only the report is left",
-      resultOf(
-        aMove({
-          state: "finished",
-          cleaned_up: true,
-          report: aReport({ songs_moved: 9, songs_total: 10, songs_skipped: 1 }),
-        }),
-        { ...aShelf(), moved: 9, total: 10 },
-      ),
+      cleanedUp([skipped(), album], { songs_total: 8 }),
+    ],
+    [
+      "songs that the user has ticked off after the clean-up",
+      cleanedUp([notMoved(true), notMoved(true), skipped(), album]),
+    ],
+    [
+      "a song that was gone, and that the user has ticked off after the clean-up",
+      cleanedUp([notMoved(true), notMoved(true), skipped()], { missing: 1 }),
     ],
   ])("%s", (_, result) => {
     expect(reasonsToKeepSpotify(result)).toEqual([]);
@@ -62,6 +74,11 @@ describe("Spotify stays with", () => {
       ],
     ],
     ["Spotify unread", finished(MOVED, { spotify_checked: false }), [["spotify", 0]]],
+    [
+      "Spotify read only in part",
+      finished(MOVED, { spotify_checked: false, read_in_part: ["playlist"] }),
+      [["spotify-in-part", 0]],
+    ],
     ["YouTube not compared", finished(MOVED, { youtube_checked: false }), [["youtube", 0]]],
     [
       "no report",
@@ -85,17 +102,29 @@ describe("Spotify stays with", () => {
     ["a report that knows more songs", finished(MOVED, { songs_total: 5 }), [["left", 2]]],
     [
       "songs that were not moved before the clean-up",
-      resultOf(
-        aMove({
-          state: "finished",
-          cleaned_up: true,
-          report: aReport({ songs_moved: 5, songs_total: 10, songs_skipped: 1, missing: 1 }),
-        }),
-        { ...aShelf(), moved: 5, total: 10 },
-      ),
+      cleanedUp([notMoved(false), notMoved(false), skipped()], { missing: 1 }),
+      [["left", 2]],
+    ],
+    [
+      "one that is not ticked off yet",
+      cleanedUp([notMoved(true), notMoved(false), skipped(true)]),
+      [["left", 1]],
+    ],
+    ["songs that no list has after the clean-up", cleanedUp([skipped(true)]), [["left", 2]]],
+    [
+      "more songs on the list than in the report",
+      cleanedUp([notMoved(true), notMoved(false), notMoved(false)], { songs_total: 9 }),
+      [["left", 2]],
+    ],
+    [
+      "checks that did not happen before the clean-up, whatever is ticked off",
+      cleanedUp([notMoved(true), notMoved(true)], {
+        spotify_checked: false,
+        youtube_checked: false,
+      }),
       [
-        ["missing", 1],
-        ["left", 3],
+        ["spotify", 0],
+        ["youtube", 0],
       ],
     ],
   ])("%s", (_, result, expected) => {
@@ -103,4 +132,14 @@ describe("Spotify stays with", () => {
     expect(reasons.map(({ kind, songs }) => [kind, songs])).toEqual(expected);
     expect(canCancelSpotify(result)).toBe(false);
   });
+});
+
+test("what the user has added after the clean-up, skipped songs too", () => {
+  const { addedByUser, skipped: left } = cleanedUp([
+    notMoved(true),
+    notMoved(false),
+    skipped(true),
+    { ...album, done: true },
+  ]);
+  expect([addedByUser, left]).toEqual([2, 0]);
 });

@@ -1,16 +1,19 @@
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
-import type { Move, Report, Shelf } from "../api/client";
+import type { ByHandItem, Library, Move, Report, Shelf } from "../api/client";
 import { queries } from "../api/queries";
 import {
   FakeEventSource,
+  aLibrary,
   aMove,
+  aPlaylist,
   aReport,
   aReviewSong,
   aShelf,
   anItem,
   fakeApi,
   google,
+  likes,
   limits,
   refuse,
   spotify,
@@ -49,6 +52,7 @@ function server(
     "GET /migration/shelf": shelf,
     "GET /connections": connections,
     "GET /by-hand": [],
+    "GET /library": aLibrary({ chosen: true }),
     "GET /limits": limits,
     "GET /review": [],
     "GET /failures": [],
@@ -83,7 +87,7 @@ test("Finished shows songs moved, songs left with reasons, and whether Spotify w
   open("/");
   expect(await title()).toHaveTextContent("2 of 6 songs are in YouTube Music.");
   expect(window.location.pathname).toBe("/finished");
-  expect(screen.getByText(/^Segue could not read all of Spotify again/)).toBeVisible();
+  expect(screen.getByText(/^Segue could not read Spotify again/)).toBeVisible();
   const left = within(screen.getByRole("region", { name: "The 4 songs that are left" }));
   expect(left.getByRole("img", { name: "Spotify" })).toBeVisible();
   const rows = (reason: string) =>
@@ -153,6 +157,76 @@ describe("Spotify can be cancelled", () => {
     });
     expect(await screen.findByText(/^1 song was moved, but is not on YouTube/)).toBeVisible();
     expect(verdict(KEEP)).toBeVisible();
+  });
+});
+
+describe("what is left for the user", () => {
+  const things = [
+    anItem("album", "One"),
+    anItem("album", "Two"),
+    anItem("album", "Three", { done: true }),
+  ];
+  const old = aPlaylist(2, "Old", { songs: 12 });
+  const library = aLibrary({
+    chosen: true,
+    lists: [{ ...likes, selected: true }, old, aPlaylist(3, "Late", { added_later: true })],
+  });
+  const goesBefore = (first: Element, second: Element) => {
+    expect(first.compareDocumentPosition(second)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  };
+
+  test("stands under the sentence, and stops nothing", async () => {
+    server(
+      aShelf(["moved", "skipped"]),
+      { new_from_spotify: 1, new_by_hand: 2 },
+      { "GET /by-hand": things, "GET /library": library },
+    );
+    open("/finished");
+    await title();
+    const sentence = screen.getByRole("heading", { name: CANCEL });
+    const toAdd = screen.getByRole("link", { name: "2 things are left for you to add yourself." });
+    expect(toAdd).toHaveAttribute("href", "/by-hand");
+    expect(sentence.nextElementSibling).toContainElement(toAdd);
+    expect(screen.getByText(/You left out 1 playlist with 12 songs\.$/)).toBeVisible();
+    goesBefore(toAdd, screen.getByRole("heading", { name: "The song that is left" }));
+    const news = screen.getByRole("link", { name: "2 more things that only you can add" });
+    expect(news).toHaveAttribute("href", "/by-hand");
+    expect(news.parentElement).toHaveTextContent(
+      /found 1 new song, which is counted here too, and 2 more things that only you can add\. Then/,
+    );
+    expect(news.parentElement).toHaveClass("lead");
+  });
+
+  test("stands under the reasons too", async () => {
+    server(aShelf(["moved", "review"]), {}, { "GET /by-hand": things, "GET /library": library });
+    open("/finished");
+    await title();
+    const toAdd = screen.getByRole("link", { name: /^2 things are left/ });
+    goesBefore(screen.getByText("1 song needs your choice."), toAdd);
+    expect(screen.getByText("You left out 1 playlist with 12 songs.")).toBeVisible();
+  });
+
+  test("is not guessed: the page waits for all of it, or says what went wrong", async () => {
+    const { routes } = server(aShelf(["moved"]));
+    let answer: (library: Library) => void = () => undefined;
+    routes["GET /library"] = () => new Promise<Library>((resolve) => (answer = resolve));
+    const { queries: client } = open("/finished");
+    await waitFor(() => {
+      expect(client.getQueryState(queries.byHand.queryKey)?.status).toBe("success");
+      expect(client.getQueryState(queries.shelf.queryKey)?.status).toBe("success");
+    });
+    expect(screen.queryByText(CANCEL)).not.toBeInTheDocument();
+    act(() => {
+      answer(library);
+    });
+    expect(await screen.findByText(CANCEL)).toBeVisible();
+    for (const route of ["GET /library", "GET /by-hand"]) {
+      cleanup();
+      server(aShelf(["moved"]), {}, { [route]: refuse(500, "Something went wrong.") });
+      open("/finished");
+      expect(await screen.findByRole("alert")).toHaveTextContent("Something went wrong.");
+      expect(screen.queryByText(CANCEL)).not.toBeInTheDocument();
+    }
   });
 });
 
@@ -293,28 +367,65 @@ describe("the end of the access", () => {
 });
 
 describe("after the clean-up", () => {
-  test("songs that were not moved are on the by-hand list", async () => {
-    const byHand = anItem("song", "One", { cause: "not_moved" });
-    server(aShelf(), {}, { ...cleanedUp(4, 6, { songs_skipped: 1 }), "GET /by-hand": [byHand] });
-    open("/finished");
-    expect(await title()).toHaveTextContent("4 of 6 songs are in YouTube Music.");
-    expect(verdict(KEEP)).toBeVisible();
-    expect(screen.getByText("1 song was not moved.")).toBeVisible();
-    expect(screen.getByText("You also skipped 1 song.")).toBeVisible();
-    expect(await screen.findByRole("link", { name: /^1\s+song to add yourself$/ })).toHaveAttribute(
-      "href",
-      "/by-hand",
+  const missing = [1, 2].map((id) => anItem("song", `Tune ${id}`, { cause: "not_moved" }));
+  const skipped = anItem("song", "Tune 3", { cause: "skipped" });
+  const lists = [{ ...likes, songs: 1 }, aPlaylist(2, "Mix", { selected: true })];
+
+  test("songs that were not moved are on the by-hand list until they are ticked off", async () => {
+    const { routes } = server(
+      aShelf(),
+      {},
+      {
+        ...cleanedUp(4, 7, { songs_skipped: 1 }),
+        "GET /by-hand": [...missing, skipped],
+        "GET /library": aLibrary({ chosen: true, lists }),
+      },
     );
+    const { user } = open("/finished");
+    expect(await title()).toHaveTextContent("4 of 7 songs are in YouTube Music.");
+    expect(verdict(KEEP)).toBeVisible();
+    expect(
+      screen.getByText("2 songs are not in YouTube Music, and you haven’t ticked them off yet."),
+    ).toBeVisible();
+    expect(
+      screen.getByText("You also skipped 1 song. You left out your 1 liked song."),
+    ).toBeVisible();
     expect(screen.queryByRole("link", { name: /Choose/ })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("link", { name: /^3 things are left for you to add/ }));
+    expect(window.location.pathname).toBe("/by-hand");
+    await title();
+    for (const item of missing) {
+      const done = { ...item, done: true };
+      routes[`POST /by-hand/${item.id}`] = done;
+      await user.click(screen.getByRole("checkbox", { name: new RegExp(item.name) }));
+      routes["GET /by-hand"] = (routes["GET /by-hand"] as ByHandItem[]).map((one) =>
+        one.id === item.id ? done : one,
+      );
+    }
+    await user.click(screen.getByRole("link", { name: "Result" }));
+    expect(await screen.findByRole("heading", { name: CANCEL })).toBeVisible();
+    expect(await title()).toHaveTextContent("4 of 7 songs are in YouTube Music.");
+    expect(
+      screen.getByText(
+        "You added 2 songs yourself. The song that is left is one you skipped. You left out your 1 liked song.",
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole("link", { name: /^1 thing is left for you to add/ })).toBeVisible();
   });
 
-  test("a move that ended halfway claims nothing", async () => {
+  test("a move that ended halfway claims nothing, and says that no check can follow", async () => {
     const report = { spotify_checked: false, youtube_checked: false };
-    server(aShelf(), {}, cleanedUp(244, 1000, report));
+    const byHand = missing.map((item) => ({ ...item, done: true }));
+    server(aShelf(), {}, { ...cleanedUp(244, 246, report), "GET /by-hand": byHand });
     open("/finished");
-    expect(await title()).toHaveTextContent("244 of 1,000 songs were added to YouTube Music.");
+    expect(await title()).toHaveTextContent("244 of 246 songs were added to YouTube Music.");
     expect(screen.getByText(/^The move ended before its final check/)).toBeVisible();
     expect(verdict(KEEP)).toBeVisible();
+    expect(screen.getByText(/^Spotify was not read again, and Segue can’t/)).toBeVisible();
+    expect(screen.getByText(/^YouTube was not compared.*, and Segue can’t/)).toBeVisible();
+    expect(screen.getByText("You added 2 songs yourself.")).toBeVisible();
+    expect(screen.queryByText(CANCEL)).not.toBeInTheDocument();
   });
 
   test("Google did not confirm it", async () => {

@@ -1,9 +1,9 @@
 // What a finished move says. After it the user cancels Spotify for good, so nothing here says more
 // than Segue knows.
 
-import type { Report, ShelfSong } from "../../api/client";
+import type { Library, Report, ShelfSong } from "../../api/client";
 import { dayOf, timeOf } from "../../copy/days";
-import { count, number } from "../../copy/words";
+import { count, list, number } from "../../copy/words";
 import type { Reason, Result } from "./result";
 
 /** What nobody has looked for "was added", and that is all Segue can say about it. */
@@ -35,31 +35,64 @@ interface Check {
   timeZone?: string;
 }
 
+/** Some words, or some that link to the by-hand list. */
+export type Part = string | { byHand: string };
+
 /** What the final check did and found. A part that did not happen comes first. */
-export function checkText({ result, report, when, timeZone }: Check): string {
-  const { isSpotifyChecked, isYouTubeChecked } = result;
-  if (when === null || (!isSpotifyChecked && !isYouTubeChecked)) {
-    return "The move ended before its final check. Segue has not read Spotify again, and it has not looked whether the songs are really on YouTube.";
+export function checkText({ result, report, when, timeZone }: Check): Part[] {
+  const { isSpotifyChecked, isSpotifyReadInPart, isYouTubeChecked } = result;
+  if (report === null || when === null || (!isSpotifyChecked && !isYouTubeChecked)) {
+    return [
+      "The move ended before its final check. Segue has not read Spotify again, and it has not looked whether the songs are really on YouTube.",
+    ];
   }
   const end = new Date(when);
   const moment = `On ${dayOf(end, timeZone)} at ${timeOf(end, timeZone)}`;
-  const news = `read Spotify once more and found ${newSongs(report?.new_from_spotify ?? 0)}.`;
+  const news = [...whatIsNew(report), "."];
+  const others = unreadThings(report);
   if (!isYouTubeChecked) {
-    return `Segue has not looked whether the songs are really on YouTube. ${moment}, it ${news}`;
+    const start = `Segue has not looked whether the songs are really on YouTube. ${moment}, it`;
+    return [`${start} read Spotify once more and found `, ...news, ...others];
   }
-  const found = onYouTube(result.moved, report?.missing ?? 0);
-  const sentences = isSpotifyChecked
-    ? [`${moment}, Segue ${news}`, found && `Then it ${found}`]
-    : [
-        "Segue could not read all of Spotify again, so it may not know about songs you have added there since the move began.",
-        found && `${moment}, it ${found}`,
-      ];
-  return [...sentences, refused(report?.repeats_refused ?? 0)].filter(Boolean).join(" ");
+  const found = onYouTube(result.moved, report.missing);
+  const last = refused(report.repeats_refused);
+  if (isSpotifyChecked) {
+    const start = `${moment}, Segue read Spotify once more and found `;
+    return [start, ...news, ...others, found && ` Then it ${found}`, last];
+  }
+  const unread = isSpotifyReadInPart ? "all of Spotify" : "Spotify";
+  const hasNews = report.new_from_spotify + report.new_by_hand > 0;
+  return [
+    `Segue could not read ${unread} again, so it may not know about songs you have added there since the move began.`,
+    ...(hasNews ? [" It did find ", ...news] : []),
+    ...others,
+    found && ` ${moment}, it ${found}`,
+    last,
+  ];
 }
 
-function newSongs(songs: number): string {
-  if (songs === 0) return "nothing new";
-  return `${count(songs, "new song")}, which ${songs === 1 ? "is" : "are"} counted here too`;
+/** Since the check began. What only the user can add is on the by-hand list. */
+function whatIsNew({ new_from_spotify: songs, new_by_hand: things }: Report): Part[] {
+  const only = "that only you can add";
+  if (songs === 0) {
+    return things === 0 ? ["nothing new"] : [{ byHand: `${count(things, "new thing")} ${only}` }];
+  }
+  const news = `${count(songs, "new song")}, which ${songs === 1 ? "is" : "are"} counted here too`;
+  if (things === 0) return [news];
+  return [`${news}, and `, { byHand: `${count(things, "more thing")} ${only}` }];
+}
+
+const THINGS: Partial<Record<Report["read_in_part"][number], string>> = {
+  album: "saved albums",
+  podcast: "saved podcasts",
+  artist: "followed artists",
+};
+
+/** What Segue does not move, and could not read in full. */
+function unreadThings({ read_in_part }: Report): string[] {
+  const things = read_in_part.map((kind) => THINGS[kind]).filter((name) => name !== undefined);
+  if (things.length === 0) return [];
+  return [` Not all of your ${list(things)} could be read, so some may be missing on your list.`];
 }
 
 /** `missing`: when it looked. The user can have skipped these songs since then. */
@@ -73,13 +106,28 @@ function onYouTube(moved: number, missing: number): string {
 /** A song that is in a playlist more than once on Spotify. */
 function refused(repeats: number): string {
   if (repeats === 0) return "";
-  return `YouTube refused ${count(repeats, "repeat of a song in a playlist", "repeats of songs in playlists")}.`;
+  return ` YouTube refused ${count(repeats, "repeat of a song in a playlist", "repeats of songs in playlists")}.`;
 }
 
-export function reasonText({ kind, songs }: Reason): string {
+/** `isOver`: after the clean-up. */
+export function reasonText({ kind, songs }: Reason, isOver = false): string {
+  if (isOver) {
+    switch (kind) {
+      case "spotify":
+        return "Spotify was not read again, and Segue can’t do it any more.";
+      case "spotify-in-part":
+        return "Not all of Spotify could be read again, and Segue can’t try it once more.";
+      case "youtube":
+        return "YouTube was not compared with your list, and Segue can’t do it any more.";
+      case "left":
+        return `${count(songs, "song is", "songs are")} not in YouTube Music, and you haven’t ticked ${songs === 1 ? "it" : "them"} off yet.`;
+    }
+  }
   switch (kind) {
     case "spotify":
       return "Spotify was not read again.";
+    case "spotify-in-part":
+      return "Not all of Spotify could be read again.";
     case "youtube":
       return "YouTube was not compared with your list.";
     case "empty":
@@ -124,6 +172,32 @@ export function onlySkipped(songs: number): string {
 /** After the clean-up no list says it any more. */
 export function alsoSkipped(songs: number): string {
   return `You also skipped ${count(songs, "song")}.`;
+}
+
+/** Of what was not moved. After the clean-up only. */
+export function addedByUser(songs: number): string {
+  return `You added ${count(songs, "song")} yourself.`;
+}
+
+/** The lists that the user did not choose. That is no reason to keep Spotify, but it should be
+ * known. What came later is not among them: it is on the by-hand list. */
+export function leftOut({ lists, chosen }: Pick<Library, "lists" | "chosen">): string | undefined {
+  if (!chosen) return undefined;
+  const left = lists.filter(
+    (one) => one.movable === "yes" && !one.selected && !one.added_later && one.songs > 0,
+  );
+  const liked = left.find((one) => one.kind === "liked");
+  const playlists = left.filter((one) => one.kind === "playlist");
+  const [first] = playlists;
+  if (liked) {
+    return playlists.length === 0
+      ? `You left out your ${count(liked.songs, "liked song")}.`
+      : `You left out your liked songs and ${count(playlists.length, "playlist")}.`;
+  }
+  if (first === undefined) return undefined;
+  // A song can be in several playlists, so their numbers do not add up.
+  const songs = playlists.length === 1 ? ` with ${count(first.songs, "song")}` : "";
+  return `You left out ${count(playlists.length, "playlist")}${songs}.`;
 }
 
 /** What "Check again" can do besides looking. */

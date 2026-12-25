@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { aReport } from "../../test/fakeApi";
+import { aLibrary, aPlaylist, aReport, likes } from "../../test/fakeApi";
 import type { Reason, Result } from "./result";
-import { checkText, finishedTitle, leftTitle, reasonText, whyLeft } from "./sentences";
+import { checkText, finishedTitle, leftOut, leftTitle, reasonText, whyLeft } from "./sentences";
 
 const when = "2027-01-02T12:05:00Z";
 
@@ -15,7 +15,9 @@ function aResult(changes: Partial<Result> = {}): Result {
     missing: 0,
     skipped: 0,
     left: 0,
+    addedByUser: 0,
     isSpotifyChecked: true,
+    isSpotifyReadInPart: false,
     isYouTubeChecked: true,
     ...changes,
   };
@@ -52,7 +54,9 @@ describe("the final check", () => {
     vi.spyOn(navigator, "language", "get").mockReturnValue("tr-TR"); // 24 hours
   });
   const say = (result: Partial<Result> = {}, report = aReport()) =>
-    checkText({ result: aResult(result), report, when, timeZone: "Europe/Istanbul" });
+    checkText({ result: aResult(result), report, when, timeZone: "Europe/Istanbul" })
+      .map((part) => (typeof part === "string" ? part : `[${part.byHand}]`))
+      .join("");
 
   test("all is well", () => {
     expect(say()).toBe(
@@ -75,9 +79,49 @@ describe("the final check", () => {
     );
   });
 
+  test.each([
+    [0, 1, "found [1 new thing that only you can add]."],
+    [0, 2, "found [2 new things that only you can add]."],
+    [
+      1,
+      1,
+      "found 1 new song, which is counted here too, and [1 more thing that only you can add].",
+    ],
+    [
+      3,
+      1_200,
+      "found 3 new songs, which are counted here too, and [1,200 more things that only you can add].",
+    ],
+  ])("%s new songs and %s new things for the by-hand list", (songs, things, text) => {
+    const report = aReport({ new_from_spotify: songs, new_by_hand: things });
+    expect(say({}, report)).toBe(
+      `On Sat 2 Jan at 15:05, Segue read Spotify once more and ${text} Then it compared YouTube with your list: everything it moved is there.`,
+    );
+  });
+
+  test("albums, podcasts and artists that were read only in part are named", () => {
+    expect(say({}, aReport({ read_in_part: ["album"] }))).toBe(
+      "On Sat 2 Jan at 15:05, Segue read Spotify once more and found nothing new. Not all of your saved albums could be read, so some may be missing on your list. Then it compared YouTube with your list: everything it moved is there.",
+    );
+    expect(say({}, aReport({ read_in_part: ["album", "artist", "podcast"] }))).toContain(
+      "Not all of your saved albums, followed artists and saved podcasts could be read, so",
+    );
+  });
+
   test("a check that did not happen comes first", () => {
+    const later =
+      "On Sat 2 Jan at 15:05, it compared YouTube with your list: everything it moved is there.";
     expect(say({ isSpotifyChecked: false })).toBe(
-      "Segue could not read all of Spotify again, so it may not know about songs you have added there since the move began. On Sat 2 Jan at 15:05, it compared YouTube with your list: everything it moved is there.",
+      `Segue could not read Spotify again, so it may not know about songs you have added there since the move began. ${later}`,
+    );
+    const inPart = { isSpotifyChecked: false, isSpotifyReadInPart: true };
+    const start =
+      "Segue could not read all of Spotify again, so it may not know about songs you have added there since the move began.";
+    expect(say(inPart, aReport({ read_in_part: ["playlist"] }))).toBe(`${start} ${later}`);
+    // What it did find is news all the same.
+    const found = { new_from_spotify: 1, new_by_hand: 2 };
+    expect(say(inPart, aReport({ read_in_part: ["playlist", "album"], ...found }))).toBe(
+      `${start} It did find 1 new song, which is counted here too, and [2 more things that only you can add]. Not all of your saved albums could be read, so some may be missing on your list. ${later}`,
     );
     expect(say({ isSpotifyChecked: false, isYouTubeChecked: false })).toBe(
       "The move ended before its final check. Segue has not read Spotify again, and it has not looked whether the songs are really on YouTube.",
@@ -97,6 +141,7 @@ describe("the final check", () => {
 test("the reasons to keep Spotify", () => {
   const say = (kind: Reason["kind"], songs = 0) => reasonText({ kind, songs });
   expect(say("spotify")).toBe("Spotify was not read again.");
+  expect(say("spotify-in-part")).toBe("Not all of Spotify could be read again.");
   expect(say("youtube")).toBe("YouTube was not compared with your list.");
   expect(say("empty")).toBe("No songs were moved.");
   expect(say("waiting", 1)).toBe("1 song has not been moved yet.");
@@ -108,6 +153,53 @@ test("the reasons to keep Spotify", () => {
   expect(say("missing", 2)).toBe("2 songs were moved, but are not on YouTube any more.");
   expect(say("left", 1)).toBe("1 song was not moved.");
   expect(say("left", 1200)).toBe("1,200 songs were not moved.");
+});
+
+test("the same after the clean-up, when Segue can do nothing any more", () => {
+  const say = (kind: Reason["kind"], songs = 0) => reasonText({ kind, songs }, true);
+  expect(say("spotify")).toBe("Spotify was not read again, and Segue can’t do it any more.");
+  expect(say("spotify-in-part")).toBe(
+    "Not all of Spotify could be read again, and Segue can’t try it once more.",
+  );
+  expect(say("youtube")).toBe(
+    "YouTube was not compared with your list, and Segue can’t do it any more.",
+  );
+  expect(say("empty")).toBe("No songs were moved.");
+  expect(say("left", 1)).toBe("1 song is not in YouTube Music, and you haven’t ticked it off yet.");
+  expect(say("left", 1200)).toBe(
+    "1,200 songs are not in YouTube Music, and you haven’t ticked them off yet.",
+  );
+});
+
+describe("what the user left out", () => {
+  const all = { ...likes, selected: true };
+  const old = (songs: number, id = 2) => aPlaylist(id, "Old", { songs });
+  test.each([
+    ["one playlist", [all, old(12)], "You left out 1 playlist with 12 songs."],
+    ["one song", [all, old(1)], "You left out 1 playlist with 1 song."],
+    ["several playlists", [all, old(12), old(3, 3)], "You left out 2 playlists."],
+    ["the likes", [likes], "You left out your 1,000 liked songs."],
+    ["a single like", [{ ...likes, songs: 1 }], "You left out your 1 liked song."],
+    ["both", [likes, old(12), old(1, 3)], "You left out your liked songs and 2 playlists."],
+    ["both, once each", [likes, old(12)], "You left out your liked songs and 1 playlist."],
+    ["nothing", [all, aPlaylist(2, "Mix", { selected: true })], undefined],
+    ["empty lists", [{ ...likes, songs: 0 }, old(0)], undefined],
+    [
+      "what is on the by-hand list",
+      [
+        all,
+        aPlaylist(2, "Late", { added_later: true }),
+        aPlaylist(3, "Discover Weekly", { movable: "made_by_spotify" }),
+      ],
+      undefined,
+    ],
+  ])("%s", (_, lists, text) => {
+    expect(leftOut(aLibrary({ chosen: true, lists }))).toBe(text);
+  });
+
+  test("before any choice nothing is left out", () => {
+    expect(leftOut(aLibrary({ chosen: false, lists: [likes, old(12)] }))).toBeUndefined();
+  });
 });
 
 test("the songs that are left", () => {

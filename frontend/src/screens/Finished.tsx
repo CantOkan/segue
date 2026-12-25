@@ -1,9 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment } from "react";
 import { Link, Navigate } from "react-router";
-import { type Move, type Shelf, type ShelfSong, api } from "../api/client";
+import { type ByHandItem, type Shelf, type ShelfSong, api } from "../api/client";
 import { queries } from "../api/queries";
-import { byHandTitle } from "../copy/byHand";
+import { leftToYou } from "../copy/byHand";
 import { Button } from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import { Page } from "../ui/Page";
@@ -12,10 +12,13 @@ import { useAction } from "../ui/useAction";
 import { EndOfAccess } from "./end/EndOfAccess";
 import { type Result, canCancelSpotify, reasonsToKeepSpotify, resultOf } from "./finished/result";
 import {
+  type Part,
+  addedByUser,
   alsoSkipped,
   checkText,
   checkingAdds,
   finishedTitle,
+  leftOut,
   leftTitle,
   newSongsNeedACheck,
   onlySkipped,
@@ -30,10 +33,11 @@ export function Finished() {
   const move = useQuery(queries.move);
   const isFinished = move.data?.state === "finished";
   const shelf = useQuery({ ...queries.shelf, enabled: isFinished });
-  const byHand = useQuery({ ...queries.byHand, enabled: isFinished }); // only for a link
+  const byHand = useQuery({ ...queries.byHand, enabled: isFinished });
+  const library = useQuery({ ...queries.library, enabled: isFinished });
 
   if (move.data && !isFinished) return <Navigate to="/" replace />;
-  const error = move.error ?? shelf.error;
+  const error = move.error ?? shelf.error ?? byHand.error ?? library.error;
   if (error) {
     return (
       <Page title="The result can’t be shown">
@@ -42,47 +46,76 @@ export function Finished() {
     );
   }
   // Older answers can say that all is well when it is not any more.
-  if (!move.isFetchedAfterMount || !shelf.isFetchedAfterMount) return null;
-  if (!move.data || !shelf.data) return null;
+  if ([move, shelf, byHand, library].some((one) => !one.isFetchedAfterMount)) return null;
+  if (!move.data || !shelf.data || !byHand.data || !library.data) return null;
 
   const { report, finished_at: when, cleaned_up } = move.data;
-  const result = resultOf(move.data, shelf.data);
+  const result = resultOf(move.data, shelf.data, byHand.data);
   return (
-    <Page title={finishedTitle(result)} lead={checkText({ result, report, when })}>
-      <Verdict move={move.data} result={result} />
+    <Page title={finishedTitle(result)} lead={checkText({ result, report, when }).map(linked)}>
+      <Verdict
+        isOver={cleaned_up}
+        result={result}
+        byHand={byHand.data}
+        leftOut={leftOut(library.data)}
+      />
       {!cleaned_up && <SongsLeft shelf={shelf.data} />}
-      {byHand.data?.some((item) => !item.done) && (
-        <p className="also">
-          <Link to="/by-hand">{byHandTitle(byHand.data)}</Link>
-        </p>
-      )}
       <EndOfAccess move={move.data} isNext={canCancelSpotify(result)} />
     </Page>
   );
 }
 
-/** The sentence that all of this was for, or what speaks against it. */
-function Verdict({ move, result }: { move: Move; result: Result }) {
-  const reasons = reasonsToKeepSpotify(result);
+function linked(part: Part, index: number) {
+  if (typeof part === "string") return part;
+  return (
+    <Link key={index} to="/by-hand">
+      {part.byHand}
+    </Link>
+  );
+}
+
+interface VerdictProps {
+  result: Result;
+  /** After the clean-up. */
+  isOver: boolean;
+  byHand: ByHandItem[];
+  /** The lists that the user did not choose, if there are any. */
+  leftOut: string | undefined;
+}
+
+/** The sentence that all of this was for, or what speaks against it. Under it is what stays on
+ * Spotify without being a reason. */
+function Verdict({ result, isOver, byHand, leftOut }: VerdictProps) {
+  const isDone = canCancelSpotify(result);
+  const { skipped, addedByUser: added } = result;
+  const toAdd = leftToYou(byHand);
+  const also = [
+    added > 0 && addedByUser(added),
+    skipped > 0 && isDone && onlySkipped(skipped),
+    skipped > 0 && !isDone && isOver && alsoSkipped(skipped), // before, the list of songs says it
+    leftOut,
+  ].filter(Boolean);
   return (
     <section className="part">
-      {canCancelSpotify(result) ? (
-        <>
-          <h2>You can cancel Spotify Premium now.</h2>
-          {result.skipped > 0 && <p>{onlySkipped(result.skipped)}</p>}
-        </>
+      {isDone ? (
+        <h2>You can cancel Spotify Premium now.</h2>
       ) : (
         <>
           <h2>Keep Spotify Premium for now:</h2>
           <ul className="reasons">
-            {reasons.map((reason) => (
-              <li key={reason.kind}>{reasonText(reason)}</li>
+            {reasonsToKeepSpotify(result).map((reason) => (
+              <li key={reason.kind}>{reasonText(reason, isOver)}</li>
             ))}
           </ul>
-          {move.cleaned_up && result.skipped > 0 && <p>{alsoSkipped(result.skipped)}</p>}
         </>
       )}
-      {!move.cleaned_up && <NextSteps result={result} />}
+      {toAdd !== undefined && (
+        <p>
+          <Link to="/by-hand">{toAdd}</Link>
+        </p>
+      )}
+      {also.length > 0 && <p>{also.join(" ")}</p>}
+      {!isOver && <NextSteps result={result} />}
     </section>
   );
 }
