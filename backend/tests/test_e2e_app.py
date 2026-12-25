@@ -8,6 +8,7 @@ from typing import Any
 import httpx
 import pytest
 from e2e_app import START, Stage
+from fakes.youtube import FakeVideo
 
 import segue
 from segue.config import Settings
@@ -52,11 +53,29 @@ async def test_each_reset_opens_a_new_app(stage: Stage, browser: httpx.AsyncClie
     assert await _state(browser) == "choosing"
     assert not old.exists()
     assert len(said["spotify"]["likes"]) == 250
+    playlists = said["spotify"]["playlists"]
+    assert [(one["title"], len(one["songs"])) for one in playlists] == [
+        ("Road trip", 33),
+        ("Kitchen", 17),
+    ]
     assert (await browser.get("/__test__/youtube")).json() == {
         "likes": [],
         "likes_sent": [],
-        "playlists": {},
+        "playlists": [],
     }
+
+
+async def test_two_playlists_of_one_name_are_both_shown(
+    stage: Stage, browser: httpx.AsyncClient
+) -> None:
+    youtube = stage.rig.youtube
+    youtube.add_video(FakeVideo("one", "Tune", channel="Kuzey - Topic"))
+    youtube.add_playlist("Kitchen", video_ids=("one", "one"))
+    youtube.add_playlist("Kitchen")
+    assert (await browser.get("/__test__/youtube")).json()["playlists"] == [
+        {"title": "Kitchen", "songs": ["Tune by Kuzey", "Tune by Kuzey"]},
+        {"title": "Kitchen", "songs": []},
+    ]
 
 
 async def test_the_clock_starts_at_the_same_moment_and_goes_to_the_next_day(

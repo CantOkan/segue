@@ -1,6 +1,6 @@
 import { type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { expect, test } from "./segue";
+import { type Playlist, expect, test } from "./segue";
 import { dayIsOver, heading, passTheTest, setUp } from "./steps";
 
 /** Segue's file, as far as this test looks at it. */
@@ -10,7 +10,7 @@ interface Library {
 }
 
 interface Download {
-  lists: Record<string, string[]>;
+  lists: Playlist[];
   byHand: string[];
 }
 
@@ -24,7 +24,7 @@ test("the whole move: 250 likes and 2 playlists, from Set up to Finished", async
 
   await setUp(page);
   const library = {
-    lists: { "Liked Songs": spotify.likes, ...spotify.playlists },
+    lists: [{ title: "Liked Songs", songs: spotify.likes }, ...spotify.playlists],
     byHand: ["Harbour Stories", "Night Boats"],
   };
   expect(await download(page)).toEqual(library);
@@ -33,11 +33,18 @@ test("the whole move: 250 likes and 2 playlists, from Set up to Finished", async
   await expect(
     page.getByRole("button", { name: "Like 5 songs and create 2 playlists on YouTube" }),
   ).toBeVisible();
-  expect(await segue.youtube()).toEqual({ likes: [], likes_sent: [], playlists: {} });
+  expect(await segue.youtube()).toEqual({ likes: [], likes_sent: [], playlists: [] });
 
   await passTheTest(page);
+  const tested = spotify.likes.slice(0, 5);
   const afterTest = await segue.youtube();
-  expect(afterTest.likes).toEqual(spotify.likes.slice(0, 5));
+  expect(afterTest.likes, "the likes of the test").toEqual(tested);
+  expect(byTitle(afterTest.playlists), "the playlists of the test").toEqual(
+    byTitle(spotify.playlists).map(({ title, songs }) => ({
+      title,
+      songs: songs.filter((song) => tested.includes(song)),
+    })),
+  );
   const announced = await announcedDays(page);
   await page.getByRole("button", { name: /^Like 245 songs .* on Jane Doe$/ }).click();
 
@@ -58,7 +65,9 @@ test("the whole move: 250 likes and 2 playlists, from Set up to Finished", async
   const youtube = await segue.youtube();
   expect(youtube.likes, "every like, in the same order").toEqual(spotify.likes);
   expect(youtube.likes_sent, "every like once").toEqual(spotify.likes);
-  expect(youtube.playlists, "both playlists, complete").toEqual(spotify.playlists);
+  expect(byTitle(youtube.playlists), "both playlists, complete, and no other").toEqual(
+    byTitle(spotify.playlists),
+  );
 
   // Before Spotify is cancelled. And what the last step promises to keep is still there after it.
   expect(await download(page)).toEqual(library);
@@ -68,6 +77,11 @@ test("the whole move: 250 likes and 2 playlists, from Set up to Finished", async
   expect(await download(page)).toEqual(library);
 });
 
+/** YouTube has them in the order in which the move came to them. */
+function byTitle(playlists: Playlist[]): Playlist[] {
+  return playlists.toSorted((a, b) => a.title.localeCompare(b.title));
+}
+
 /** The JSON file, down to what is needed to find every song again. */
 async function download(page: Page): Promise<Download> {
   const link = page.getByRole("link", { name: /^download .* as JSON$/i });
@@ -75,12 +89,10 @@ async function download(page: Page): Promise<Download> {
   expect(file.suggestedFilename()).toBe("segue-library.json");
   const { lists, by_hand } = JSON.parse(await readFile(await file.path(), "utf8")) as Library;
   return {
-    lists: Object.fromEntries(
-      lists.map(({ name, songs }) => [
-        name,
-        songs.map((song) => `${song.title} by ${song.artists[0]}`),
-      ]),
-    ),
+    lists: lists.map(({ name, songs }) => ({
+      title: name,
+      songs: songs.map((song) => `${song.title} by ${song.artists[0]}`),
+    })),
     byHand: by_hand.map((one) => one.name).sort(),
   };
 }

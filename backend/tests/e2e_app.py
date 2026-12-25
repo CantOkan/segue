@@ -106,9 +106,13 @@ class Stage:
     async def _reset(self, request: Request) -> JSONResponse:
         await self.reset(**await request.json())
         spotify = self.rig.spotify
-        lists = {one.name: [_song(song) for song in one.items] for one in spotify.playlists}
         likes = [_song(song) for _, song in spotify.likes]  # the oldest first
-        return self._now(spotify={"likes": likes, "playlists": lists})
+        # A list, because two playlists can have the same name.
+        playlists = [
+            {"title": one.name, "songs": [_song(song) for song in one.items]}
+            for one in spotify.playlists
+        ]
+        return self._now(spotify={"likes": likes, "playlists": playlists})
 
     async def _next_day(self, request: Request) -> JSONResponse:
         await self.next_day(**await request.json())
@@ -140,10 +144,13 @@ class Stage:
             {
                 "likes": [self._video(one) for one in youtube.like_order if one in youtube.likes],
                 "likes_sent": [self._video(one) for one in self.rig.sent_likes()],
-                "playlists": {
-                    one.title: [self._video(item.video_id) for item in one.items]
+                "playlists": [
+                    {
+                        "title": one.title,
+                        "songs": [self._video(item.video_id) for item in one.items],
+                    }
                     for one in youtube.playlists.values()
-                },
+                ],
             }
         )
 

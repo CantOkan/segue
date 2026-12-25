@@ -3,10 +3,15 @@
 
 import { type Page, test as base, expect } from "@playwright/test";
 
+export interface Playlist {
+  title: string;
+  songs: string[];
+}
+
 /** Songs as "Title by Artist", in the order in which a service has them. */
 interface Songs {
   likes: string[];
-  playlists: Record<string, string[]>;
+  playlists: Playlist[];
 }
 
 interface Clock {
