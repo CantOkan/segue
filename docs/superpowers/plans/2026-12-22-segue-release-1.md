@@ -82,7 +82,7 @@ Tasks 1 and 3 need the owner's own accounts. **Stop and report after each.** Do 
 `.gitignore` covers `trial/out/`, `trial/.env`, `data/`, `.venv/`, `node_modules/`, `dist/`, `test-results/`.
 
 ```bash
-cd ~/projects/segue
+cd segue
 git init -b main
 git add .gitignore docs && git commit -m "docs: add design and release 1 plan"
 git switch -c release-1
