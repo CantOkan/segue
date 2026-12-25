@@ -27,7 +27,11 @@ export type SongTest = Shapes["SongTest"];
 export type VideoChoice = Shapes["VideoChoice"];
 
 const NOT_RUNNING = "Segue isn’t running. Start it again, then reload this page.";
+const TOO_LONG = "Segue didn’t answer for a minute. Reload the page and try again.";
 const UNREADABLE = "Segue gave an answer this page can’t read. Reload the page and try again.";
+
+/** Milliseconds. For a pasted link, Segue asks YouTube, and that alone can take 30 seconds. */
+const LONGEST_WAIT = 60_000;
 
 /** Something did not work. The message is meant for the user and is shown as it is. */
 export class ApiError extends Error {
@@ -41,19 +45,22 @@ export class ApiError extends Error {
 }
 
 async function request<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+  const limit = AbortSignal.timeout(LONGEST_WAIT);
   let response: Response;
   try {
     response = await fetch(`/api${path}`, {
       method,
+      signal: limit,
       ...(body !== undefined && {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       }),
     });
   } catch {
-    throw new ApiError(NOT_RUNNING, false);
+    throw new ApiError(limit.aborted ? TOO_LONG : NOT_RUNNING, false);
   }
   const answer: unknown = await response.json().catch(() => undefined);
+  if (answer === undefined && limit.aborted) throw new ApiError(TOO_LONG, false);
   if (!response.ok) throw new ApiError(detail(answer) ?? UNREADABLE, true);
   if (answer === undefined) throw new ApiError(UNREADABLE, true);
   return answer as T; // the shapes in types.ts come from the server itself
