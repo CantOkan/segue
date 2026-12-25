@@ -56,6 +56,21 @@ def test_migrations_match_models(tmp_path: Path) -> None:
         assert compare_metadata(context, Base.metadata) == []
 
 
+@pytest.mark.parametrize("name", ["really?", "50%", "%41", "a#b", "a&mode=memory", "ş ü", "a:b@c"])
+def test_the_folder_may_have_any_name(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, data = tmp_path / name / "backend", tmp_path / name / "data"
+    source.parent.mkdir()
+    source.symlink_to(db._BACKEND)  # without Docker, both can be in the same one
+    monkeypatch.setattr(db, "_BACKEND", source)
+    open_database(data / "segue.db")
+    open_database(data / "segue.db")
+    assert {file.name for file in data.iterdir()} <= {"segue.db", "segue.db-wal", "segue.db-shm"}
+    assert (data / "segue.db").stat().st_size > 0
+    assert [file.name for file in tmp_path.iterdir()] == [name]
+
+
 def test_data_survives_reopen(tmp_path: Path) -> None:
     path = tmp_path / "segue.db"
     factory = open_database(path)

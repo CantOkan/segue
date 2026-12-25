@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from cryptography.fernet import Fernet
 
+from segue import crypto
 from segue.config import Settings
 from segue.crypto import Vault
 from segue.errors import ConfigError, VaultError
@@ -58,6 +59,26 @@ def test_blob_that_cannot_be_opened_raises_clear_error(settings: Settings) -> No
 def test_existing_key_file_is_reused(settings: Settings) -> None:
     blob = Vault(settings).seal({"a": 1})
     assert Vault(settings).open(blob) == {"a": 1}
+
+
+@pytest.mark.parametrize("content", ["", "\n", "no key"])
+def test_a_key_file_that_is_empty_or_damaged_says_what_to_do(
+    settings: Settings, content: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(crypto.time, "sleep", lambda _: None)
+    key_file = settings.data_dir / "secret.key"
+    old = Vault(settings).seal({"a": 1})
+    key_file.write_text(content)
+    with pytest.raises(ConfigError) as caught:
+        Vault(settings)
+    assert str(caught.value) == (
+        f"its key file {key_file.absolute()} is empty or damaged. If you have a copy of the file, "
+        "put it back. Otherwise delete the file and start Segue again: it makes a new key, and "
+        "you sign in to Spotify and Google once more. Nothing else is lost."
+    )
+    key_file.unlink()  # what the message says
+    with pytest.raises(VaultError):
+        Vault(settings).open(old)
 
 
 def test_concurrent_starts_agree_on_one_complete_key(settings: Settings) -> None:

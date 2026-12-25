@@ -8,7 +8,7 @@ from typing import Any
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Engine, create_engine, event, update
+from sqlalchemy import URL, Engine, create_engine, event, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -33,7 +33,8 @@ def _set_pragmas(dbapi_connection: Any, _record: Any) -> None:
 
 def _migrate(engine: Engine) -> None:
     config = Config(str(_BACKEND / "alembic.ini"))
-    config.set_main_option("script_location", str(_BACKEND / "migrations"))
+    migrations = str(_BACKEND / "migrations").replace("%", "%%")  # which stands for "%" there
+    config.set_main_option("script_location", migrations)
     with engine.begin() as connection:
         config.attributes["connection"] = connection
         command.upgrade(config, "head")
@@ -52,7 +53,8 @@ def open_database(path: Path) -> sessionmaker[Session]:
     ensure_private_dir(path.parent)
     if not path.exists():
         os.close(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600))
-    engine = create_engine(f"sqlite:///{path}", hide_parameters=True)
+    # Not from a text: "?", "#" and "%" are part of the name of a folder, but not of an address.
+    engine = create_engine(URL.create("sqlite", database=str(path)), hide_parameters=True)
     event.listen(engine, "connect", _set_pragmas)
     _migrate(engine)
     factory = sessionmaker(engine, expire_on_commit=False)

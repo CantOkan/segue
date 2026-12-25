@@ -233,7 +233,7 @@ def test_exports(rig: Rig) -> None:
     assert as_csv.headers["content-type"].startswith("text/csv")
     assert as_csv.content.startswith(b"\xef\xbb\xbf")
     rows = list(csv.reader(io.StringIO(as_csv.content.decode("utf-8-sig"))))
-    assert rows[1][2] == "'=Dreams"
+    assert rows[1][3] == "'=Dreams"
 
 
 def test_unknown_export_format_is_refused(rig: Rig) -> None:

@@ -26,7 +26,16 @@ from segue.sources.base import ByHand, Library, ReadList, SourceSong
 from segue.worker.status import BEGUN
 
 _SEARCH = "https://music.youtube.com/search?q="
-_CSV_HEADER = ["list", "position", "title", "artists", "album", "spotify_id", "added_at"]
+_CSV_HEADER = [
+    "list",
+    "list_id",  # because lists can have the same name
+    "position",
+    "title",
+    "artists",
+    "album",
+    "spotify_id",
+    "added_at",
+]
 _FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
 
 
@@ -304,6 +313,7 @@ def export_csv(sessions: sessionmaker[Session]) -> str:
             writer.writerow(
                 [
                     _safe(source.name),
+                    _safe(source.spotify_id),
                     entry.position + 1,  # stored positions start at 0; people count from 1
                     _safe(track.title),
                     _safe("; ".join(track.artists)),

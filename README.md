@@ -221,6 +221,7 @@ docker compose logs --tail 20
 | `Cannot connect to the Docker daemon` or `failed to connect to the docker API` | Open Docker Desktop and wait until it is running. |
 | `no configuration file provided` | The terminal is in the wrong folder. Go to the one with `docker-compose.yml`. |
 | `address already in use` or `port is already allocated` | Another program uses port 8321. Close it, then start Segue again. The port can't be changed, because Spotify and Google know this address. |
+| `Segue cannot start: its key file` … `is empty or damaged` | Type `docker compose run --rm segue rm /data/secret.key`, then [start Segue again](#stop-start-restart). It makes a new key, and you sign in to Spotify and Google once more. Nothing else is lost. |
 
 ## The end
 

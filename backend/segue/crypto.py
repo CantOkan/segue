@@ -93,7 +93,11 @@ def _key_from_file(settings: Settings) -> bytes:
     try:
         Fernet(key)
     except ValueError:
-        raise ConfigError(f"The key file {path} is not a valid key.") from None
+        raise ConfigError(
+            f"its key file {path.absolute()} is empty or damaged. If you have a copy of the file, "
+            "put it back. Otherwise delete the file and start Segue again: it makes a new key, and "
+            "you sign in to Spotify and Google once more. Nothing else is lost."
+        ) from None
     return key
 
 

@@ -280,7 +280,7 @@ def test_an_empty_library(sessions: sessionmaker[Session]) -> None:
     assert save_library(sessions, library()) == 0
     assert export_json(sessions)["lists"] == []
     assert export_csv(sessions).splitlines() == [
-        "\ufefflist,position,title,artists,album,spotify_id,added_at"
+        "\ufefflist,list_id,position,title,artists,album,spotify_id,added_at"
     ]
 
 
@@ -327,9 +327,31 @@ def test_csv_keeps_turkish_characters_and_neutralises_formulas(
     text = export_csv(sessions)
     assert text.startswith("\ufeff")
     rows = list(csv.reader(io.StringIO(text.removeprefix("\ufeff"))))
-    assert rows[0] == ["list", "position", "title", "artists", "album", "spotify_id", "added_at"]
-    assert rows[1] == ["Çalma listesi", "1", "Şımarık", "Tarkan", "Ölürüm Sana", "t1", ""]
-    assert rows[2][2:5] == ["'=1+1", "'+evil", "'-minus"]
-    assert rows[3][2:5] == ["'@home", "'\tTab", "'\rReturn"]
-    assert rows[4][2:5] == ["Fine, with comma", "A; B", 'Say "hi"']
-    assert rows[4][6] == "2024-05-06T00:00:00+00:00"
+    songs = [dict(zip(rows[0], row, strict=True)) for row in rows[1:]]
+    assert songs[0] == {
+        "list": "Çalma listesi",
+        "list_id": "a",
+        "position": "1",
+        "title": "Şımarık",
+        "artists": "Tarkan",
+        "album": "Ölürüm Sana",
+        "spotify_id": "t1",
+        "added_at": "",
+    }
+    assert rows[2][3:6] == ["'=1+1", "'+evil", "'-minus"]
+    assert rows[3][3:6] == ["'@home", "'\tTab", "'\rReturn"]
+    assert rows[4][3:6] == ["Fine, with comma", "A; B", 'Say "hi"']
+    assert songs[3]["added_at"] == "2024-05-06T00:00:00+00:00"
+
+
+def test_csv_tells_two_lists_of_the_same_name_apart(sessions: sessionmaker[Session]) -> None:
+    mixes = [playlist("a", [song(1)], name="Mix"), playlist("b", [song(1)], name="Mix")]
+    save_library(sessions, library(liked([song(1)]), *mixes))
+    rows = list(csv.DictReader(io.StringIO(export_csv(sessions).removeprefix("\ufeff"))))
+    assert [(row["list"], row["list_id"], row["position"]) for row in rows] == [
+        ("Liked Songs", "liked", "1"),
+        ("Mix", "a", "1"),
+        ("Mix", "b", "1"),
+    ]
+    ids = [one["spotify_id"] for one in export_json(sessions)["lists"]]
+    assert ids == ["liked", "a", "b"]  # the same ones as in the other file
