@@ -602,6 +602,39 @@ describe("a refusal", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  test("above the list is over when its song is on the page again", async () => {
+    const { routes } = server(two);
+    routes["POST /review/1"] = () => {
+      routes["GET /review"] = two.review.slice(1);
+      return refuse(409, DECIDED);
+    };
+    const { user } = open("/needs-you");
+    await user.click(await screen.findByRole("radio", { name: /^Video 1a/ }));
+    await user.click(button("Use this match"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("already decided");
+    routes["GET /failures"] = [aFailedSong(1, "busy")]; // what the other window chose
+    send({ type: "song", id: 1, status: "failed" });
+    await screen.findByRole("button", { name: "Retry Tune 1" });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("is not on the row of a song that has gone to the other part meanwhile", async () => {
+    const { routes } = server(two);
+    routes["POST /review/1"] = () => {
+      routes["GET /review"] = two.review.slice(1);
+      routes["GET /failures"] = [aFailedSong(1, "busy")];
+      return refuse(409, DECIDED);
+    };
+    const { user } = open("/needs-you");
+    await user.click(await screen.findByRole("radio", { name: /^Video 1a/ }));
+    await user.click(button("Use this match"));
+    await screen.findByRole("button", { name: "Retry Tune 1" });
+    // But why the choice did not count is said.
+    const alert = await screen.findByRole("alert"); // the only one
+    expect(alert).toHaveTextContent("“Tune 1” was already decided in another window.");
+    expect(alert.closest("li")).toBeNull();
+  });
+
   test("of a retry stands above the list if the song is gone", async () => {
     const { routes } = server({ failed: [aFailedSong(1, "busy"), aFailedSong(2, "busy")] });
     routes["POST /failures/retry"] = () => {

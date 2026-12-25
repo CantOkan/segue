@@ -84,7 +84,9 @@ export function NeedsYou() {
     Promise.all(
       [...LISTS, queries.move].map(({ queryKey }) => client.invalidateQueries({ queryKey })),
     );
-  const { sent, send, forget } = useSent(askAgain);
+  const placeOf = (id: number) =>
+    LISTS.find(({ queryKey }) => has(client.getQueryData<Song[]>(queryKey) ?? [], id))?.queryKey[0];
+  const { sent, gone, send, forget } = useSent(askAgain, placeOf);
 
   const error = move.error ?? review.error ?? failures.error ?? skipped.error;
   if (error) {
@@ -133,11 +135,7 @@ export function NeedsYou() {
     if (hasFocus || ((wasOpen || !row) && isFocusNowhere)) setFocus({ id: next });
     void remove(id);
   };
-  const isIn =
-    ({ queryKey }: (typeof LISTS)[number], id: number) =>
-    () =>
-      has(client.getQueryData<Song[]>(queryKey) ?? [], id);
-  const decide = (place: (typeof LISTS)[number], song: Named, what: Decision) => {
+  const decide = (song: Named, what: Decision) => {
     const id = song.track_id;
     const after = songsAfter(id);
     if (openId === id) setOpen({ id, link, after });
@@ -148,7 +146,6 @@ export function NeedsYou() {
       onDone: () => {
         leave(id, after, { opensNext: true });
       },
-      isStillThere: isIn(place, id),
     });
   };
   const retry = (song: Named) => {
@@ -160,11 +157,9 @@ export function NeedsYou() {
       onDone: () => {
         leave(id, after, { opensNext: false });
       },
-      isStillThere: isIn(queries.failures, id),
     });
   };
-  const props = { openId: openId ?? undefined, sent, onOpen: openSong };
-  const gone = [...sent].filter(([, one]) => one.isGone);
+  const props = { openId: openId ?? undefined, sent, onOpen: openSong, onDecide: decide };
   const { state, cleaned_up: isOver } = move.data;
   const songs = toReview.length + failed.length;
   // The only part of the page needs no second title. Screen readers can still jump to it.
@@ -189,13 +184,7 @@ export function NeedsYou() {
           </h2>
           {toReview.some((song) => song.liked) && <p>{lateApproval}</p>}
           <SpotifyLogo />
-          <ReviewSongs
-            songs={toReview}
-            onDecide={(song, what) => {
-              decide(queries.review, song, what);
-            }}
-            {...props}
-          />
+          <ReviewSongs songs={toReview} {...props} />
         </section>
       )}
       {failed.length > 0 && (
@@ -205,9 +194,6 @@ export function NeedsYou() {
           </h2>
           <FailedSongs
             songs={failed}
-            onDecide={(song, what) => {
-              decide(queries.failures, song, what);
-            }}
             onRetry={retry}
             askAgain={askAgain}
             onAllRetried={forget}
@@ -219,14 +205,7 @@ export function NeedsYou() {
         <section className="needs-you" aria-labelledby="skipped">
           <h2 id="skipped">You skipped this song</h2>
           <SpotifyLogo />
-          <ReviewSongs
-            songs={reopened}
-            canSkip={false}
-            onDecide={(song, what) => {
-              decide(queries.skipped, song, what);
-            }}
-            {...props}
-          />
+          <ReviewSongs songs={reopened} canSkip={false} {...props} />
         </section>
       )}
       {byHand.data?.some((item) => !item.done) && (
