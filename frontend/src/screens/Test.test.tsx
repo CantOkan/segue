@@ -1,5 +1,5 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import type { Move, Shelf, SongTest } from "../api/client";
 import {
   CHANGED,
@@ -230,6 +230,7 @@ describe("during the test", () => {
   });
 
   test("a wait for tomorrow says when", async () => {
+    vi.setSystemTime("2026-12-24T09:00Z"); // the day before the reset in every time zone
     server({ state: "testing", waiting_for: "tomorrow" });
     open("/test");
     expect(await screen.findByText(/^Today’s songs are done\. The next 5 start/)).toBeVisible();

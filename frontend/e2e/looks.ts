@@ -45,12 +45,8 @@ async function axeFindings(page: Page): Promise<string[]> {
   const findings = violations.flatMap(described);
   for (const { id, nodes } of incomplete) {
     for (const { target } of nodes) {
-      // Something can lie over it, like the bar at the end of a window. Free of that, axe decides.
       const element = page.locator(target.join());
-      await element.evaluate((one) => {
-        one.scrollIntoView({ block: "center" });
-      });
-      const again = await new AxeBuilder({ page }).include(target.join()).withRules(id).analyze();
+      const again = await lookAgain(page, id, target.join());
       findings.push(...again.violations.flatMap(described));
       if (again.incomplete.length === 0 && again.passes.length + again.violations.length > 0) {
         continue;
@@ -71,6 +67,22 @@ async function axeFindings(page: Page): Promise<string[]> {
   return findings;
 }
 
+/** Something can lie over the element, like the bar at the end of a window: not so in the middle of
+ * it. Or the element is in that bar, which then lies over something else: not so at the end of the
+ * page. Free of that, axe decides. */
+async function lookAgain(page: Page, rule: string, target: string): Promise<Results> {
+  const look = () => new AxeBuilder({ page }).include(target).withRules(rule).analyze();
+  await page.locator(target).evaluate((one) => {
+    one.scrollIntoView({ block: "center" });
+  });
+  const inTheMiddle = await look();
+  if (inTheMiddle.incomplete.length === 0) return inTheMiddle;
+  await page.evaluate(() => {
+    window.scrollTo(0, document.documentElement.scrollHeight);
+  });
+  return look();
+}
+
 function described({ id, nodes }: Result): string[] {
   return nodes.map((node) => {
     const reasons = [...node.any, ...node.all, ...node.none].map((one) => one.message);
@@ -78,7 +90,8 @@ function described({ id, nodes }: Result): string[] {
   });
 }
 
-type Result = Awaited<ReturnType<AxeBuilder["analyze"]>>["violations"][number];
+type Results = Awaited<ReturnType<AxeBuilder["analyze"]>>;
+type Result = Results["violations"][number];
 
 /** The page itself, or a part of it. */
 function whatScrolls(page: Page): Promise<string[]> {

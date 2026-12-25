@@ -320,8 +320,7 @@ async def test_a_pause_ends_the_wait_for_tomorrow(rig: AppRig) -> None:
     await rig.asleep()
     assert (await rig.get("/migration"))["waiting_for"] == "tomorrow"
     assert (await rig.post("/migration/pause"))["waiting_for"] is None
-    await until(lambda: rig._napping == 0)
-    assert rig.app.state.runner.waiting_for is None
+    await until(lambda: rig.app.state.runner.waiting_for is None)  # not at once: it wakes up first
     await rig.post("/migration/resume")
     await rig.asleep()
     move = await rig.get("/migration")

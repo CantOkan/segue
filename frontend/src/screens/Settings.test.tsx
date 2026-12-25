@@ -56,7 +56,7 @@ test("Settings shows today's usage and the second-project warning", async () => 
   });
   expect(
     await screen.findByText(
-      `61 of 100 searches and 120 of 196 likes and additions used today. Both start again at ${time.replace(/^0/, "")}.`,
+      `61 of 100 searches and 120 of 196 likes and additions used today. Both start again at ${time}.`,
     ),
   ).toBeVisible();
   expect(
