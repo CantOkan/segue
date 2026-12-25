@@ -113,8 +113,8 @@ test("the reasons to keep Spotify", () => {
 test("the songs that are left", () => {
   expect(leftTitle(1)).toBe("The song that is left");
   expect(leftTitle(12)).toBe("The 12 songs that are left");
-  expect(whyLeft({ status: "failed", reason: "The video was removed." })).toBe(
-    "The video was removed.",
+  expect(whyLeft({ status: "failed", reason: "Removed from YouTube." })).toBe(
+    "Removed from YouTube.",
   );
   expect(whyLeft({ status: "failed", reason: null })).toBe("Could not be moved.");
   expect(whyLeft({ status: "review", reason: null })).toBe(

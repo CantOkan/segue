@@ -78,7 +78,7 @@ const button = (name: string) => screen.getByRole("button", { name });
 test("Finished shows songs moved, songs left with reasons, and whether Spotify was checked again", async () => {
   const shelf = aShelf(["moved", "failed", "moved", "review", "skipped", "review"]);
   const failed = shelf.boards[0]?.songs[1];
-  if (failed) failed.reason = "The video was removed.";
+  if (failed) failed.reason = "Removed from YouTube.";
   server(shelf, { spotify_checked: false });
   open("/");
   expect(await title()).toHaveTextContent("2 of 6 songs are in YouTube Music.");
@@ -94,7 +94,7 @@ test("Finished shows songs moved, songs left with reasons, and whether Spotify w
     "Tune 4 Paper Lanterns",
     "Tune 6 Paper Lanterns",
   ]);
-  expect(rows("The video was removed.")).toEqual(["Tune 2 Paper Lanterns"]);
+  expect(rows("Removed from YouTube.")).toEqual(["Tune 2 Paper Lanterns"]);
   expect(rows("Skipped by you.")).toEqual(["Tune 5 Paper Lanterns"]);
   expect(left.getByRole("link", { name: "Tune 5" })).toHaveAttribute("href", "/needs-you#song-5");
 });

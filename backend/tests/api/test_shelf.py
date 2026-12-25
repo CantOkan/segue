@@ -107,7 +107,7 @@ async def test_each_song_has_its_status_and_a_reason(rig: AppRig) -> None:
         )
     ]
     reasons = [one["reason"] for one in shelf["boards"][0]["songs"]]
-    assert reasons == [None, "Likes are turned off for this video.", None, None, None]
+    assert reasons == [None, "The uploader has turned likes off.", None, None, None]
     assert (shelf["moved"], shelf["total"], shelf["finishes_at"]) == (1, 5, None)
 
 

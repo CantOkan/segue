@@ -23,7 +23,7 @@ from segue.targets.base import Target
 from segue.worker.left_copies import forget_removed_videos
 
 _CHUNK = 500
-_LIKES_ARE_OFF = "Likes are turned off for this video. Choose another match instead."
+_LIKES_ARE_OFF = "The uploader has turned likes off. Choose another match instead."
 
 
 async def retry(

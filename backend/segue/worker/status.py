@@ -76,24 +76,26 @@ def begun_songs(session: Session) -> set[int]:
     return {track_id for track_id in begun if track_id is not None}  # None: a new playlist
 
 
+# The interface shows each of these once, above all songs that failed for it. So they speak neither
+# of "the song" nor of "this video".
 _REASONS: dict[ErrorKind, str] = {
     "busy": "YouTube did not respond.",
     "allowance": "Today's YouTube allowance is used up.",
     "signed_out": "Segue is no longer signed in to YouTube.",
     "no_channel": "Your Google account has no YouTube channel.",
-    "video_removed": "The video was removed.",
-    "rating_disabled": "Likes are turned off for this video.",
+    "video_removed": "Removed from YouTube.",
+    "rating_disabled": "The uploader has turned likes off.",
     "playlist_full": "The YouTube playlist is full.",
     "playlist_gone": "The YouTube playlist no longer exists.",
-    "already_there": "The video is already there.",
-    "not_found_at_check": "The song was missing on YouTube at the final check.",
+    "already_there": "Already on YouTube.",
+    "not_found_at_check": "Missing on YouTube at the final check.",
     "unknown": "YouTube answered in a way Segue does not understand.",
 }
 _PLAYLIST_REASONS: dict[ErrorKind, str] = {
     "playlist_full": "The YouTube playlist “{}” is full.",
     "playlist_gone": "The YouTube playlist “{}” no longer exists.",
-    "already_there": "The video is already in the YouTube playlist “{}”.",
-    "not_found_at_check": "The song was missing in “{}” at the final check.",
+    "already_there": "Already in the YouTube playlist “{}”.",
+    "not_found_at_check": "Missing in “{}” at the final check.",
 }
 
 
@@ -105,14 +107,14 @@ def failure_text(kind: ErrorKind, playlist: str | None, *, is_repeat: bool = Fal
     if playlist is None:
         return _REASONS[kind]
     if is_repeat and kind != "playlist_gone":  # otherwise no copy is left
-        copy = f"One more copy of this song is not in “{playlist}” yet."
+        copy = f"One more copy is not in “{playlist}” yet."
         if kind == "not_found_at_check":
             return copy
         cause = _PLAYLIST_REASONS.get(kind, _REASONS[kind]).format(playlist)
         return f"{cause} {copy}"
     if kind in _PLAYLIST_REASONS:
         return _PLAYLIST_REASONS[kind].format(playlist)
-    return f"{_REASONS[kind]} The song is not in “{playlist}” yet."
+    return f"{_REASONS[kind]} Not in “{playlist}” yet."
 
 
 @dataclass(frozen=True)

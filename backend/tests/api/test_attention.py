@@ -70,7 +70,7 @@ async def test_choosing_another_match_replaces_failed_video(rig: AppRig) -> None
     (failed,) = await rig.get("/failures")
     assert (failed["title"], failed["artists"]) == ("Tune 1", [ARTIST])
     assert failed["reasons"] == [
-        {"kind": "rating_disabled", "text": "Likes are turned off for this video."}
+        {"kind": "rating_disabled", "text": "The uploader has turned likes off."}
     ]
     assert (failed["duration_s"], failed["candidates"]) == (210, [])  # not that video again
 
@@ -355,8 +355,7 @@ async def test_a_missing_copy_is_named_as_one(rig: AppRig) -> None:
     await rig.until_state("test_check")
     (failed,) = await rig.get("/failures")
     assert [one["text"] for one in failed["reasons"]] == [
-        "YouTube answered in a way Segue does not understand. "
-        "One more copy of this song is not in “Mix” yet."
+        "YouTube answered in a way Segue does not understand. One more copy is not in “Mix” yet."
     ]
 
 
@@ -551,7 +550,7 @@ async def test_retry_leaves_out_what_cannot_work(rig: AppRig) -> None:
     assert await rig.post("/failures/retry", {"track_ids": []}) == {"songs": 0, "left_out": 0}
     assert await rig.state() == "finished"
     sentence = await rig.refusal("/failures/retry", {"track_ids": [failures[0]["track_id"]]})
-    assert sentence == "Likes are turned off for this video. Choose another match instead."
+    assert sentence == "The uploader has turned likes off. Choose another match instead."
     for ids in ([999], [2**70], [-1], ["1"], None):
         await rig.refusal("/failures/retry", {"track_ids": ids}, 422)
 

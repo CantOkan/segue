@@ -1,3 +1,4 @@
+import re
 from collections.abc import Iterator
 from itertools import count
 from pathlib import Path
@@ -14,7 +15,7 @@ from segue.worker.status import failure_text, failures_of_songs, song_status, so
 
 def test_failure_text() -> None:
     assert failure_text("busy", None) == "YouTube did not respond."
-    assert failure_text("video_removed", None) == "The video was removed."
+    assert failure_text("video_removed", None) == "Removed from YouTube."
     assert failure_text("playlist_full", "Road trip") == "The YouTube playlist “Road trip” is full."
     assert (
         failure_text("playlist_gone", "Road trip")
@@ -31,11 +32,22 @@ def test_every_failure_has_a_plain_sentence(kind: ErrorKind, playlist: str | Non
     assert ("Road trip" in text) == (playlist is not None)  # a failed entry names its playlist
 
 
+@pytest.mark.parametrize("is_repeat", [False, True])
+@pytest.mark.parametrize("playlist", [None, "Road trip"])
+@pytest.mark.parametrize("kind", get_args(ErrorKind))
+def test_a_reason_fits_one_song_and_many(
+    kind: ErrorKind, playlist: str | None, is_repeat: bool
+) -> None:
+    """The interface shows it once above all songs that failed for it."""
+    text = failure_text(kind, playlist, is_repeat=is_repeat)
+    assert not re.search(r"\b(the|this) (song|video)\b", text, re.IGNORECASE)
+
+
 def test_a_missing_repeat_does_not_say_that_the_song_is_missing() -> None:
     def text(kind: ErrorKind) -> str:
         return failure_text(kind, "Mix", is_repeat=True)
 
-    copy = "One more copy of this song is not in “Mix” yet."
+    copy = "One more copy is not in “Mix” yet."
     assert text("busy") == f"YouTube did not respond. {copy}"
     assert text("playlist_full") == f"The YouTube playlist “Mix” is full. {copy}"
     assert text("not_found_at_check") == copy

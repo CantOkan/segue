@@ -113,7 +113,7 @@ test("every reason for a pause is said in a sentence", () => {
     "Something unexpected went wrong 10 times in a row. Resume to go on.",
   );
   expect(copy.pauseReason("video_removed", true)).toBe(
-    "10 songs in a row failed because the video was removed. Resume to go on with the next songs.",
+    "10 songs in a row failed because their videos were removed. Resume to go on with the next songs.",
   );
 });
 

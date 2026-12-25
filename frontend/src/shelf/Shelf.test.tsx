@@ -477,7 +477,7 @@ describe("when a spine moves to another board", () => {
 
 describe("as a list", () => {
   test("Show as a list gives a table with the same songs", async () => {
-    server({ "GET /migration/shelf": withSong(103, { reason: "The video was removed." }) });
+    server({ "GET /migration/shelf": withSong(103, { reason: "Removed from YouTube." }) });
     const { user } = open("/");
     await user.click(await screen.findByRole("button", { name: "Show as a list" }));
     const table = within(await screen.findByRole("table", { name: "Songs by day" }));
@@ -491,7 +491,7 @@ describe("as a list", () => {
     const rows = table.getAllByRole("row").slice(1);
     expect(rows).toHaveLength(292);
     expect(rows[100]).toHaveTextContent(/^TodayCreepRadioheadMoved$/);
-    expect(rows[102]).toHaveTextContent(/FailedThe video was removed\.$/);
+    expect(rows[102]).toHaveTextContent(/FailedRemoved from YouTube\.$/);
     expect(screen.getByRole("button", { name: "Show as a shelf" })).toHaveFocus();
     expect(screen.getAllByRole("img", { name: "Spotify" })).toHaveLength(1);
   });

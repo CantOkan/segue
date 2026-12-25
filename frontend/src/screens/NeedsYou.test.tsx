@@ -292,8 +292,8 @@ describe("songs that failed", () => {
     ]);
     expect(rows).toEqual([
       ["YouTube did not respond.", ["Retry Tune 1"]],
-      ["The video was removed.", ["Choose another match for Tune 2"]],
-      ["Likes are turned off for this video.", ["Choose another match for Tune 3"]],
+      ["Removed from YouTube.", ["Choose another match for Tune 2"]],
+      ["The uploader has turned likes off.", ["Choose another match for Tune 3"]],
     ]);
     expect(failed.getByText("Ada Merritt, Niko Papadakis")).toBeVisible();
     expect(screen.queryByRole("region", { name: "To review" })).not.toBeInTheDocument();

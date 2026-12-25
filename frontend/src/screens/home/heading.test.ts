@@ -146,7 +146,7 @@ describe("while it is paused", () => {
       lead: `Resume to go on. ${PROGRESS}`,
     });
     expect(heading({ state: "paused", pause_reason: "rating_disabled" })).toEqual({
-      title: "10 songs in a row failed because likes are turned off for the video.",
+      title: "10 songs in a row failed because the uploaders have turned likes off.",
       lead: `Resume to go on with the next songs. ${PROGRESS}`,
     });
   });

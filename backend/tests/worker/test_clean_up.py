@@ -284,10 +284,10 @@ async def test_an_old_answer_of_google_is_not_in_a_later_report(
 @pytest.mark.parametrize(
     "failures,text",
     [
-        (["like video_removed"], "The video was removed."),
+        (["like video_removed"], "Removed from YouTube."),
         (
             ["like video_removed", "Mix video_removed", "More video_removed"],
-            "The video was removed. The song is not in “More”. A copy is missing in “Mix”.",
+            "Removed from YouTube. The song is not in “More”. A copy is missing in “Mix”.",
         ),
         (["Mix busy"], "YouTube did not respond. A copy is missing in “Mix”."),
         (["Mix busy", "Mix busy"], "YouTube did not respond. The song is not in “Mix”."),
@@ -297,13 +297,13 @@ async def test_an_old_answer_of_google_is_not_in_a_later_report(
         ),
         (
             ["like rating_disabled", "Mix busy", "More unknown"],
-            "Likes are turned off for this video. YouTube did not respond. "
+            "The uploader has turned likes off. YouTube did not respond. "
             "YouTube answered in a way Segue does not understand. "
             "The song is not in “More”. A copy is missing in “Mix”.",
         ),
         (
             ["like not_found_at_check", "Mix not_found_at_check"],
-            "The song was missing on YouTube at the final check. A copy is missing in “Mix”.",
+            "Missing on YouTube at the final check. A copy is missing in “Mix”.",
         ),
         (
             ["Mix playlist_gone", "More playlist_full", "Mix playlist_gone"],
@@ -382,7 +382,7 @@ async def test_songs_that_were_not_moved_go_on_the_by_hand_list(rig: Rig) -> Non
     await clean_up(rig.sessions, rig.sign_ins, rig.clock)
     assert {name: detail for _, name, detail, _ in by_hand(rig)} == {
         "Unsure": f"{ARTIST} · {NOT_CHOSEN}",
-        "Refused": f"{ARTIST} · Likes are turned off for this video.",
+        "Refused": f"{ARTIST} · The uploader has turned likes off.",
         "Skipped": f"{ARTIST} · You skipped this song.",
         "Never found": f"{ARTIST} · YouTube answered in a way Segue does not understand.",
         "Full": f"{ARTIST} · The YouTube playlist “Mix” is full. "

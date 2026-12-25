@@ -248,8 +248,8 @@ export function aReviewSong(id: number, changes: Partial<ReviewSong> = {}): Revi
 
 const REASONS = {
   busy: "YouTube did not respond.",
-  video_removed: "The video was removed.",
-  rating_disabled: "Likes are turned off for this video.",
+  video_removed: "Removed from YouTube.",
+  rating_disabled: "The uploader has turned likes off.",
 };
 
 export function aFailedSong(

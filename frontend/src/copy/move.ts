@@ -92,8 +92,8 @@ const ARTISTS_ONLY =
 
 /** Causes that lie in the songs. The others pass by themselves. */
 const SONGS_FAIL: Partial<Record<NonNullable<Move["pause_reason"]>, string>> = {
-  video_removed: "the video was removed",
-  rating_disabled: "likes are turned off for the video",
+  video_removed: "their videos were removed",
+  rating_disabled: "the uploaders have turned likes off",
   playlist_full: "the YouTube playlist is full",
   playlist_gone: "the YouTube playlist no longer exists",
 };
