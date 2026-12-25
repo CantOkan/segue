@@ -69,8 +69,8 @@ test of 5 songs.
    The first time takes a few minutes, because Docker downloads what Segue is built from.
 5. Open <http://127.0.0.1:8321> in your browser. This address works on your computer only.
 
-Segue now shows two forms, "Spotify" and "Google". The next two sections are the same steps in more
-words.
+Segue now shows the steps for Spotify, and after them those for Google. The next two sections are the
+same steps in more words.
 
 ## Connect Spotify
 

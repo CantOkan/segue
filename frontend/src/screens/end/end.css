@@ -1,7 +1,7 @@
 .end dialog {
   width: min(620px, calc(100vw - 32px));
   max-width: none;
-  margin: auto auto auto clamp(16px, 4vw, 56px); /* in the column of the page */
+  margin: auto;
   padding: 20px 24px 26px;
   border: solid var(--ink);
   border-width: 4px 0 1px;

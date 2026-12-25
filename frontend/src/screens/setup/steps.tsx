@@ -3,6 +3,7 @@ import { redirectAddress } from "../../api/client";
 import { googleAccount, keepPremium } from "../../copy/limits";
 import { CopyLine } from "../../ui/CopyLine";
 import { OutsideLink } from "../../ui/OutsideLink";
+import { FormValues, IfItFails, Step } from "./Step";
 
 interface Props {
   /** The fields for the client ID and, for Google, the secret. */
@@ -19,39 +20,41 @@ export const GOOGLE_CLIENTS = "https://console.cloud.google.com/auth/clients";
 export function SpotifySteps({ fields, connect }: Props) {
   return (
     <>
-      <p>
-        Segue reads your library now and once more at the end, and Spotify only allows that with
-        Premium. {keepPremium}
-      </p>
+      <p>{keepPremium} Without it, Spotify doesn’t let Segue read your library.</p>
       <ol className="steps">
-        <li>
+        <Step title="Create an app on Spotify">
           <p>
-            Open <OutsideLink href={DASHBOARD}>Spotify’s developer dashboard</OutsideLink> and sign
-            in. If Spotify asks, accept its terms and confirm your email address. Then choose
-            “Create app”.
+            Sign in and choose “Create app”. If Spotify asks, accept its terms and confirm your
+            email address.
           </p>
-        </li>
-        <li>
+          <OutsideLink className="button outside" href={DASHBOARD}>
+            Open Spotify’s developer dashboard
+          </OutsideLink>
+        </Step>
+        <Step title="Fill in the form">
+          <FormValues
+            values={[
+              ["App name", "Any name you like"],
+              ["App description", "Anything you like"],
+              ["Redirect URIs", <CopyLine value={redirectAddress("spotify")} what="address" />],
+              ["APIs, if Spotify asks", "Web API"],
+            ]}
+          />
           <p>
-            Enter any name and description. Paste this address under “Redirect URIs” and choose
-            “Add”.
+            After you paste the address, choose “Add”. Then agree to the terms and choose “Save”.
           </p>
-          <CopyLine value={redirectAddress("spotify")} what="address" />
-        </li>
-        <li>
-          <p>
-            If Spotify asks which APIs you will use, choose “Web API”. Agree to the terms and choose
-            “Save”. Spotify shows your new app. Copy its “Client ID” and paste it here.
-          </p>
+        </Step>
+        <Step title="Paste the client ID">
+          <p>Spotify now shows your new app, with its “Client ID”.</p>
           {fields}
-        </li>
-        <li>
-          <p>
-            Spotify will ask for your permission, then send you back here. If Spotify shows an error
-            instead, compare the address and the client ID with those of your Spotify app.
-          </p>
+        </Step>
+        <Step title="Connect">
+          <p>Spotify asks for your permission, then sends you back here.</p>
           {connect}
-        </li>
+          <IfItFails service="Spotify">
+            Compare the address and the client ID with those of your Spotify app.
+          </IfItFails>
+        </Step>
       </ol>
     </>
   );
@@ -62,47 +65,51 @@ export function GoogleSteps({ fields, connect }: Props) {
     <>
       <p>YouTube Music is part of Google, so this is where you let Segue add your songs.</p>
       <ol className="steps">
-        <li>
-          <p>
-            Open <OutsideLink href={PERSONAL_APP}>Google’s setup for personal apps</OutsideLink>, with
-            the Google account you use for YouTube Music.
-          </p>
-        </li>
-        <li>
-          <p>
-            Choose “Web application” as the application type. Add this address under “Authorized
-            redirect URIs”.
-          </p>
-          <CopyLine value={redirectAddress("youtube")} what="address" />
-        </li>
-        <li>
-          <p>
-            If there is a box for AI-powered agents, leave it empty. Agree to the terms and choose
-            “Continue”. Google shows a client ID and a client secret. Paste both here, and leave
-            Google’s window open until Google is connected.
-          </p>
+        <Step title="Open Google’s setup">
+          <p>Sign in with the Google account you use for YouTube Music.</p>
+          <OutsideLink className="button outside" href={PERSONAL_APP}>
+            Open Google’s setup for personal apps
+          </OutsideLink>
+        </Step>
+        <Step title="Fill in the form">
+          <FormValues
+            values={[
+              ["Application type", "Web application"],
+              [
+                "Authorized redirect URIs",
+                <CopyLine value={redirectAddress("youtube")} what="address" />,
+              ],
+              ["Box for AI-powered agents", "Leave it empty"],
+            ]}
+          />
+          <p>Then agree to the terms and choose “Continue”.</p>
+        </Step>
+        <Step title="Paste the client ID and the client secret">
+          <p>Google now shows both. Leave Google’s window open until Google is connected.</p>
           {fields}
-        </li>
-        <li>
+        </Step>
+        <Step title="Switch on access to YouTube">
           <p>
-            Open <OutsideLink href={YOUTUBE_API}>YouTube Data API v3</OutsideLink> and choose
-            “Enable”. Without it, connecting fails. The project named at the top of that page must be
-            the one you just made. Google calls it{" "}
+            Open the page of the YouTube Data API and choose “Enable”. Without it, connecting fails.
+            The project named at the top of that page must be the one you just made. Google calls it{" "}
             <span className="whole">“personal-mode-app”</span> unless you chose another name.
           </p>
-        </li>
-        <li>
+          <OutsideLink className="button outside" href={YOUTUBE_API}>
+            Open YouTube Data API v3
+          </OutsideLink>
+        </Step>
+        <Step title="Connect">
           <p>{googleAccount}</p>
           <p>
-            Google will ask whether Segue may manage your YouTube account. Segue only adds likes and
+            Google asks whether Segue may manage your YouTube account. Segue only adds likes and
             playlists. It never removes anything.
           </p>
-          <p>
-            If Google shows an error instead, compare the address and the client ID with those of
-            your Google app. A new address can take a few minutes to work, sometimes longer.
-          </p>
           {connect}
-        </li>
+          <IfItFails service="Google">
+            Compare the address and the client ID with those of your Google app. A new address can
+            take a few minutes to work, sometimes longer.
+          </IfItFails>
+        </Step>
       </ol>
     </>
   );

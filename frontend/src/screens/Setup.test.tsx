@@ -36,16 +36,71 @@ function server(more: Record<string, unknown> = {}) {
 }
 
 const part = (name: "Spotify" | "Google") => screen.findByRole("region", { name });
+
+/** Google's steps are closed as long as Spotify comes first. */
+async function openGoogle(user: UserEvent) {
+  const google = await part("Google");
+  await user.click(within(google).getByRole("button", { name: "Show the steps for Google" }));
+  return google;
+}
 const title = () => screen.getByRole("heading", { level: 1 }).textContent;
 
 beforeEach(() => {
   vi.mocked(leaveFor).mockReset();
 });
 
+describe("one service after the other", () => {
+  test("Google's steps wait until Spotify is connected", async () => {
+    server();
+    open("/setup");
+    expect(within(await part("Spotify")).getByLabelText("Client ID")).toBeVisible();
+    const google = await part("Google");
+    expect(google).toHaveTextContent("This comes after Spotify.");
+    expect(within(google).queryByLabelText("Client ID")).not.toBeInTheDocument();
+    expect(google).not.toHaveTextContent(YOUTUBE_ADDRESS);
+  });
+
+  test("who wants to can open them, and close them again", async () => {
+    server();
+    const { user } = open("/setup");
+    const google = within(await openGoogle(user));
+    expect(google.getByLabelText("Client secret")).toBeVisible();
+    const toggle = google.getByRole("button", { name: "Hide the steps for Google" });
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(toggle).toHaveFocus();
+    await user.click(toggle);
+    expect(google.queryByLabelText("Client secret")).not.toBeInTheDocument();
+    expect(google.getByRole("button", { name: "Show the steps for Google" })).toHaveFocus();
+  });
+
+  test("once Spotify is connected they are open, without a button", async () => {
+    server({ "GET /connections": [spotify, noGoogle] });
+    open("/setup");
+    const google = await part("Google");
+    expect(within(google).getByLabelText("Client secret")).toBeVisible();
+    expect(google).not.toHaveTextContent("This comes after Spotify.");
+    expect(within(google).queryByRole("button", { name: /the steps/ })).not.toBeInTheDocument();
+  });
+
+  test("every step has a name", async () => {
+    server({ "GET /connections": [spotify, noGoogle] });
+    open("/setup");
+    const google = within(await part("Google"));
+    expect(google.getAllByRole("heading", { level: 3 }).map((one) => one.textContent)).toEqual([
+      "Open Google’s setup",
+      "Fill in the form",
+      "Paste the client ID and the client secret",
+      "Switch on access to YouTube",
+      "Connect",
+    ]);
+  });
+});
+
 describe("the steps", () => {
   test("Setup shows both redirect addresses with a copy button", async () => {
     server();
     const { user } = open("/setup");
+    await openGoogle(user);
     const write = vi.spyOn(navigator.clipboard, "writeText");
     for (const [name, address] of [
       ["Spotify", SPOTIFY_ADDRESS],
@@ -109,20 +164,20 @@ describe("the steps", () => {
 
   test("Setup says to keep Spotify Premium and which Google account to use", async () => {
     server();
-    open("/setup");
+    const { user } = open("/setup");
     expect(await part("Spotify")).toHaveTextContent(
       "Keep Spotify Premium until the final check is done.",
     );
-    expect(await part("Google")).toHaveTextContent(
+    expect(await openGoogle(user)).toHaveTextContent(
       "Sign in with the Google account that created the project. Other accounts won’t work.",
     );
   });
 
   test("the YouTube API must be enabled, and the pages open next to this one", async () => {
     server();
-    open("/setup");
-    const google = within(await part("Google"));
-    const link = google.getByRole("link", { name: /^YouTube Data API v3/ });
+    const { user } = open("/setup");
+    const google = within(await openGoogle(user));
+    const link = google.getByRole("link", { name: /^Open YouTube Data API v3/ });
     expect(link).toHaveAttribute(
       "href",
       "https://console.cloud.google.com/apis/library/youtube.googleapis.com",
@@ -135,22 +190,24 @@ describe("the steps", () => {
 
   test("they cover what the two services may ask or show on the way", async () => {
     server();
-    open("/setup");
+    const { user } = open("/setup");
     const spotifyPart = await part("Spotify");
     expect(spotifyPart).toHaveTextContent(
       "If Spotify asks, accept its terms and confirm your email address.",
     );
+    const values = (section: HTMLElement) =>
+      within(section)
+        .getAllByRole("term")
+        .map((one) => [one.textContent, one.nextElementSibling?.textContent]);
+    expect(values(spotifyPart)).toContainEqual(["APIs, if Spotify asks", "Web API"]);
     expect(spotifyPart).toHaveTextContent(
-      "If Spotify asks which APIs you will use, choose “Web API”.",
+      /If Spotify shows an error\s*Compare the address and the client ID with those of your Spotify app\./,
     );
-    expect(spotifyPart).toHaveTextContent(
-      "If Spotify shows an error instead, compare the address and the client ID with those of your Spotify app.",
-    );
-    const googlePart = await part("Google");
-    expect(googlePart).toHaveTextContent("If there is a box for AI-powered agents, leave it empty.");
-    expect(googlePart).toHaveTextContent("leave Google’s window open until Google is connected");
+    const googlePart = await openGoogle(user);
+    expect(values(googlePart)).toContainEqual(["Box for AI-powered agents", "Leave it empty"]);
+    expect(googlePart).toHaveTextContent("Leave Google’s window open until Google is connected.");
     expect(googlePart).toHaveTextContent(
-      "If Google shows an error instead, compare the address and the client ID with those of your Google app. A new address can take a few minutes to work, sometimes longer.",
+      /If Google shows an error\s*Compare the address and the client ID with those of your Google app\. A new address can take a few minutes to work, sometimes longer\./,
     );
   });
 
@@ -203,7 +260,7 @@ describe("connecting", () => {
   test("Google needs both keys, and the browser keeps neither", async () => {
     const { asked } = server({ "POST /connect/youtube": { open: "https://google.example/a" } });
     const { user, queries } = open("/setup");
-    const section = within(await part("Google"));
+    const section = within(await openGoogle(user));
     const id = section.getByLabelText("Client ID");
     const secret = section.getByLabelText("Client secret");
     expect(secret).toHaveAttribute("type", "password");
@@ -230,7 +287,7 @@ describe("connecting", () => {
   test("the secret can be shown", async () => {
     server();
     const { user } = open("/setup");
-    const section = within(await part("Google"));
+    const section = within(await openGoogle(user));
     const show = section.getByRole("button", { name: "Show client secret" });
     await user.click(show);
     expect(section.getByLabelText("Client secret")).toHaveAttribute("type", "text");
@@ -241,7 +298,7 @@ describe("connecting", () => {
   test("an empty field says what is missing and gets the focus", async () => {
     const { asked } = server();
     const { user } = open("/setup");
-    const section = within(await part("Google"));
+    const section = within(await openGoogle(user));
     const connect = section.getByRole("button", { name: "Connect Google" });
     await user.click(connect);
     const id = section.getByLabelText("Client ID");
@@ -274,7 +331,7 @@ describe("connecting", () => {
       return Promise.reject(new TypeError("Failed to fetch"));
     };
     const { user } = open("/setup");
-    const section = within(await part("Google"));
+    const section = within(await openGoogle(user));
     await user.type(section.getByLabelText("Client ID"), "my-id");
     await user.type(section.getByLabelText("Client secret"), "my-secret{Enter}");
     expect(await section.findByRole("alert")).toHaveTextContent("Segue isn’t running.");
@@ -304,7 +361,7 @@ describe("connecting", () => {
         ...more,
       });
       const { user } = open("/setup");
-      const google = within(await part("Google"));
+      const google = within(await openGoogle(user));
       const fields = [google.getByLabelText("Client ID"), google.getByLabelText("Client secret")];
       for (const [index, key] of keys.entries()) {
         if (key !== "") await user.type(fields[index] as HTMLElement, key);

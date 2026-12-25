@@ -19,12 +19,14 @@ interface Props {
   /** The one h1. It says what is going on, not what the page is called. */
   title: string;
   lead?: ReactNode;
+  /** A short way with little on it: a narrow column with the heading in the middle. */
+  isNarrow?: boolean;
   /** Stands above the heading. */
   above?: ReactNode;
   children?: ReactNode;
 }
 
-export function Page({ title, lead, above, children }: Props) {
+export function Page({ title, lead, isNarrow = false, above, children }: Props) {
   const { pathname } = useLocation();
   const heading = useRef<HTMLHeadingElement>(null);
   const lastPageRef = useContext(LastPage);
@@ -47,7 +49,7 @@ export function Page({ title, lead, above, children }: Props) {
   });
 
   return (
-    <div className="page">
+    <div className={isNarrow ? "page narrow" : "page"}>
       <a
         className="skip"
         href="#content"

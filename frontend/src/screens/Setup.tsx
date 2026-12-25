@@ -35,7 +35,7 @@ export function Setup() {
     );
   }
   return (
-    <Page {...heading(connections.data, isChoosing, library.data)}>
+    <Page isNarrow {...heading(connections.data, isChoosing, library.data)}>
       <SignInProblem />
       {connections.data.map((one) => (
         <Part
@@ -43,6 +43,7 @@ export function Setup() {
           connection={one}
           form={one.service === "spotify" ? spotifyForm : googleForm}
           otherForm={one.service === "spotify" ? googleForm : spotifyForm}
+          isLater={isLater(one, connections.data)}
         />
       ))}
       {error && <Notice>{error.message}</Notice>}
@@ -59,6 +60,12 @@ export function Setup() {
       )}
     </Page>
   );
+}
+
+/** One thing at a time: Google comes after Spotify, unless somebody has begun with Google. */
+function isLater(one: Connection, all: Connection[]): boolean {
+  const first = all[0];
+  return one !== first && first?.status === null && one.status === null && !one.has_keys;
 }
 
 /** What is going on, and what comes next. */
@@ -96,6 +103,6 @@ function heading(
   }
   return {
     title: "Connect Spotify and Google",
-    lead: "Spotify and Google only let registered apps in, so you register your copy of Segue with each of them. Registering is free, needs no coding, and you do it once.",
+    lead: "Both only let registered apps in, so you register your own copy of Segue with each. Registering is free, needs no coding, and you do it once.",
   };
 }

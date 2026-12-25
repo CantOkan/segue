@@ -15,18 +15,23 @@ interface Props {
   form: RefObject<TypedKeys | null>;
   /** The form of the other service, which loses what is typed there when this page is left. */
   otherForm: RefObject<TypedKeys | null>;
+  /** The other service comes first, so these steps are closed. */
+  isLater: boolean;
 }
 
 /** One of the two services: one line if it is connected, otherwise how to connect it. Keys that
  * the server knows are never asked for again. */
-export function Part({ connection, form, otherForm }: Props) {
+export function Part({ connection, form, otherForm, isLater }: Props) {
   const { service, status, account_name: account, has_keys: hasKeys } = connection;
   const name = SERVICE_NAMES[service];
   const isConnected = status === "connected";
   const id = useId();
   const client = useQueryClient();
   const button = useRef<HTMLButtonElement>(null);
-  const [isOpen, setIsOpen] = useState(false);
+  // What was opened by hand. Early steps do not stay open once their keys are known.
+  const [opened, setOpened] = useState<"early" | "again">();
+  const kind = isLater ? "early" : "again";
+  const isOpen = opened === kind;
   const [isSending, setIsSending] = useState(false);
   const [refusal, setRefusal] = useState<{ text: string; wasTyped: boolean }>();
   const keepFocus = useKeepFocus(() => {
@@ -77,13 +82,13 @@ export function Part({ connection, form, otherForm }: Props) {
       kind="text"
       aria-expanded={isOpen}
       onClick={() => {
-        setIsOpen(!isOpen);
+        setOpened(isOpen ? undefined : kind);
       }}
     >
-      {hasKeys ? "Use other keys" : "Sign in again"} <span className="unseen">for {name}</span>
+      {toggleText({ hasKeys, isLater, isOpen })} <span className="unseen">for {name}</span>
     </Button>
   );
-  const isFormShown = isOpen || !(hasKeys || isConnected);
+  const isFormShown = isOpen || !(hasKeys || isConnected || isLater);
   const steps = isFormShown && (
     <ConnectForm
       ref={form}
@@ -117,6 +122,20 @@ export function Part({ connection, form, otherForm }: Props) {
       </section>
     );
   }
+  if (isLater) {
+    return (
+      <section className="part" aria-labelledby={id} {...keepFocus}>
+        <div className="line">
+          <div>
+            <h2 id={id}>{name}</h2>
+            <p>This comes after Spotify.</p>
+          </div>
+          {toggle}
+        </div>
+        {steps}
+      </section>
+    );
+  }
   return (
     <section className="part" aria-labelledby={id} {...keepFocus}>
       <h2 id={id}>{name}</h2>
@@ -136,4 +155,9 @@ export function Part({ connection, form, otherForm }: Props) {
       {steps}
     </section>
   );
+}
+
+function toggleText(facts: { hasKeys: boolean; isLater: boolean; isOpen: boolean }): string {
+  if (facts.isLater) return facts.isOpen ? "Hide the steps" : "Show the steps";
+  return facts.hasKeys ? "Use other keys" : "Sign in again";
 }
