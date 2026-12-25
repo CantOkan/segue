@@ -5,7 +5,7 @@ import sys
 import uvicorn
 from fastapi import FastAPI
 
-from segue.config import Settings
+from segue.config import Settings, prepare_data_dir
 from segue.errors import ConfigError
 from segue.main import create_app
 
@@ -30,6 +30,7 @@ class Server(uvicorn.Server):
 def main() -> None:
     settings = Settings()
     try:
+        prepare_data_dir(settings.data_dir)
         app = create_app(settings)
     except ConfigError as error:
         sys.exit(f"Segue cannot start: {error}")

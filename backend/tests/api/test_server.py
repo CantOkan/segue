@@ -204,3 +204,12 @@ async def test_ctrl_c_stops_segue_with_a_page_open(settings: Settings) -> None:
     assert process.returncode == 0
     assert b"Finished server process" in output
     assert b"Traceback" not in output and b"ERROR" not in output
+
+
+async def test_segue_says_why_it_cannot_start(settings: Settings) -> None:
+    settings.data_dir.write_text("")  # a file where the folder should be
+    process = await start_segue(settings)
+    output, _ = await process.communicate()
+    assert process.returncode == 1
+    assert output.startswith(b"Segue cannot start: it cannot use its data folder")
+    assert b"Traceback" not in output

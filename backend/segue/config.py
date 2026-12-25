@@ -1,8 +1,15 @@
+import contextlib
 import os
 from pathlib import Path
+from tempfile import TemporaryFile
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from segue.errors import ConfigError
+
+# What Segue keeps in its data folder, and how it opens it.
+_FILES = {"secret.key": "rb", "segue.db": "r+b", "segue.db-wal": "r+b", "segue.db-shm": "r+b"}
 
 
 class Settings(BaseSettings):
@@ -29,3 +36,21 @@ def ensure_private_dir(path: Path) -> None:
     ensure_private_dir(path.parent)
     path.mkdir(mode=0o700, exist_ok=True)
     os.chmod(path, 0o700)  # the umask can only narrow mkdir's mode, never widen it
+
+
+def prepare_data_dir(path: Path) -> None:
+    """Make the folder if there is none, and try whether Segue can use it and its files there."""
+    try:
+        ensure_private_dir(path)
+        with TemporaryFile(dir=path) as file:
+            file.write(b"0")
+            file.flush()  # a full disk says so only now
+        for name, mode in _FILES.items():
+            with contextlib.suppress(FileNotFoundError):
+                (path / name).open(mode).close()
+    except OSError as error:
+        raise ConfigError(
+            f"it cannot use its data folder {path.absolute()} ({error.strerror}). The folder "
+            "and the files in it must belong to the user that Segue runs as, and the disk needs "
+            "some free space."
+        ) from None
