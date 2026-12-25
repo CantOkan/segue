@@ -300,8 +300,8 @@ async def test_a_lost_clean_up_leaves_a_trace_without_data(
         await asyncio.wait([ending])
         go_on.set()
         await rig.stop()
-    assert [one.getMessage() for one in caplog.records if one.levelname == "ERROR"] == [
-        "a clean-up ended after its request was gone: RuntimeError"
-    ]
+    (error,) = [one.getMessage() for one in caplog.records if one.levelname == "ERROR"]
+    what = "a clean-up ended after its request was gone: RuntimeError at segue/worker/clean_up.py:"
+    assert error.startswith(what)
     assert "Tune 1" not in caplog.text and "jane" not in caplog.text
     await rig.start()

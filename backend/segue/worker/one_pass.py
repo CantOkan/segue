@@ -1,5 +1,6 @@
 """One walk through the plan, song by song."""
 
+import logging
 from collections.abc import Collection
 from itertools import chain
 
@@ -14,6 +15,8 @@ from segue.worker.context import MAX_EQUAL_FAILURES, Context, PassEnded
 from segue.worker.searching import Searcher, without_match
 from segue.worker.status import begun_songs, song_statuses
 from segue.worker.writing import Writer
+
+log = logging.getLogger(__name__)
 
 
 class Pass:
@@ -34,6 +37,8 @@ class Pass:
         start their count again. Whatever else ends the pass is raised as PassEnded.
         """
         goal = self._prepare(new_songs, is_test=is_test)
+        if not self._context.tries_to_connect:  # otherwise it began long ago
+            log.info("work begins: %s", self._context.numbers())
         is_limited = goal is not None or max_songs is not None
         looked_at = place = 0
         while True:

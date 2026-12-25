@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from segue.errors import ErrorKind, NoConnection, ServiceError
 from segue.library import added_later_key, save_library
+from segue.log import described
 from segue.models import (
     ByHandItem,
     Entry,
@@ -230,8 +231,7 @@ async def _read_spotify(context: Context, source: Source | None) -> _Reading:
     except (PassEnded, OperationalError):
         raise  # a pause, or a locked database: not Spotify's doing
     except Exception as error:
-        # Only the kind or type: the message can hold titles.
-        cause = error.kind if isinstance(error, ServiceError) else type(error).__name__
+        cause = error.kind if isinstance(error, ServiceError) else described(error)
         log.warning("Spotify could not be checked: %s", cause)
         return _Reading(began)
 

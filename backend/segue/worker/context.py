@@ -1,5 +1,7 @@
 """What searching, writing and the loop share: the way to the target, and telling what changed."""
 
+import logging
+from collections import Counter
 from collections.abc import Awaitable, Callable, Sequence
 from itertools import batched
 from typing import Literal, get_args
@@ -11,9 +13,12 @@ from segue.allowance.ledger import Allowance
 from segue.clock import Clock, Sleep
 from segue.errors import ErrorKind, NoConnection, ServiceError
 from segue.models import Migration, MigrationState, Track
+from segue.planner.order import song_order
 from segue.targets.base import Target
 from segue.worker.events import Events
 from segue.worker.status import SongStatus, song_statuses
+
+log = logging.getLogger(__name__)
 
 StopReason = Literal["done", "allowance", "signed_out", "repeated_failures", "connection", "paused"]
 ActiveState = Literal["testing", "running", "checking"]
@@ -79,6 +84,14 @@ class Context:
         with self.sessions() as session:
             return session.scalars(select(Migration.state)).one()
 
+    def numbers(self) -> str:
+        """How far the move is and what is left of the day, for the log."""
+        with self.sessions() as session:
+            songs = Counter(song_statuses(session, song_order(session)).values())
+        counted = ", ".join(f"{songs[status]} {status}" for status in get_args(SongStatus))
+        searches, writes = self.allowance.searches_left(), self.allowance.writes_left()
+        return f"songs: {counted}; left today: {searches} searches, {writes} writes"
+
     def check_active(self) -> None:
         """End the pass if the user paused the move, or anything else stopped it."""
         if self.migration_state() not in ACTIVE_STATES:
@@ -126,6 +139,8 @@ class Context:
 
     def _is_connected(self) -> None:
         """Only now: while the worker tried again, the interface went on saying that it waits."""
+        if self.tries_to_connect:
+            log.info("connected again")
         self.tries_to_connect = 0
         if self.waiting_for == "connection":
             self.set_waiting_for(None)

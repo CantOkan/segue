@@ -24,6 +24,7 @@ from segue.clock import Clock
 from segue.config import Settings
 from segue.crypto import Vault
 from segue.errors import CANNOT_CONNECT, NoConnection, ServiceError, VaultError
+from segue.log import described
 from segue.models import Connection, Migration
 from segue.move.new_account import plan_for_new_channel
 
@@ -273,8 +274,7 @@ class SignIns:
             log.warning("%s sign-in did not complete: %s", _NAMES[service], problem.code)
             raise
         except Exception as unexpected:  # e.g. the database is locked; CancelledError passes
-            # Only the type is logged: the text can hold account details.
-            log.error("%s sign-in failed: %s", _NAMES[service], type(unexpected).__name__)
+            log.error("%s sign-in failed: %s", _NAMES[service], described(unexpected))
             raise SignInProblem("failed") from None
         log.info("%s sign-in completed", _NAMES[service])
 

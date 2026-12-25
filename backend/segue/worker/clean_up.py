@@ -13,6 +13,7 @@ from segue.clock import Clock
 from segue.db import erase_deleted
 from segue.errors import ErrorKind
 from segue.library import delete_other_libraries, search_link
+from segue.log import described
 from segue.models import (
     AllowanceDay,
     ByHandItem,
@@ -120,8 +121,8 @@ class CleanUps:
 def _tell_the_log(task: asyncio.Task[bool]) -> None:
     """The request that asked for this clean-up is gone, so nobody else hears how it ended."""
     error = None if task.cancelled() else task.exception()
-    if error is not None:  # only its type: the text can hold account details
-        log.error("a clean-up ended after its request was gone: %s", type(error).__name__)
+    if error is not None:
+        log.error("a clean-up ended after its request was gone: %s", described(error))
 
 
 async def clean_up(sessions: sessionmaker[Session], signins: SignIns, clock: Clock) -> bool:

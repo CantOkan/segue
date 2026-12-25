@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from segue.errors import NoConnection, ServiceError
 from segue.library import save_library
+from segue.log import described
 from segue.models import Connection, Migration, MigrationState
 from segue.move.existing import ExistingPlaylists
 from segue.signin import SignIns
@@ -116,7 +117,7 @@ class LibraryReading:
             # After the end of the move, for example, there is no sign-in any more.
             self.problem = self._in_vain(sign_ins) or _sentence(error)
         except Exception as error:
-            log.warning("reading the library failed: %s", type(error).__name__)
+            log.warning("reading the library failed: %s", described(error))
             self.problem = SAVE_PROBLEM
         finally:
             self.message = None

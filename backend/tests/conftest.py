@@ -1,4 +1,7 @@
+import logging
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from io import StringIO
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -9,6 +12,7 @@ from fakes.spotify import FakeSpotify
 from fakes.youtube import FakeYouTube
 
 from segue.config import Settings
+from segue.log import start_log
 from segue.signin import SignIns
 
 SPOTIFY_CLIENT_ID = "spotify-test-client"
@@ -92,6 +96,19 @@ def internet(settings: Settings, fake_spotify: FakeSpotify, fake_youtube: FakeYo
 @pytest.fixture
 def http(internet: Internet) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=internet)
+
+
+@pytest.fixture
+def real_log() -> Iterator[StringIO]:
+    """What Segue writes when it runs, line for line."""
+    root, others = logging.getLogger(), [logging.getLogger(name) for name in ("segue", "uvicorn")]
+    handlers, levels = root.handlers[:], [one.level for one in (root, *others)]
+    written = StringIO()
+    start_log(written)
+    yield written
+    root.handlers[:] = handlers
+    for logger, level in zip((root, *others), levels, strict=True):
+        logger.setLevel(level)
 
 
 async def connect_spotify(sign_ins: SignIns, internet: Internet) -> None:

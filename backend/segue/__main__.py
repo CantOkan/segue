@@ -7,6 +7,7 @@ from fastapi import FastAPI
 
 from segue.config import Settings, prepare_data_dir
 from segue.errors import ConfigError
+from segue.log import start_log
 from segue.main import create_app
 
 STOP_WITHIN = 3  # seconds for the last answers, once the app has to stop
@@ -18,7 +19,9 @@ class Server(uvicorn.Server):
 
     def __init__(self, app: FastAPI, port: int, host: str = "127.0.0.1") -> None:
         super().__init__(
-            uvicorn.Config(app, host=host, port=port, timeout_graceful_shutdown=STOP_WITHIN)
+            uvicorn.Config(
+                app, host=host, port=port, timeout_graceful_shutdown=STOP_WITHIN, log_config=None
+            )
         )
         self._events = app.state.events
 
@@ -28,6 +31,7 @@ class Server(uvicorn.Server):
 
 
 def main() -> None:
+    start_log()
     settings = Settings()
     try:
         prepare_data_dir(settings.data_dir)

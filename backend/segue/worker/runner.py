@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from segue.allowance.ledger import Allowance
 from segue.clock import Clock, Sleep
 from segue.errors import ErrorKind, ServiceError
+from segue.log import described
 from segue.models import Migration, MigrationState
 from segue.sources.base import Source
 from segue.targets.base import Target
@@ -76,6 +77,8 @@ class Runner:
         is_test: bool = False,
     ) -> tuple[StopReason, ErrorKind | None]:
         """Why the pass ended, and the failure behind it if there is one."""
+        reason: StopReason = "done"
+        kind: ErrorKind | None = None
         try:
             created = await recover(self._context)
             await self._refresh()
@@ -83,9 +86,14 @@ class Runner:
                 new_songs, max_songs, is_test=is_test
             )
         except PassEnded as end:
-            log.info("the pass ended: %s", end.reason)
-            return end.reason, end.kind
-        return "done", None
+            reason, kind = end.reason, end.kind
+        self._note_the_end("work", reason)
+        return reason, kind
+
+    def _note_the_end(self, what: str, reason: StopReason) -> None:
+        """Without a connection only once, and not at each new try."""
+        if reason != "connection" or self._context.tries_to_connect == 1:
+            log.info("%s ends (%s): %s", what, reason, self._context.numbers())
 
     async def _refresh(self) -> None:
         """Look at old matches at the start of the first pass of each allowance day."""
@@ -96,11 +104,14 @@ class Runner:
 
     async def _check(self) -> tuple[StopReason, ErrorKind | None]:
         """The final check. Afterwards the move is finished, or goes on with what is new."""
+        if not self._context.tries_to_connect:
+            log.info("the final check begins: %s", self._context.numbers())
         try:
             report = await final_check(self._context, self._source)
         except PassEnded as end:
-            log.info("the final check ended: %s", end.reason)
+            self._note_the_end("the final check", end.reason)
             return end.reason, end.kind
+        self._note_the_end("the final check", "done")
         if report is None:
             self._change_state("checking", "running", None)
         else:
@@ -143,8 +154,7 @@ class Runner:
                 except Exception as error:
                     errors += 1
                     cause: ErrorKind = error.kind if isinstance(error, ServiceError) else "unknown"
-                    # Only the type: the message can hold titles.
-                    log.warning("the worker met an unexpected %s", type(error).__name__)
+                    log.warning("the worker met an unexpected %s", described(error))
                     if errors >= MAX_ERRORS and self._give_up(cause):
                         errors = 0
                     else:
@@ -226,7 +236,7 @@ class Runner:
         try:
             self._change_state(self._state, "paused", cause)
         except Exception as error:
-            log.warning("the worker could not pause: %s", type(error).__name__)
+            log.warning("the worker could not pause: %s", described(error))
             return False
         return True
 
@@ -237,6 +247,7 @@ class Runner:
         with self._context.sessions.begin() as session:
             changed = _set_state(session, seen, new, reason)
         if changed:
+            log.info("the move is now %s%s", new, f" ({reason})" if reason else "")
             self._context.announce_state()
 
     def _finish(self, report: Report) -> None:
@@ -245,7 +256,8 @@ class Runner:
             # First, for the lock: no song can be approved between the look and the commit.
             if not _set_state(session, "checking", "finished", None):
                 return
-            if is_waiting(session):
+            goes_on = is_waiting(session)
+            if goes_on:
                 _set_state(session, "finished", "running", None)
             else:
                 session.execute(
@@ -253,6 +265,7 @@ class Runner:
                     .where(Migration.id == 1)
                     .values(report=asdict(report), finished_at=self._context.clock())
                 )
+        log.info("the move is now %s", "running" if goes_on else "finished")
         self._context.announce_state()
 
 

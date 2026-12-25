@@ -42,6 +42,7 @@ def test_the_server_listens_where_the_settings_say(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     configs = []
+    monkeypatch.setattr(__main__, "start_log", lambda: None)
     monkeypatch.setattr(__main__.Server, "run", lambda self: configs.append(self.config))
     for host in ("127.0.0.1", "0.0.0.0"):
         chosen = settings.model_copy(update={"host": host})
