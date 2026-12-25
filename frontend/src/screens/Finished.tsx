@@ -96,7 +96,7 @@ function Verdict({ result, isOver, byHand, leftOut }: VerdictProps) {
     leftOut,
   ].filter(Boolean);
   return (
-    <section className="part">
+    <section className="part finished">
       {isDone ? (
         <h2>You can cancel Spotify Premium now.</h2>
       ) : (
@@ -168,7 +168,7 @@ function SongsLeft({ shelf }: { shelf: Shelf }) {
   if (songs.length === 0) return null;
   const reasons = [...new Set(songs.map(whyLeft))];
   return (
-    <section className="left" aria-labelledby="left">
+    <section className="finished left" aria-labelledby="left">
       <h2 id="left">{leftTitle(songs.length)}</h2>
       <SpotifyLogo />
       {reasons.map((why, index) => (

@@ -39,7 +39,7 @@ export function Settings() {
       title={isOver ? "Segue is signed out of Spotify and Google" : accountsTitle(connections.data)}
     >
       {!isOver && (
-        <>
+        <div className="settings">
           <ul className="rows accounts">
             {connections.data.map((one) => (
               <Account key={one.service} connection={one} />
@@ -47,10 +47,10 @@ export function Settings() {
           </ul>
           <section className="part">
             <h2>What YouTube allows each day</h2>
-            <p className="usage">{usage(limits.data)}</p>
+            <p>{usage(limits.data)}</p>
             <p>{secondProject}</p>
           </section>
-        </>
+        </div>
       )}
       {(isOver || !isNew) && <EndOfAccess move={move.data} />}
     </Page>

@@ -1,4 +1,4 @@
-dialog {
+.end dialog {
   width: min(620px, calc(100vw - 32px));
   max-width: none;
   margin: auto auto auto clamp(16px, 4vw, 56px); /* in the column of the page */
@@ -10,14 +10,14 @@ dialog {
 }
 
 /* The page fades, so that the dialog needs no box around it. */
-dialog::backdrop {
+.end dialog::backdrop {
   background: color-mix(in srgb, var(--background) 86%, transparent);
 }
 
-dialog h2 + div {
+.end dialog h2 + div {
   margin-top: 10px;
 }
 
-dialog .notice {
+.end dialog .notice {
   margin-top: 14px;
 }

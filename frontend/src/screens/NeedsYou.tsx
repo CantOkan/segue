@@ -95,7 +95,7 @@ export function NeedsYou() {
       lead={needsYouLead(move.data.state, songs > 0)}
     >
       {toReview.length > 0 && (
-        <section className="to-review" aria-labelledby="to-review">
+        <section className="needs-you" aria-labelledby="to-review">
           <h2 id="to-review" className={part}>
             To review
           </h2>
@@ -105,7 +105,7 @@ export function NeedsYou() {
         </section>
       )}
       {failed.length > 0 && (
-        <section className="to-review" aria-labelledby="failed">
+        <section className="needs-you" aria-labelledby="failed">
           <h2 id="failed" className={part}>
             Could not be moved
           </h2>
@@ -122,7 +122,7 @@ export function NeedsYou() {
         </section>
       )}
       {reopened.length > 0 && (
-        <section className="to-review" aria-labelledby="skipped">
+        <section className="needs-you" aria-labelledby="skipped">
           <h2 id="skipped">You skipped this song</h2>
           <SpotifyLogo />
           <ReviewSongs

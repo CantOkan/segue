@@ -1,28 +1,28 @@
-.reasons {
+.finished .reasons {
   padding: 0;
   list-style: none;
 }
 
-.reasons + p {
+.finished .reasons + p {
   margin-top: 8px;
 }
 
-.left {
+.finished.left {
   max-width: 860px;
   margin-top: 48px;
 }
 
-.left .spotify img {
+.finished.left .spotify img {
   margin: 26px 0 0;
 }
 
-.left h3 {
+.finished.left h3 {
   margin: 26px 0 8px;
   font: inherit;
   font-weight: 600;
 }
 
-.left li {
+.finished.left li {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 0 24px;
@@ -31,12 +31,12 @@
   overflow-wrap: anywhere;
 }
 
-.left a {
+.finished.left a {
   justify-self: start;
 }
 
 @media (max-width: 640px) {
-  .left li {
+  .finished.left li {
     grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
     column-gap: 16px;
   }

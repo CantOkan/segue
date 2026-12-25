@@ -1,8 +1,8 @@
-.accounts {
+.settings .accounts {
   margin-top: 28px;
 }
 
-.accounts > li {
+.settings .accounts > li {
   display: grid;
   grid-template-columns: 140px minmax(0, 1fr) auto;
   gap: 0 24px;
@@ -12,21 +12,17 @@
   overflow-wrap: anywhere;
 }
 
-.accounts .service {
+.settings .accounts .service {
   font-weight: 600;
 }
 
-.accounts .notice {
+.settings .accounts .notice {
   grid-column: 1 / -1;
   padding-bottom: 8px;
 }
 
-.usage {
-  text-wrap: balance;
-}
-
 @media (max-width: 640px) {
-  .accounts > li {
+  .settings .accounts > li {
     grid-template-columns: 58px minmax(0, 1fr) auto;
     column-gap: 16px;
   }
